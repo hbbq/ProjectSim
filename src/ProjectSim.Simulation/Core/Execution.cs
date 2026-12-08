@@ -1,0 +1,46 @@
+namespace ProjectSim.Core;
+
+public sealed class SimulationClock(double tickSeconds)
+{
+    public double TickSeconds { get; } = double.IsFinite(tickSeconds) && tickSeconds > 0
+        ? tickSeconds : throw new ArgumentOutOfRangeException(nameof(tickSeconds));
+    public long Tick { get; private set; }
+    public double SimulatedSeconds => Tick * TickSeconds;
+    public void Advance() => Tick = checked(Tick + 1);
+}
+
+/// <summary>Specified SplitMix64 sequence; independent of System.Random runtime changes.</summary>
+public sealed class DeterministicRandom(int seed)
+{
+    private ulong state = unchecked((ulong)(long)seed);
+    public double NextDouble()
+    {
+        state = unchecked(state + 0x9E3779B97F4A7C15UL);
+        var z = state;
+        z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
+        z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
+        return ((z ^ (z >> 31)) >> 11) * (1.0 / (1UL << 53));
+    }
+    public int NextInclusive(int minimum, int maximum) =>
+        minimum + (int)(NextDouble() * ((long)maximum - minimum + 1));
+}
+
+public interface ISimulation { void Step(); }
+
+/// <summary>Presentation-independent pause/reset controls. Pump is called by a host.</summary>
+public sealed class SimulationSession<T>(Func<T> factory) where T : ISimulation
+{
+    public T Simulation { get; private set; } = factory();
+    public bool IsRunning { get; private set; }
+    public double Speed { get; private set; } = 5;
+    public void Start() => IsRunning = true;
+    public void Pause() => IsRunning = false;
+    public void SetSpeed(double speed)
+    {
+        if (!double.IsFinite(speed) || speed < 0.1 || speed > 100) throw new ArgumentOutOfRangeException(nameof(speed));
+        Speed = speed;
+    }
+    public void Step() { IsRunning = false; Simulation.Step(); }
+    public void Pump() { if (IsRunning) Simulation.Step(); }
+    public void Reset() { Simulation = factory(); IsRunning = false; }
+}

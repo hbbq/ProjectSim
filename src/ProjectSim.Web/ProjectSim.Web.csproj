@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><ProjectReference Include="../ProjectSim.Simulation/ProjectSim.Simulation.csproj" /></ItemGroup></Project>

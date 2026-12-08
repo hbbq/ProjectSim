@@ -1,0 +1,6 @@
+{
+  "name": "projectsim-browser-checks",
+  "private": true,
+  "scripts": { "test:browser": "node scripts/browser-smoke.mjs" },
+  "devDependencies": { "playwright": "1.65.2" }
+}
