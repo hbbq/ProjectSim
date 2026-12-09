@@ -66,6 +66,8 @@ const behaviorFields = [
   ['maxRestSeconds', 'Maximum rest duration (sim s)', .001, 1000000],
   ['minWanderDistance', 'Minimum wander distance (m)', 0, 10000],
   ['maxWanderDistance', 'Maximum wander distance (m)', 0, 10000],
+  ['fleeDistance', 'Desired escape distance (m)', .001, 10000],
+  ['minFleeSeconds', 'Minimum fleeing duration (sim s)', 0, 1000000],
   ['minSocializeSeconds', 'Minimum socialize duration (sim s)', .001, 1000000],
   ['maxSocializeSeconds', 'Maximum socialize duration (sim s)', .001, 1000000],
   ['maxSocialNeighbors', 'Maximum social neighbors', 1, 10000, true],
@@ -197,7 +199,7 @@ function group(title, open = false, key = title) {
   details.append(summary, grid);
   return { details, grid };
 }
-function numberField(container, object, prefix, [key, label, min, max, integer]) {
+function numberField(container, object, prefix, [key, label, min, max, integer], fallback) {
   const wrap = document.createElement('label');
   wrap.textContent = label;
   const input = document.createElement('input');
@@ -207,7 +209,7 @@ function numberField(container, object, prefix, [key, label, min, max, integer])
   input.max = max;
   input.step = integer ? '1' : 'any';
   input.required = true;
-  input.value = object[key];
+  input.value = object[key] ?? fallback;
   input.oninput = () => { object[key] = input.valueAsNumber; };
   wrap.append(input);
   container.append(wrap);
@@ -247,6 +249,14 @@ function renderConfig() {
     for (const field of speciesFields) numberField(section.grid, species, prefix, field);
     const behavior = group('Spontaneous behavior', false, `behavior-${index}`);
     for (const field of behaviorFields) numberField(behavior.grid, species.behavior, prefix + 'behavior.', field);
+    if (species.behavior.wanderExcursion) {
+      for (const field of [
+        ['minLegDistance', 'Minimum excursion leg distance (m)', .001, 10000],
+        ['maxLegDistance', 'Maximum excursion leg distance (m)', .001, 10000],
+        ['minLegs', 'Minimum legs per excursion', 1, 10000, true],
+        ['maxLegs', 'Maximum legs per excursion', 1, 10000, true]
+      ]) numberField(behavior.grid, species.behavior.wanderExcursion, prefix + 'behavior.wanderExcursion.', field);
+    }
     behavior.details.classList.add('full');
     section.grid.append(behavior.details);
     if (species.perception) {
@@ -257,6 +267,9 @@ function renderConfig() {
     }
     if (species.predator) {
       const hunting = group('Hunting', false, `predator-${index}`);
+      numberField(hunting.grid, species.predator, prefix + 'predator.',
+        ['opportunisticScavengingThreshold', 'Opportunistic scavenging satiety threshold', 0, species.maxSatiety],
+        species.hungerThreshold);
       for (const field of [
         ['increasedWanderingThreshold', 'Increased wandering satiety threshold', 0, 1000000],
         ['attackRange', 'Attack range (m)', 0, 10000],

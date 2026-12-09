@@ -250,7 +250,15 @@ public sealed partial class EcosystemSimulation
                     or AnimalBehavior.SearchForFood or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.Flee) &&
             (behavior.TargetId is int target ? ValidTargetId(target) && target != animal.Id &&
                 behavior.Kind is AnimalBehavior.Hunt or AnimalBehavior.Forage or AnimalBehavior.Scavenge : behavior.Kind != AnimalBehavior.Hunt) &&
-            (social ? behavior.SocialCenter is Position center && Bounds.Contains(center) : behavior.SocialCenter is null),
+            (social ? behavior.SocialCenter is Position center && Bounds.Contains(center) : behavior.SocialCenter is null) &&
+            (behavior.Kind == AnimalBehavior.Flee
+                ? behavior.FleeUntil is double minimum && Nonnegative(minimum) &&
+                    (behavior.LastThreatPosition is not Position threat || Bounds.Contains(threat))
+                : behavior.FleeUntil is null && behavior.LastThreatPosition is null) &&
+            behavior.WanderLegsRemaining >= 0 &&
+            (behavior.WanderLegsRemaining == 0 || behavior.Kind == AnimalBehavior.Wander &&
+                Config.Species.Single(s => s.Name == animal.Species).Behavior.WanderExcursion is { } excursion &&
+                behavior.WanderLegsRemaining < excursion.MaxLegs),
             $"Invalid behavior for animal {animal.Id}.");
         var neighbors = behavior.SocialNeighbors?.ToArray();
         Require(neighbors is not null && (social ? neighbors.Length > 0 : neighbors.Length == 0) &&

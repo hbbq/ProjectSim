@@ -20,6 +20,9 @@ public sealed record PredatorConfig
 {
     public IReadOnlyList<string> PreySpecies { get; init; } = Array.AsReadOnly(new[] { "Species A", "Species B" });
     public double IncreasedWanderingThreshold { get; init; } = 230;
+    public double? OpportunisticScavengingThreshold { get; init; }
+    internal double ScavengingThreshold(double hungerThreshold) => OpportunisticScavengingThreshold ?? hungerThreshold;
+
     public double AttackRange { get; init; } = 1;
     public double AttackDurationSeconds { get; init; } = 1;
     public double AttackSuccessProbability { get; init; } = .6;
@@ -30,7 +33,9 @@ public sealed record PredatorConfig
             PreySpecies.Any(name => name == species.Name || !definitions.Any(other => other.Name == name)))
             throw new ArgumentException("Predator prey must identify distinct other species in the world.");
         if(!species.CompatibleFoodTypes.Contains(FoodType.Meat) ||
-            !double.IsFinite(IncreasedWanderingThreshold) || IncreasedWanderingThreshold < species.HungerThreshold || IncreasedWanderingThreshold > species.MaxSatiety ||
+            !double.IsFinite(IncreasedWanderingThreshold) || IncreasedWanderingThreshold < 0 || IncreasedWanderingThreshold > species.MaxSatiety ||
+            (OpportunisticScavengingThreshold is double scavenging &&
+                (!double.IsFinite(scavenging) || scavenging < 0 || scavenging > species.MaxSatiety)) ||
             !double.IsFinite(AttackRange) || AttackRange < 0 || AttackRange > 10000 ||
             !double.IsFinite(AttackDurationSeconds) || AttackDurationSeconds <= 0 || AttackDurationSeconds > 1000000 ||
             !double.IsFinite(AttackSuccessProbability) || AttackSuccessProbability < 0 || AttackSuccessProbability > 1)
@@ -67,14 +72,14 @@ public static class PredatorSettings
         MinimumReproductiveAgeSeconds = 3 * 86400, ReproductionCooldownSeconds = 5 * 86400,
         ReproductionSatietyThreshold = 260, ReproductionEnergyCost = 150, OffspringInitialSatiety = 140,
         MaximumLifespanSeconds = 10 * 86400, DecisionIntervalSeconds = 1,
-        Predator = new(),
+        Predator = new() { OpportunisticScavengingThreshold = 210 },
         Perception = new() { PlantFood = 0, SameSpecies = 8, Predators = 0, Prey = 10, Carcasses = 15 },
         MovementModes = new() { Run = new(3, 1.8) },
         Behavior = new()
         {
             RestWeight = 90, WanderWeight = 10, SocializeWeight = 0,
             MinRestSeconds = 120, MaxRestSeconds = 300,
-            MinWanderDistance = 2, MaxWanderDistance = 8,
+            MinWanderDistance = 2, MaxWanderDistance = 8, WanderExcursion = new(10, 25, 3, 6),
             MinSocializeSeconds = 60, MaxSocializeSeconds = 180,
             MaxSocialNeighbors = 2, MaxSocialDistance = 8, DesiredSocialProximity = 3
         }

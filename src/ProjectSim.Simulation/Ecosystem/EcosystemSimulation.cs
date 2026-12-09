@@ -175,7 +175,8 @@ public sealed partial class EcosystemSimulation : ISimulation
             request?.RequestId,request?.RequestedAt,request?.ApplyAt,agent.LastAppliedAt,agent.ComputationMilliseconds,agent.RequestsIssued,agent.ResultsApplied,agent.LastDecisionError,a.Origin,
             behavior.Kind, behavior.ExpiresAt is double expires ? Math.Max(0, expires - Clock.SimulatedSeconds) : null,
             behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt,
-            a.Species.Perception, detected, behavior.TargetId);
+            a.Species.Perception, detected, behavior.TargetId,
+            behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining);
     }
     public WorldObservation Observe() => Observe(includeDead: true);
     public WorldObservation ObserveLiving() => Observe(includeDead: false);

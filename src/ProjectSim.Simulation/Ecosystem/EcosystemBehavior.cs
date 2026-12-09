@@ -15,29 +15,41 @@ public sealed partial class EcosystemSimulation
     {
         if (decision is not AnimalDecision proposal) return decision;
         var kind = proposal.Behavior.Kind;
-        var threatened = HasDetectablePredator(animal);
-        if (threatened != (kind == AnimalBehavior.Flee))
+        var now = Clock.SimulatedSeconds;
+        if (kind == AnimalBehavior.Flee)
+        {
+            animal.Behavior = proposal.NewDurationSeconds is double minimum
+                ? proposal.Behavior with { FleeUntil = now + minimum }
+                : proposal.Behavior;
+            return decision;
+        }
+
+        var threats = AnimalDetections(animal).Where(contact => contact.Kind == DetectionKind.Predator)
+            .Select(contact => contact.Animal.Position).OrderBy(animal.Position.DistanceTo).ToArray();
+        if (animal.Behavior.FleeUntil is double fleeUntil && now + 1e-9 < fleeUntil ||
+            threats.Length > 0 && ForagingController.EscapeDestination(Bounds, animal.Position, threats,
+                ForagingController.EscapeDistance(animal.Species.Behavior, animal.Species.Perception.Predators)) != animal.Position)
         {
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
-        if (kind == AnimalBehavior.Flee)
-        {
-            if (proposal.Plan is null && (!execution.HasPlan || animal.Behavior.Destination != proposal.Behavior.Destination))
-                execution.Reconsider = true;
-            else animal.Behavior = proposal.Behavior;
-            return decision;
-        }
         if (Eating(execution)) return Decision<EcosystemActorContext>.Keep();
 
         var hungry = animal.Satiety < animal.Species.HungerThreshold;
-        var seekingFood = kind is AnimalBehavior.Forage or AnimalBehavior.SearchForFood or AnimalBehavior.Scavenge or AnimalBehavior.Hunt;
-        if (hungry != seekingFood)
+        var seekingFood = kind is AnimalBehavior.Forage or AnimalBehavior.SearchForFood or AnimalBehavior.Hunt;
+        var opportunistic = animal.Species.Predator is { } predator &&
+            animal.Satiety < predator.ScavengingThreshold(animal.Species.HungerThreshold);
+        var visibleCarcasses = kind == AnimalBehavior.Scavenge || opportunistic && !hungry
+            ? FoodDetections(animal).Where(contact => contact.Kind == DetectionKind.Carcass && contact.Source.Food > 0)
+                .Select(contact => contact.Source.Id).ToArray()
+            : Array.Empty<int>();
+        var contextChanged = kind == AnimalBehavior.Scavenge
+            ? !(hungry || opportunistic) || proposal.Behavior.TargetId is not int carcass || !visibleCarcasses.Contains(carcass)
+            : hungry != seekingFood || visibleCarcasses.Length > 0;
+        if (contextChanged)
         {
-            // The observation may predate a hunger crossing or a completed meal.
-            execution.Abort("Hunger changed while deciding");
+            // An earlier observation may miss a hunger crossing or a newly available carcass.
             execution.Reconsider = true;
-            animal.Behavior = AnimalBehaviorState.None;
             return Decision<EcosystemActorContext>.Keep();
         }
 
@@ -85,7 +97,8 @@ public sealed partial class EcosystemSimulation
             execution.Reconsider = true;
             animal.Behavior = AnimalBehaviorState.None;
         }
-        else if (behavior.Kind == AnimalBehavior.Wander && !execution.HasPlan)
+        else if (behavior.Kind == AnimalBehavior.Wander && !execution.HasPlan &&
+            (behavior.WanderLegsRemaining == 0 || execution.Status != PlanStatus.Completed))
         {
             animal.Behavior = AnimalBehaviorState.None;
         }

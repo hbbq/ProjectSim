@@ -45,7 +45,11 @@ Species A moves faster and reaches reproductive age sooner. It has higher energy
 
 Apple World includes Asynchronous, Scheduled and Synchronous demonstration presets. Try them at 1× to see how artificial wall-clock computation delays affect decision application, pausing and single-stepping. Ordinary foraging controllers respond immediately.
 
-Hungry herbivores seek detectable food and keep searching when nothing compatible is available. Detected predators trigger fleeing, including during meals. Hungry Species C predators seek carcasses before pursuing living prey. Satiated animals choose weighted spontaneous behavior and retain it across decisions. Expand a species’ **Spontaneous behavior** settings in Lab to edit weights, time and distance ranges, and social limits. The species summary reports the current intentions and the count of active meals. Expand **Movement modes** for a species to adjust the speed and energy cost per meter for Socialize, Wander, Forage, Run and Flee. The **Perception**, **Hunting** and **Carcasses** settings expose detection distances, attack parameters and meat availability in Lab.
+Hungry herbivores seek detectable food and keep searching when nothing compatible is available. Detected predators can interrupt meals and trigger an escape that continues past the detection boundary. Species A aims for 18 m of clearance and flees for at least 10 simulated seconds. Species B aims for 14 m and flees for at least 15 simulated seconds. World bounds can limit the achievable clearance.
+
+Species C takes opportunities to scavenge detected carcasses below 210 satiety. Active food seeking and hunting begin below 150, and spontaneous Wander gains weight below 230. A spontaneous excursion spans 3–6 Wander legs of 10–25 m each where space permits. Hunger and visible carcasses can interrupt an excursion at normal decision opportunities.
+
+Expand a species’ **Spontaneous behavior** settings in Lab to edit weights, timing, distances, social limits and any configured excursion. The species summary reports current intentions and active meals. **Movement modes** sets speed and energy cost per meter. **Perception**, **Hunting** and **Carcasses** expose detection distances, scavenging and wandering thresholds, attack parameters and meat availability.
 
 ## Run headlessly
 

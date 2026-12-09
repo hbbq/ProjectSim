@@ -211,9 +211,219 @@ internal static class PredatorTests
         Equal(fleeing.BehaviorDestination, State(fleeRestored, prey).BehaviorDestination);
         fleeRestored.RemoveAnimal(predator);
         await fleeRestored.StepAsync();
-        Check(State(fleeRestored, prey).Behavior != AnimalBehavior.Flee, "Prey did not resume ordinary behavior after the threat left");
+        Equal(AnimalBehavior.Flee, State(fleeRestored, prey).Behavior);
+        await Steps(fleeRestored, 80);
+        Check(State(fleeRestored, prey).Behavior != AnimalBehavior.Flee, "Prey did not resume ordinary behavior after completing its escape");
     }
 
+    public static async Task PersistentEscape()
+    {
+        var preySettings = Prey() with
+        {
+            InitialSatiety = 30,
+            Behavior = new() { FleeDistance = 18, MinFleeSeconds = 10 }
+        };
+        using var world = new EcosystemSimulation(Config(preySettings, Predator() with
+        {
+            InitialSatiety = 250, DecisionIntervalSeconds = 1000
+        }) with
+        {
+            Width = 64, Height = 48,
+            Sources = [new() { Position = new(14,24), InitialFood = 4, ProductionIntervalSeconds = 1000 }]
+        }, [new(16,24), new(12,24)]);
+        var prey = world.Animals[0].Id;
+        var predator = world.Animals[1].Id;
+        world.AssignPlan(predator, new WaitRequest(1000));
+        await world.StepAsync();
+        var initial = State(world, prey);
+        Equal(AnimalBehavior.Flee, initial.Behavior);
+        Check(initial.BehaviorDestination!.Value.DistanceTo(new(12,24)) >= 18 - 1e-8,
+            "Escape destination needs the configured clearance beyond detection range");
+        while (world.Clock.SimulatedSeconds < 8 && State(world, prey).Position.DistanceTo(new(12,24)) <= 9)
+            await world.StepAsync();
+        var outOfSight = State(world, prey);
+        Check(outOfSight.Position.DistanceTo(new(12,24)) > 9, "Scenario did not leave predator perception");
+        Equal(AnimalBehavior.Flee, outOfSight.Behavior);
+        var saved = RoundTrip(world.CaptureCheckpoint());
+        using var restored = EcosystemSimulation.RestoreCheckpoint(saved);
+        Equal(outOfSight.FleeUntil, State(restored, prey).FleeUntil);
+        Equal(outOfSight.LastThreatPosition, State(restored, prey).LastThreatPosition);
+        Equal(outOfSight.BehaviorDestination, State(restored, prey).BehaviorDestination);
+        // Move only the hidden predator in a second restored copy. The escape proposal must stay identical.
+        using var hiddenMoved = EcosystemSimulation.RestoreCheckpoint(saved with
+        {
+            Animals = saved.Animals.Select(a => a.Id == predator ? a with { Position = new(2,2) } : a).ToArray()
+        });
+        await restored.StepAsync();
+        using var newlyThreatened = EcosystemSimulation.RestoreCheckpoint(saved with
+        {
+            Animals = saved.Animals.Select(a => a.Id == predator
+                ? a with { Position = new(outOfSight.X+2,outOfSight.Y) } : a).ToArray()
+        });
+        await newlyThreatened.StepAsync();
+        Check(State(newlyThreatened, prey).BehaviorDestination != outOfSight.BehaviorDestination,
+            "A newly detected threat did not reconsider the escape destination");
+        Check(world.Bounds.Contains(State(newlyThreatened, prey).BehaviorDestination!.Value),
+            "Reconsidered escape left world bounds");
+        await hiddenMoved.StepAsync();
+        Equal(State(restored, prey).BehaviorDestination, State(hiddenMoved, prey).BehaviorDestination);
+        Equal(State(restored, prey).LastThreatPosition, State(hiddenMoved, prey).LastThreatPosition);
+        var previousX = outOfSight.X;
+        while (restored.Clock.SimulatedSeconds < 10)
+        {
+            var state = State(restored, prey);
+            Equal(AnimalBehavior.Flee, state.Behavior);
+            Check(state.X >= previousX, "Prey reversed toward nearby food as soon as the predator disappeared");
+            previousX = state.X;
+            await restored.StepAsync();
+        }
+        await Steps(restored, 40);
+        Check(State(restored, prey).Behavior != AnimalBehavior.Flee, "Completed escape did not return to ordinary decisions");
+        using var bounded = new EcosystemSimulation(Config(preySettings with
+        {
+            Behavior = preySettings.Behavior with { MinFleeSeconds = 2 }
+        }, Predator() with { InitialSatiety = 250, DecisionIntervalSeconds = 1000 }) with
+        {
+            Width = 4, Height = 4
+        }, [new(2,2),new(1,1)]);
+        var boundedPrey = bounded.Animals[0].Id;
+        var boundedPredator = bounded.Animals[1].Id;
+        bounded.AssignPlan(boundedPredator,new WaitRequest(1000));
+        await bounded.StepAsync();
+        var boundedEscape = State(bounded,boundedPrey);
+        Equal(AnimalBehavior.Flee,boundedEscape.Behavior);
+        Check(bounded.Bounds.Contains(boundedEscape.BehaviorDestination!.Value), "Bounded escape destination is unreachable");
+        Check(boundedEscape.BehaviorDestination.Value.DistanceTo(new(1,1)) < 18,
+            "Small-world scenario unexpectedly achieved the full escape distance");
+        bounded.RemoveAnimal(boundedPredator);
+        await Steps(bounded,10);
+        Check(State(bounded,boundedPrey).Behavior != AnimalBehavior.Flee,
+            "Impossible full clearance retained an escape after reaching the bounded fallback");
+    }
+
+    public static async Task WanderExcursions()
+    {
+        var behavior = new AnimalBehaviorConfig
+        {
+            RestWeight = 0, WanderWeight = 1, SocializeWeight = 0,
+            WanderExcursion = new(10,10,3,3)
+        };
+        using var world = new EcosystemSimulation(Config(Prey(0), Predator() with
+        {
+            InitialSatiety = 250, MovementSpeed = 10, Behavior = behavior,
+            Predator = Predator().Predator! with { OpportunisticScavengingThreshold = 210 }
+        }) with { Width = 64, Height = 48 }, [new(32,24)]);
+        var predator = world.Animals.Single().Id;
+        await world.StepAsync();
+        var first = State(world, predator);
+        Equal(AnimalBehavior.Wander, first.Behavior);
+        Equal(2, first.WanderLegsRemaining);
+        Near(10, new Position(32,24).DistanceTo(first.BehaviorDestination!.Value));
+        var save = RoundTrip(world.CaptureCheckpoint());
+        // Future spontaneous selections choose Rest, so later movement proves continuation of this excursion.
+        save = save with { Config = save.Config with
+        {
+            Species = save.Config.Species.Select(s => s.Name == "Species C"
+                ? s with { Behavior = s.Behavior with { RestWeight = 1, WanderWeight = 0 } } : s).ToArray()
+        }};
+        using var restored = EcosystemSimulation.RestoreCheckpoint(save);
+        Equal(first.WanderLegsRemaining, State(restored, predator).WanderLegsRemaining);
+        Equal(first.BehaviorDestination, State(restored, predator).BehaviorDestination);
+        var destination = first.BehaviorDestination!.Value;
+        var seenRemaining = new HashSet<int> { 2 };
+        for (var step = 0; step < 30; step++)
+        {
+            await restored.StepAsync();
+            var state = State(restored, predator);
+            if (state.Behavior == AnimalBehavior.Rest) break;
+            if (state.Behavior == AnimalBehavior.None)
+            {
+                Check(seenRemaining.SetEquals(new[] { 0,1,2 }) && !state.HasPlan,
+                    "Excursion ended before completing its configured legs");
+                continue;
+            }
+            Equal(AnimalBehavior.Wander, state.Behavior);
+            if (state.BehaviorDestination is Position next && next != destination)
+            {
+                Near(10, destination.DistanceTo(next));
+                destination = next;
+            }
+            seenRemaining.Add(state.WanderLegsRemaining);
+            Check(state.Activity != "Rest", "Excursion inserted a rest between legs");
+            if (state.HasPlan) Equal(MovementMode.Wander, state.CurrentActivity!.MovementMode);
+        }
+        Check(seenRemaining.SetEquals(new[] { 0,1,2 }), "Excursion did not execute all three legs");
+        Equal(AnimalBehavior.Rest, State(restored, predator).Behavior);
+        using var hungry = EcosystemSimulation.RestoreCheckpoint(save with
+        {
+            Animals = save.Animals.Select(a => a.Id == predator ? a with { Satiety = 100 } : a).ToArray()
+        });
+        await Steps(hungry, 2);
+        Equal(AnimalBehavior.SearchForFood, State(hungry, predator).Behavior);
+        Equal(0, State(hungry, predator).WanderLegsRemaining);
+        var carcassId = save.LastAllocatedEntityId + 1;
+        using var scavenging = EcosystemSimulation.RestoreCheckpoint(save with
+        {
+            LastAllocatedEntityId = carcassId,
+            Animals = save.Animals.Select(a => a.Id == predator ? a with { Satiety = 200 } : a).ToArray(),
+            Carcasses = [new(carcassId,first.Position,6,1000)]
+        });
+        await Steps(scavenging, 2);
+        Equal(AnimalBehavior.Scavenge, State(scavenging, predator).Behavior);
+        Equal("ConsumeFood", State(scavenging, predator).Activity);
+        var mealSave = RoundTrip(scavenging.CaptureCheckpoint());
+        using var mealAboveThreshold = EcosystemSimulation.RestoreCheckpoint(mealSave with
+        {
+            Animals = mealSave.Animals.Select(a => a.Id == predator ? a with { Satiety = 220 } : a).ToArray()
+        });
+        var elapsed = State(mealAboveThreshold, predator).CurrentActivity!.ElapsedSeconds;
+        await mealAboveThreshold.StepAsync();
+        Equal("ConsumeFood", State(mealAboveThreshold, predator).Activity);
+        Check(State(mealAboveThreshold, predator).CurrentActivity!.ElapsedSeconds > elapsed,
+            "A meal was interrupted by a satiety threshold crossing");
+    }
+
+    public static async Task OpportunisticScavenging()
+    {
+        foreach (var satiety in new[] { 149d,150,200,210,220 })
+        {
+            var species = Predator() with
+            {
+                InitialSatiety = satiety,
+                Predator = Predator().Predator! with { OpportunisticScavengingThreshold = 210 },
+                Behavior = new() { RestWeight = 1, WanderWeight = 0, SocializeWeight = 0 }
+            };
+            using var world = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 1000 }, species),
+                [new(2,1), new(1,1)]);
+            var prey = world.Animals[0].Id;
+            var predator = world.Animals[1].Id;
+            world.AssignPlan(prey, new WaitRequest(1000));
+            var save = RoundTrip(world.CaptureCheckpoint());
+            var carcassId = save.LastAllocatedEntityId + 1;
+            using var withCarcass = EcosystemSimulation.RestoreCheckpoint(save with
+            {
+                LastAllocatedEntityId = carcassId,
+                Carcasses = [new(carcassId,new(8,1),6,1000)]
+            });
+            await withCarcass.StepAsync();
+            var state = State(withCarcass, predator);
+            Equal(satiety < 210 ? AnimalBehavior.Scavenge : AnimalBehavior.Rest, state.Behavior);
+            if (satiety < 210)
+            {
+                Equal(carcassId, state.BehaviorTargetId);
+                await withCarcass.StepAsync();
+                var continued = State(withCarcass, predator);
+                Equal(state.BehaviorDestination, continued.BehaviorDestination);
+                Check(continued.CurrentActivity!.ElapsedSeconds > state.CurrentActivity!.ElapsedSeconds,
+                    "A suitable scavenging plan was replaced");
+                using var restored = EcosystemSimulation.RestoreCheckpoint(RoundTrip(withCarcass.CaptureCheckpoint()));
+                Equal(210d, restored.Config.Species.Single(s => s.Name == "Species C").Predator!.OpportunisticScavengingThreshold);
+                Equal(AnimalBehavior.Scavenge, State(restored, predator).Behavior);
+            }
+            await world.StepAsync();
+            Equal(satiety < 150 ? AnimalBehavior.Hunt : AnimalBehavior.Rest, State(world, predator).Behavior);
+        }
+    }
     public static async Task CarcassReservationsAndDecay()
     {
         using var world = new EcosystemSimulation(Config(Prey() with { InitialSatiety = .5, BasalEnergyPerSecond = 2 }, Predator()) with

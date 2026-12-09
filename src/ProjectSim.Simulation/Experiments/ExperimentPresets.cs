@@ -11,6 +11,7 @@ public static class ExperimentPresets
     {
         Name="Species B",MovementSpeed=1.8,BasalEnergyPerSecond=.35,MovementEnergyPerMeter=.08,
         Perception=new() { PlantFood=12,SameSpecies=12,Predators=7 },
+        Behavior=new() { FleeDistance=14,MinFleeSeconds=15 },
         MaxSatiety=140,InitialSatiety=110,HungerThreshold=115,CompatibleFoodTypes=[FoodType.Apple,FoodType.Berry],
         MinimumReproductiveAgeSeconds=45,ReproductionCooldownSeconds=55,ReproductionSatietyThreshold=100,
         ReproductionEnergyCost=45,OffspringInitialSatiety=40,MaximumLifespanSeconds=300,DecisionIntervalSeconds=1.5

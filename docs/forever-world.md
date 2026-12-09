@@ -9,6 +9,26 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Behavior adjustment
+
+Release `1.0.0-forever.7` migrated Forever World from save format 5 to 6 on 2026-12-09 at tick 417,670 (41,767 simulated seconds). It preserved world ID `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. The paused checkpoint kept all 16 living animals, 28 plants, three spawners, one carcass, 77 apples, 52 berries and five meat units. Activity progress and the next metrics deadline carried over. The journal prefix matched byte for byte. `ApplicationUpgraded`, `BehaviorAdjusted` and `SaveMigrated` were recorded as sequences 527–529. Playback resumed at 5×. The rollback pair is under `artifacts/forever/upgrade-behavior-20261209T145022900Z/before/`.
+
+| Species | Escape clearance | Minimum fleeing duration |
+| --- | ---: | ---: |
+| Species A | 18 m | 10 simulated seconds |
+| Species B | 14 m | 15 simulated seconds |
+
+Species C’s spontaneous Wander uses 3–6 successive legs of 10–25 m where the world bounds allow. Below 230 satiety, its spontaneous wandering weight increases. Below 210, a detected compatible carcass can interrupt a rest or excursion. Active food seeking and hunting begin below 150.
+
+Prepare a working copy of the stopped, backed-up format 5 data with the published candidate. Follow the [controlled upgrade sequence](#deliberate-upgrade-and-rollback).
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.6 --World:UpdateBehavior=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Any format 5 Flee intention retains its movement plan and starts the minimum duration at cutover. Format 5 did not store the threat observation, so its first updated observation establishes that position when a threat is detected. Any in-progress Wander leg carries over and completes as originally planned. New excursions draw their configured leg count when selected.
+
 ## Predator introduction
 
 Release `1.0.0-forever.6` migrated Forever World from save format 4 to 5 on 2026-12-09. The paused cutover preserved tick 336,499 (33,649.9 simulated seconds), world ID `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. The checkpoint carried forward 17 living animals, 28 plants, both herbivore spawners, 65 apples and 53 berries. The journal prefix matched byte for byte. The pre-upgrade application and data are paired under `artifacts/forever/upgrade-predators-20261209T142157456Z/before/`.
@@ -21,7 +41,7 @@ Release `1.0.0-forever.6` migrated Forever World from save format 4 to 5 on 2026
 | Living prey | Disabled | Disabled | 10 m |
 | Carcasses | Disabled | Disabled | 15 m |
 
-Species C eats meat and hunts Species A and B. It moves at a nominal 0.55 m/s, or 1.65 m/s in Run mode. Nominal basal cost is 0.025 energy/s and base movement cost is 0.04 energy/m. Run multiplies movement cost by 1.8. The existing ±8% variation applies to movement speed, basal cost and lifespan. Spawn satiety is 250 out of 300. Active food seeking starts below 150, and spontaneous wandering has four times its base relative weight below 230. Base selection weights are 90 rest and 10 wander. Rests last 120–300 simulated seconds and wander legs span 2–8 m. The decision interval is one simulated second.
+Species C eats meat and hunts Species A and B. It moves at a nominal 0.55 m/s, or 1.65 m/s in Run mode. Nominal basal cost is 0.025 energy/s and base movement cost is 0.04 energy/m. Run multiplies movement cost by 1.8. The existing ±8% variation applies to movement speed, basal cost and lifespan. Spawn satiety is 250 out of 300. Active food seeking starts below 150, and spontaneous wandering has four times its base relative weight below 230. Base selection weights are 90 rest and 10 wander. Rests last 120–300 simulated seconds. Before the behavior adjustment, spontaneous wander legs spanned 2–8 m. This range still applies to food search. The decision interval is one simulated second.
 
 Species C reaches reproductive age at three simulated days, has a five-day cooldown and a nominal ten-day lifespan. Reproduction requires satiety above 260, costs 150 and gives the offspring 140. Attacks require detection and range of 1 m at the start and end of a one-second activity. An eligible completion rolls a 60% chance of success. Range loss before completion counts as a failed attack. A fresh carcass has six 90-energy meat units, decays after 3,600 simulated seconds and uses a five-second consumption activity within 1 m. All animal deaths leave carcasses in this world.
 

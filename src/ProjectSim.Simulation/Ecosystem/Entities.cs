@@ -140,7 +140,8 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     double? DecisionApplyAt,double? LastDecisionAppliedAt,double? ComputationMilliseconds,long DecisionRequests,long DecisionsApplied,string? DecisionError,AnimalOrigin Origin,
     AnimalBehavior Behavior,double? BehaviorRemainingSeconds,Position? BehaviorDestination,IReadOnlyList<int> SocialNeighbors,
     Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, PerceptionConfig? Perception=null,
-    IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null)
+    IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null,
+    double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,PredatorConfig? Predator=null);

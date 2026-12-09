@@ -1,5 +1,11 @@
 # Experiment 002 · Population Dynamics
 
+## Persistent escape and predator excursions · 2026-12-09
+
+- With a stationary predator beside an apple source, hungry prey continued toward an 18 m clearance goal after the predator left perception. A restored prey kept the goal when the hidden predator moved. A newly visible threat could change the goal. In a 4 × 4 m world, the bounded goal let the escape conclude even though the desired clearance was unreachable.
+- A three-leg test excursion completed successive 10 m legs, including after a checkpoint round trip. Hunger and opportunistic scavenging interrupted excursions at decision boundaries. Tests at 149, 150, 200, 210 and 220 satiety verified the food-seeking bands, suitable scavenging plan retention and meal preservation.
+- The build completed with zero warnings and errors, all 47 simulation checks passed, and the browser suite passed in both environments. The format 6 cutover kept tick 417,670, the existing world ID and timeline, the activity and resource state, and the byte-identical journal prefix. Forever World resumed at 5× and saved successfully. Lab was left ready on Mixed food sources at tick zero.
+
 ## Predators and perception
 
 The seed 42 Lab preset ran for 6,000 Synchronous ticks, or 600 simulated seconds. It finished with 3 Species A, 5 Species B and 1 Species C. Four animals starved, leaving four carcasses with 23 of their initial 24 meat units available. The run counted 137 failed attacks and zero predation deaths. The focused attack tests separately exercised successful attacks, misses and prey leaving attack range. A second run on the Lab service used Asynchronous decisions. At 139.9 simulated seconds the predator was hunting, three herbivores were fleeing and three were searching for food. These runs exercise the mechanics over short windows.

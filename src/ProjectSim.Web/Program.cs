@@ -38,7 +38,8 @@ try
                     builder.Configuration["World:Migration"],
                     builder.Configuration.GetValue("World:ExpandWorld", false),
                     builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval,
-                    builder.Configuration.GetValue("World:IntroducePredators", false));
+                    builder.Configuration.GetValue("World:IntroducePredators", false),
+                    builder.Configuration.GetValue("World:UpdateBehavior", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");

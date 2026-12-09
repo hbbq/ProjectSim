@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 5;
+    internal const int SaveFormatVersion = 6;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -71,9 +71,9 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,8 +93,9 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            if (version != (introducePredators ? 4 : SaveFormatVersion))
-                throw new InvalidDataException($"Unsupported world save format. Expected format {(introducePredators ? 4 : SaveFormatVersion)} for this operation.");
+            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : SaveFormatVersion;
+            if (version != expectedFormat)
+                throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             save = document.Deserialize<WorldSave>(JsonOptions);
         }
         if (save is null) throw new InvalidDataException("Empty world save.");
@@ -119,12 +120,14 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
             throw new ArgumentException("Predator introduction must be prepared as its own upgrade.");
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators);
+        if (updateBehavior && (expandWorld || reduceFoodProduction || introducePredators))
+            throw new ArgumentException("Behavior adjustment must be prepared as its own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -147,6 +150,13 @@ internal sealed class WorldStore : IDisposable
             var result = ForeverWorldPredators.Introduce(previous.Simulation);
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
             predators = result.Report;
+        }
+        BehaviorAdjustmentReport? behaviorAdjustment = null;
+        if (updateBehavior)
+        {
+            var result = ForeverWorldBehavior.Update(previous.Simulation);
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
+            behaviorAdjustment = result.Report;
         }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
@@ -188,6 +198,14 @@ internal sealed class WorldStore : IDisposable
             records.Add(history.Record(++sequence, tick, seconds, "event", "ContentIntroduced", predators,
                 "Introduced Species C and its population spawner, limited animal perception, hunting, fleeing and carcasses. No living predators were added during migration."));
         }
+        if (behaviorAdjustment is not null)
+        {
+            migration = string.IsNullOrWhiteSpace(migration)
+                ? "Migrated format 5 to 6 with persistent fleeing intentions, predator wander excursions and an independent opportunistic scavenging threshold."
+                : migration;
+            records.Add(history.Record(++sequence, tick, seconds, "event", "BehaviorAdjusted", behaviorAdjustment,
+                "Adjusted prey fleeing persistence and Species C spontaneous wandering and opportunistic scavenging."));
+        }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;
         if (metricsIntervalSeconds != previous.MetricsIntervalSeconds)
@@ -203,7 +221,7 @@ internal sealed class WorldStore : IDisposable
         await history.AppendAsync(records.ToArray());
         await store.WriteAsync(previous with
         {
-            ApplicationVersion = ApplicationVersion, IsRunning = false, SavedAtUtc = now, HistoryCursor = history.PublishedCursor,
+            FormatVersion = SaveFormatVersion, ApplicationVersion = ApplicationVersion, IsRunning = false, SavedAtUtc = now, HistoryCursor = history.PublishedCursor,
             MetricsIntervalSeconds = metricsIntervalSeconds, NextMetricAt = nextMetricAt
         });
         Console.WriteLine($"Prepared paused world {previous.Id} at tick {simulation.Clock.Tick} for {ApplicationVersion}.");

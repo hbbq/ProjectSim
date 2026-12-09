@@ -52,6 +52,7 @@ public static class ForeverWorldPreset
             RestWeight = 45, WanderWeight = 10, SocializeWeight = 45,
             MinRestSeconds = 90, MaxRestSeconds = 240,
             MinWanderDistance = 1, MaxWanderDistance = 4,
+            FleeDistance = 14, MinFleeSeconds = 15,
             MinSocializeSeconds = 120, MaxSocializeSeconds = 360,
             MaxSocialNeighbors = 4, MaxSocialDistance = 12, DesiredSocialProximity = 2
         },

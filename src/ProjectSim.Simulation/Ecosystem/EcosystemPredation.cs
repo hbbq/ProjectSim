@@ -56,9 +56,7 @@ public sealed partial class EcosystemSimulation
 
     private static bool IsPredatorOf(Animal other, Animal animal) => IsPrey(other, animal) && other.IsAlive;
 
-    private bool HasDetectablePredator(Animal animal) => animal.Species.Perception.Predators > 0 &&
-        animals.Any(other => IsPredatorOf(other, animal) &&
-            Within(animal.Position, other.Position, animal.Species.Perception.Predators));
+
 
     internal bool TryAttack(Animal prey, double probability)
     {
@@ -132,6 +130,7 @@ public sealed partial class EcosystemSimulation
             Activity = "Detected", TargetSourceId = null, CurrentActivity = null, HasPlan = false,
             RemainingPlan = Array.Empty<string>(), Behavior = AnimalBehavior.None, BehaviorDestination = null,
             BehaviorRemainingSeconds = null, BehaviorExpiresAt = null, BehaviorTargetId = null,
+            FleeUntil = null, LastThreatPosition = null, WanderLegsRemaining = 0,
             SocialNeighbors = Array.Empty<int>(), SocialCenter = null, Perception = null, DecisionError = null
         });
         var settings = new ReadOnlyDictionary<string, AnimalBehaviorConfig>(
