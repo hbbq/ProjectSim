@@ -36,7 +36,8 @@ try
                 await WorldStore.PrepareUpgradeAsync(directory,
                     builder.Configuration["World:PreviousVersion"] ?? throw new ArgumentException("Specify --World:PreviousVersion."),
                     builder.Configuration["World:Migration"],
-                    builder.Configuration.GetValue("World:ExpandWorld", false));
+                    builder.Configuration.GetValue("World:ExpandWorld", false),
+                    builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval);
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -62,6 +63,7 @@ try
     app.UseDefaultFiles();
     app.UseStaticFiles();
     app.MapGet("/api/state", (ExperimentHost simulation) => simulation.Read());
+    app.MapGet("/api/aquarium", (ExperimentHost simulation) => simulation.ReadAquarium());
     app.MapPost("/api/control", (ControlRequest request, ExperimentHost simulation) =>
     {
         try { return Results.Ok(simulation.Control(request)); }
@@ -131,6 +133,7 @@ internal sealed class ExperimentHost : IDisposable
     private readonly WorldStore? store;
     private readonly Guid worldId;
     private readonly string? worldName;
+    private readonly Guid observationInstance = Guid.NewGuid();
     private readonly DateTimeOffset worldCreatedAtUtc;
     private const int PendingHistoryLimit = 1024;
     private readonly TimelineHistory? timeline;
@@ -195,6 +198,33 @@ internal sealed class ExperimentHost : IDisposable
         lock (gate) return Snapshot();
     }
 
+    public object ReadAquarium()
+    {
+        lock (gate)
+        {
+            var world = session.Simulation;
+            var observation = world.ObserveLiving();
+            var statistics = world.Statistics;
+            return new
+            {
+                id = observationInstance,
+                name = worldName ?? (config.Experiment == ExperimentKind.AppleWorld ? "Apple World" : "Population Dynamics"),
+                world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, session.IsRunning, session.Speed,
+                config = new { config.Width, config.Height, species = config.Species.Select(s => new { s.Name }).ToArray() },
+                species = statistics.Species.Select(s => new { s.Name, s.Living }).ToArray(),
+                statistics.Food,
+                sources = observation.Sources.Select(s => new { s.Id, s.Kind, s.FoodType, s.X, s.Y, s.Food, s.Capacity }).ToArray(),
+                spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
+                animals = observation.Animals.Select(a => new
+                {
+                    a.Id, a.Species, a.X, a.Y, a.Behavior, a.TargetSourceId,
+                    hungry = a.Satiety < a.HungerThreshold,
+                    eating = a.CurrentActivity is { Name: "ConsumeFood", Status: "Running" }
+                }).ToArray()
+            };
+        }
+    }
+
     private object Snapshot()
     {
         var world = session.Simulation;
@@ -211,7 +241,7 @@ internal sealed class ExperimentHost : IDisposable
         };
         return new
         {
-            mode = store is null ? "Lab" : "ForeverWorld", world = metadata, config,
+            mode = store is null ? "Lab" : "ForeverWorld", id = observationInstance, world = metadata, config,
             session.IsRunning, session.StepPending, session.Speed, executionState, isWaitingForDecisions = waiting,
             world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.Animals,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,

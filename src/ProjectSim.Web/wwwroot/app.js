@@ -1,3 +1,5 @@
+import { WorldMap, sourceSprite, speciesSprite } from './world-map.js';
+
 'use strict';
 
 const $ = id => document.getElementById(id);
@@ -9,7 +11,7 @@ let state = null;
 let presets = null;
 let selected = '';
 let busy = false;
-let view = null;
+const worldMap = new WorldMap($('worldCanvas'), { drawOverlays: drawWorldOverlays });
 let draft = null;
 let networkFailed = false;
 
@@ -334,16 +336,21 @@ function renderConfig() {
 $('entitySelect').onchange = () => {
   selected = $('entitySelect').value;
   renderInspector();
-  drawWorld();
+  worldMap.invalidate();
 };
 function legend(containerId, entries) {
   const container = $(containerId);
   container.replaceChildren();
   for (const entry of entries) {
     const span = document.createElement('span');
-    const swatch = document.createElement('i');
-    swatch.style.background = entry.color;
-    if (entry.className) swatch.className = entry.className;
+    const swatch = document.createElement(entry.sprite ? 'img' : 'i');
+    if (entry.sprite) {
+      swatch.src = `/sprites/${entry.sprite}.svg`;
+      swatch.alt = '';
+      if (entry.className) swatch.className = entry.className;
+    } else {
+      swatch.style.background = entry.color;
+    }
     span.append(swatch, document.createTextNode(entry.label));
     container.append(span);
   }
@@ -465,13 +472,14 @@ function render() {
   activitySummary.textContent = 'Activity — ' + [...counts].map(([activity, count]) => `${count} ${activity}`).join(' · ');
   $('animalStatus').replaceChildren(behaviorSummary, activitySummary);
   legend('worldLegend', [
-    { label: 'Apple tree', color: foodColors.Apple }, { label: 'Berry bush', color: foodColors.Berry },
-    ...state.config.species.map(species => ({ label: species.name, color: speciesColor(species.name) })),
-    ...(spawners.length ? [{ label: 'Spawner', color: spawnerColor, className: 'spawner-swatch' }] : []),
-    { label: 'Dead animal', color: '#969c92' }
+    { label: 'Apple tree', sprite: sourceSprite('AppleTree') }, { label: 'Berry bush', sprite: sourceSprite('BerryBush') },
+    ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
+    ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
+    { label: 'Dead animal', sprite: 'a', className: 'dimmed' }
   ]);
   renderInspector();
-  drawWorld();
+  $('worldCanvas').setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters. Click an entity or use the entity selector to inspect it.`);
+  worldMap.update(state);
   drawCharts();
   renderEvents();
   setControls();
@@ -587,25 +595,53 @@ function surface(canvas) {
   ctx.clearRect(0, 0, width, height);
   return { ctx, width, height };
 }
-function drawWorld() {
-  if (!state) return;
-  const canvas = $('worldCanvas');
-  const { ctx, width, height } = surface(canvas);
-  canvas.setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters. Click an entity or use the entity selector to inspect it.`);
-  const pad = 25;
-  const scale = Math.max(.001, Math.min((width - 2 * pad) / state.config.width, (height - 2 * pad) / state.config.height));
-  const ox = (width - state.config.width * scale) / 2;
-  const oy = (height - state.config.height * scale) / 2;
-  view = { scale, ox, oy };
-  ctx.fillStyle = '#edf3e6';
-  ctx.fillRect(ox, oy, state.config.width * scale, state.config.height * scale);
-  ctx.strokeStyle = '#d5dfcd';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(ox, oy, state.config.width * scale, state.config.height * scale);
+function drawWorldOverlays(ctx, map, layer) {
+  const { scale, ox, oy } = map;
+  if (layer === 'over') {
+    const [kind, id] = selected.split(':');
+    const collections = { source: state.sources, animal: state.animals, spawner: state.spawners };
+    const entity = collections[kind]?.find(item => String(item.id) === id);
+    if (entity) {
+      const pos = map.point(entity, kind === 'animal');
+      ctx.strokeStyle = '#175b9b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, kind === 'source' ? 19 : 15, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '10px system-ui';
+    for (const animal of state.animals) {
+      const isSelected = selected === `animal:${animal.id}`;
+      if (!isSelected && !(animal.isAlive && state.config.experiment === 'AppleWorld')) continue;
+      const pos = map.point(animal, true);
+      ctx.fillStyle = '#624b36';
+      ctx.fillText(String(animal.id), pos.x, pos.y - 17);
+      if (animal.isAlive) {
+        const ratio = Math.max(0, Math.min(1, animal.satiety / animal.maxSatiety));
+        ctx.fillStyle = '#e9e7d0';
+        ctx.fillRect(pos.x - 9, pos.y + 13, 18, 3);
+        ctx.fillStyle = ratio > .3 ? '#5e8d55' : '#c66a3c';
+        ctx.fillRect(pos.x - 9, pos.y + 13, 18 * ratio, 3);
+      }
+    }
+    return;
+  }
+  const source = state.sources.find(item => selected === `source:${item.id}`);
+  if (source) {
+    const pos = map.point(source);
+    ctx.strokeStyle = '#175b9b77';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, source.interactionRange * scale, 0, Math.PI * 2);
+    ctx.stroke();
+  }
   const scaleMeters = 10 ** Math.floor(Math.log10(state.config.width / 4));
   const scaleY = oy + state.config.height * scale + 12;
   const scaleEnd = ox + scaleMeters * scale;
   ctx.strokeStyle = '#617064';
+  ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(ox, scaleY - 3);
   ctx.lineTo(ox, scaleY + 3);
@@ -620,7 +656,7 @@ function drawWorld() {
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillText(`${scaleMeters} m`, scaleEnd + 5, scaleY);
-  const point = entity => ({ x: ox + entity.x * scale, y: oy + entity.y * scale });
+  const point = (...args) => map.point(...args);
   const spawners = state.spawners ?? [];
   const selectedSpawner = spawners.find(spawner => selected === `spawner:${spawner.id}`);
   if (selectedSpawner?.spawnRadius > 0) {
@@ -639,9 +675,6 @@ function drawWorld() {
     ctx.restore();
   }
   const selectedAnimal = state.animals.find(animal => selected === `animal:${animal.id}`);
-  const mapAnimals = selectedAnimal
-    ? [...state.animals.filter(animal => animal !== selectedAnimal), selectedAnimal]
-    : state.animals;
   if (selectedAnimal?.isAlive && selectedAnimal.behavior === 'Socialize' && selectedAnimal.socialCenter) {
     const center = point(selectedAnimal.socialCenter);
     const behavior = state.config.species.find(species => species.name === selectedAnimal.species)?.behavior;
@@ -660,7 +693,7 @@ function drawWorld() {
     for (const neighborId of selectedAnimal.socialNeighbors ?? []) {
       const neighbor = state.animals.find(animal => animal.id === neighborId && animal.isAlive);
       if (!neighbor) continue;
-      const neighborPoint = point(neighbor);
+      const neighborPoint = point(neighbor, true);
       ctx.beginPath();
       ctx.moveTo(center.x, center.y);
       ctx.lineTo(neighborPoint.x, neighborPoint.y);
@@ -681,7 +714,7 @@ function drawWorld() {
   if (selectedAnimal?.isAlive && selectedAnimal.hasPlan && selectedAnimal.currentActivity?.status === 'Running') {
     const target = selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId);
     if (target) {
-      const animalPoint = point(selectedAnimal);
+      const animalPoint = point(selectedAnimal, true);
       const targetPoint = point(target);
       ctx.strokeStyle = speciesColor(selectedAnimal.species);
       ctx.setLineDash([5, 4]);
@@ -692,98 +725,9 @@ function drawWorld() {
       ctx.setLineDash([]);
     }
   }
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '10px system-ui';
-  const sourceRadius = Math.max(6, Math.min(12, scale * 1.1));
-  for (const source of state.sources) {
-    const pos = point(source);
-    if (selected === `source:${source.id}`) {
-      ctx.strokeStyle = '#175b9b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, sourceRadius + 6, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#175b9b55';
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, source.interactionRange * scale, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.fillStyle = source.kind === 'BerryBush' ? foodColors.Berry : foodColors.Apple;
-    ctx.beginPath();
-    if (source.kind === 'BerryBush') ctx.roundRect(pos.x - sourceRadius, pos.y - sourceRadius * .75, sourceRadius * 2, sourceRadius * 1.5, 5);
-    else ctx.arc(pos.x, pos.y, sourceRadius, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.fillText(String(source.food), pos.x, pos.y);
-    if (state.sources.length <= 24 || selected === `source:${source.id}`) {
-      ctx.fillStyle = '#53624f';
-      ctx.fillText(`${source.kind === 'BerryBush' ? 'B' : 'T'}${source.id}`, pos.x, pos.y + sourceRadius + 9);
-    }
-  }
-  for (const animal of mapAnimals) {
-    const pos = point(animal);
-    const index = state.config.species.findIndex(species => species.name === animal.species);
-    const isSelected = selected === `animal:${animal.id}`;
-    if (isSelected) {
-      ctx.strokeStyle = '#175b9b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 13, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = animal.isAlive ? 1 : .45;
-    ctx.fillStyle = animal.isAlive ? speciesColor(animal.species) : '#969c92';
-    ctx.beginPath();
-    if (index % 2 === 1) {
-      ctx.moveTo(pos.x, pos.y - 8);
-      ctx.lineTo(pos.x + 8, pos.y + 6);
-      ctx.lineTo(pos.x - 8, pos.y + 6);
-      ctx.closePath();
-    } else ctx.arc(pos.x, pos.y, 7, 0, Math.PI * 2);
-    ctx.fill();
-    if (!animal.isAlive) {
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(pos.x - 3, pos.y - 3);
-      ctx.lineTo(pos.x + 3, pos.y + 3);
-      ctx.moveTo(pos.x + 3, pos.y - 3);
-      ctx.lineTo(pos.x - 3, pos.y + 3);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    if (isSelected || (animal.isAlive && state.config.experiment === 'AppleWorld')) {
-      ctx.fillStyle = '#624b36';
-      ctx.fillText(String(animal.id), pos.x, pos.y - 14);
-    }
-    if (animal.isAlive && (isSelected || state.config.experiment === 'AppleWorld')) {
-      const ratio = Math.max(0, Math.min(1, animal.satiety / animal.maxSatiety));
-      ctx.fillStyle = '#cbd3c4';
-      ctx.fillRect(pos.x - 9, pos.y + 10, 18, 3);
-      ctx.fillStyle = ratio > .3 ? '#5e8d55' : '#c66a3c';
-      ctx.fillRect(pos.x - 9, pos.y + 10, 18 * ratio, 3);
-    }
-  }
-  for (const spawner of spawners) {
-    const pos = point(spawner);
-    ctx.beginPath();
-    ctx.moveTo(pos.x, pos.y - 10);
-    ctx.lineTo(pos.x + 10, pos.y);
-    ctx.lineTo(pos.x, pos.y + 10);
-    ctx.lineTo(pos.x - 10, pos.y);
-    ctx.closePath();
-    ctx.fillStyle = spawner.enabled ? spawnerColor : '#68776b';
-    ctx.fill();
-    ctx.strokeStyle = spawner === selectedSpawner ? '#175b9b' : '#fff';
-    ctx.lineWidth = spawner === selectedSpawner ? 3 : 1;
-    ctx.stroke();
-    ctx.fillStyle = '#fff';
-    ctx.fillText('S', pos.x, pos.y);
-  }
 }
 $('worldCanvas').onclick = event => {
-  if (!view || !state) return;
+  if (!worldMap.scale || !state) return;
   const rect = $('worldCanvas').getBoundingClientRect();
   const x = event.clientX - rect.left;
   const y = event.clientY - rect.top;
@@ -791,7 +735,8 @@ $('worldCanvas').onclick = event => {
   let distance = 23;
   for (const [kind, entities] of [['spawner', state.spawners ?? []], ['source', state.sources], ['animal', state.animals]]) {
     for (const entity of entities) {
-      const current = Math.hypot(view.ox + entity.x * view.scale - x, view.oy + entity.y * view.scale - y);
+      const pos = worldMap.point(entity, kind === 'animal');
+      const current = Math.hypot(pos.x - x, pos.y - y);
       if (current < distance) {
         nearest = `${kind}:${entity.id}`;
         distance = current;
@@ -801,7 +746,7 @@ $('worldCanvas').onclick = event => {
   selected = nearest;
   $('entitySelect').value = selected;
   renderInspector();
-  drawWorld();
+  worldMap.invalidate();
 };
 const chartData = new Map();
 function chart(id, legendId, series) {
@@ -917,8 +862,8 @@ function renderEvents() {
     list.append(item);
   }
 }
-new ResizeObserver(() => { drawWorld(); drawCharts(); }).observe($('worldCanvas').parentElement);
-window.addEventListener('resize', () => { drawWorld(); drawCharts(); });
+new ResizeObserver(drawCharts).observe($('worldCanvas').parentElement);
+window.addEventListener('resize', drawCharts);
 async function poll() {
   try {
     if (!busy) {
@@ -927,6 +872,7 @@ async function poll() {
     }
   } catch (error) {
     networkFailed = true;
+    worldMap.disconnect();
     showError(error);
     $('statusBadge').textContent = 'Connection interrupted';
   } finally {

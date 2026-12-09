@@ -167,6 +167,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt);
     }
     public WorldObservation Observe() => Observe(includeDead: true);
+    public WorldObservation ObserveLiving() => Observe(includeDead: false);
 
     public IReadOnlyList<SpawnerState> ObserveSpawners() => Array.AsReadOnly(spawners.Select(spawner=>
     {

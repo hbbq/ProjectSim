@@ -9,6 +9,21 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Aquarium and current production
+
+Release `1.0.0-forever.5` adds [Aquarium Mode](http://127.0.0.1:5272/aquarium/). It is designed for passive fullscreen observation. The [detailed viewer](http://127.0.0.1:5272/) remains available for inspection and administration.
+
+| Food | Sources | Capacity per source | Current production interval | Energy / eating duration |
+| --- | ---: | ---: | ---: | ---: |
+| Apples | 16 | 6 | 256 ± 43 s | 32 / 5 s |
+| Berries | 12 | 6 | 245 ± 37 s | 28 / 4 s |
+
+Combined nominal output is about 6.69 units per simulated minute, down about 25% from 8.91, while stock is below capacity. Each source retains its pending production deadline. The new intervals apply when scheduling the subsequent deadlines.
+
+The controlled cutover on 2026-12-09 kept the world ID and timeline at tick 279,638 (27,963.8 simulated seconds). The paused save preserved 17 living animals, both spawners, 78 apples and 54 berries. Events 492–494 recorded the upgrade, food production and metrics interval changes. Playback resumed at 5×. The rollback pair is at `artifacts/forever/upgrade-aquarium-20261209T140234469Z/before/`.
+
+The upgrade sets persistent metrics sampling to 600 simulated seconds and schedules the first new sample 600 simulated seconds after the cutover. Prior measurements and cumulative counters carry forward. Significant events are recorded at their own simulation boundaries and immediately appear in recent world events. Running-world history becomes durable on a successful save. Live viewer updates, runtime diagnostics and 60-second wall-clock autosaves have independent cadences.
+
 ## Expanded world
 
 Release `1.0.0-forever.4` expanded Forever World on 2026-12-09 at tick 203,319 (20,331.9 simulated seconds). The paused restore preserved the world ID, timeline and all 17 living animals. The original plant IDs 1–7 and both spawner IDs were retained. New plant IDs are 575–595. Of the 47 apples and 33 berries available at cutover, 23 apples and 15 berries moved to new plants. All available food was preserved. The upgrade recorded events 355–359 and resumed at 5×. The rollback pair is at `artifacts/forever/upgrade-expansion-20261209T134113016Z/before/`.
@@ -34,7 +49,7 @@ Both species use these initial multipliers. Existing movement requests gain the 
 
 ## Deployed ecology
 
-On 2026-12-09, Forever World was rebalanced at tick 52,964 (5,296.4 simulated seconds). The live checkpoint takes precedence over the original initialization preset. The rebalance used seed 42, 0.1-second ticks, a population limit of 60 and the original 32 × 24 m layout. At that time the four apple trees and three berry bushes each held up to 12 units. The expansion above supersedes the plant counts, capacities and production intervals.
+On 2026-12-09, Forever World was rebalanced at tick 52,964 (5,296.4 simulated seconds). The live checkpoint takes precedence over the original initialization preset. The rebalance used seed 42, 0.1-second ticks, a population limit of 60 and the original 32 × 24 m layout. At that time the four apple trees and three berry bushes each held up to 12 units. The expansion supersedes the original counts and capacities. The current production intervals are listed above.
 
 | Species parameter | Species A, previous → deployed | Species B, previous → deployed |
 | --- | ---: | ---: |
@@ -102,7 +117,7 @@ Automatic restore requires a readable and compatible primary save. For diagnosis
 
 The `data/history/` directory holds one append-only JSON Lines file and one parent descriptor per timeline. Each metrics or event record carries `schemaVersion`, `worldId`, `timelineId`, `sequence`, `tick`, `simulatedSeconds`, `atUtc`, `category`, `type` and a structured `payload`. `description` is optional. The world snapshot holds its cursor and current aggregate state. The journal stores previous samples and significant changes separately.
 
-- **Periodic metrics.** The first sample is at creation, then every 60 simulated seconds by default. Set `World:MetricsIntervalSeconds` at initialization or startup to a value from 1 to 86,400 simulated seconds. The configured interval persists with the checkpoint, and a startup override records the change. The `WorldMetrics` payload contains stable metric IDs, dimensions and values. It includes `population.living`, `population.natural_births`, `population.spawned`, `population.deaths`, `food.available`, `animal.average_satiety`, `animal.average_age_seconds` and `entity.count`. Population totals include species dimensions, deaths also include cause totals, and food and entity counts use food and entity types. Satiety and age averages use living animals and omit empty groups. Since save format 3, per-species metrics include `animal.behavior.resting`, `animal.behavior.wandering`, `animal.behavior.socializing`, `animal.behavior.foraging` and `animal.activity.eating`. Eating is counted from the running consumption activity and can overlap with Forage. Older journal samples retain the metrics recorded when they were written.
+- **Periodic metrics.** The first sample is at creation. The initialization default is 60 simulated seconds and the current Forever World interval is 600. Set `World:MetricsIntervalSeconds` at initialization, upgrade preparation or startup to a value from 1 to 86,400 simulated seconds. The configured interval persists with the checkpoint, and a startup override records the change. The `WorldMetrics` payload contains stable metric IDs, dimensions and values. It includes `population.living`, `population.natural_births`, `population.spawned`, `population.deaths`, `food.available`, `animal.average_satiety`, `animal.average_age_seconds` and `entity.count`. Population totals include species dimensions, deaths also include cause totals, and food and entity counts use food and entity types. Satiety and age averages use living animals and omit empty groups. Since save format 3, per-species metrics include `animal.behavior.resting`, `animal.behavior.wandering`, `animal.behavior.socializing`, `animal.behavior.foraging` and `animal.activity.eating`. Eating is counted from the running consumption activity and can overlap with Forage. Older journal samples retain the metrics recorded when they were written.
 - **Significant world events.** Creation, introduction of content, species falling to zero or returning at a tick boundary, configuration, playback changes, upgrades, migrations and timeline forks use structured event types. Routine births, deaths and spawns contribute to cumulative metrics.
 - **Runtime diagnostics.** The viewer's 720 rolling chart samples, 200 recent simulation messages and 1,000 recent dead animals are bounded in memory and start fresh after a restart. High-frequency activity and decision messages stay in this category.
 
@@ -151,7 +166,7 @@ Use a separate data directory for disposable test worlds. Initialization refuses
 9. Set aside the existing deployment and data directories and place the candidate application and validated data in `artifacts/forever/app/` and `artifacts/forever/data/`. Carry forward the journal files for the same world, including any archived timeline segments.
 10. Start `projectsim-world` through BQ. The prepared save starts paused.
 11. Inspect identity, tick, application version, entities, plans and save status in the viewer.
-12. Confirm the new configuration and significant history events. The explicit expansion migration writes the events during upgrade preparation.
+12. Confirm the new configuration and significant history events written during upgrade preparation.
 13. Resume at the pre-upgrade speed once the authorized paused checks pass.
 
 From `ProjectSim`, for the format 3 to 4 expansion on a working copy:
@@ -162,5 +177,14 @@ dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDi
 ~~~
 
 The explicit expansion accepts a format 3 save and writes a paused format 4 save. It records `ApplicationUpgraded`, `WorldExpanded`, `FoodProductionChanged`, `ContentIntroduced` and `SaveMigrated` on the existing timeline. Normal startup validates the published binary's own application version and save format. For a future already transformed copy, use `--World:Migration="description of the applied transformation"` to record the change. The archived release 1.0.0-forever.3 binary has the earlier format 2 to 3 behavior migration.
+
+From `ProjectSim`, for the format 4 aquarium and metrics upgrade on a working copy:
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.4 --World:ReduceFoodProduction=true --World:MetricsIntervalSeconds=600
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+The explicit food adjustment accepts the expanded world's existing plant counts and production settings. Save format stays at 4. Preparation records `ApplicationUpgraded`, `FoodProductionChanged` and `ConfigurationChanged` on the existing timeline and writes a paused checkpoint.
 
 For rollback, pause and stop the upgraded instance with authorization. Preserve its app and data as a pair for diagnosis. Restore the previous application and its matched pre-upgrade checkpoint together. Preserve journal files from before and after the upgrade, and keep the latest complete copy of each compatible append-only segment. If a future upgrade changes the journal schema, use its designated rollback copy and retain the other history separately. Validate with the restored binary and start through BQ. Inspect the restored world while paused and resume after approval. Keep the only copy of each world save away from any incompatible binary.

@@ -50,6 +50,12 @@ Periodic decision intervals, Scheduled latency and activity durations use simula
 
 In Forever World the configuration and actor registration enforce Asynchronous decisions, including after restore. The coordinator dispatches computation outside the simulation lock, and the worker continues existing plans while decisions are pending. The web worker polls without awaiting while holding the state lock. A blocked single step remains pending until it advances exactly once. Reset pauses at tick zero and disposes the previous world. Playback can fall behind its target speed when ticks or decisions require more work.
 
+## Observation views
+
+The detailed viewer uses `GET /api/state` for inspection, runtime diagnostics and charts. Aquarium Mode at `/aquarium/` polls `GET /api/aquarium` for a compact detached snapshot under the same simulation lock. It includes living animals, source stock, spawners, playback and bounds. Both views draw the same local SVGs and individual numeric plant counts with the shared canvas renderer. Sprite and thought-bubble mappings live in the browser.
+
+The renderer interpolates between received positions for short intervals while the same world is running. It keeps the last meaningful movement heading while stationary, stops interpolating when paused or disconnected, and snaps to a fresh position after a reset, reconnect or world change. It draws frames during movement and redraws stationary scenes on updates or presentation changes. The aquarium suspends polling while its tab is hidden and retries with backoff during outages.
+
 ## History and limits
 
 Statistics begin at tick zero. Each subsequent sample uses the first tick boundary at or after the previous sample plus the configured interval. The history retains up to the configured capacity of samples. Births, deaths and death causes are cumulative for the run. Species behavior counts measure current intentions and active eating counts measure consumption. Eating can overlap with Forage. Mean satiety uses living animals of that species and records zero when the population is empty. Inspection retains the last 1,000 dead animals and the event log retains the last 200 entries.

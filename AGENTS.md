@@ -13,3 +13,21 @@
 - Keep README, architecture, verification and experiment results current. See `docs/forever-world.md` for deployment, recovery and migration.
 - Use subagents sparingly for substantial disjoint work or focused review when useful, using configured defaults and roles where supported. Respect session concurrency limits.
 - On Windows, execute from `D:/SC/BQ`, then change into `ProjectSim` inside the command. Do not bypass sandbox denials or alter unrelated services.
+
+
+## Experimental World Development
+
+ProjectSim is an experimental simulation platform, not a simulator designed to produce predetermined desirable outcomes.
+
+- Prefer introducing simple mechanisms and observing their interactions over attempting to predict or engineer emergent outcomes.
+- Verify technical correctness, not ecological, economic or social desirability.
+- Choose reasonable initial parameters without extensive balancing, optimization or parameter sweeps.
+- Unexpected, unstable, inefficient or seemingly irrational emergent behavior is not automatically a defect.
+- Do not introduce corrective mechanisms for hypothetical problems before they have been observed.
+- When the owner observes undesirable or interesting behavior, investigate its causes and experiment with targeted changes.
+- Use Forever World as an evolving experimental environment, not as a finished or balanced product.
+- Perform focused technical verification before deployment, but do not require prolonged observation or proof of ecological balance.
+- Preserve world identity, state and history through controlled upgrades.
+- Prioritize development velocity, experimentation and discovery over speculative correctness and premature optimization.
+
+We define the rules. We observe the consequences. We change the rules when we have a reason to do so.

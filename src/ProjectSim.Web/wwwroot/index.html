@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -6,12 +6,15 @@
   <title>ProjectSim</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
-  <script src="app.js" defer></script>
+  <script type="module" src="app.js"></script>
 </head>
 <body>
   <header>
     <div><h1 id="experimentTitle">ProjectSim</h1><p id="experimentSubtitle"></p></div>
-    <span class="badge" id="statusBadge">Connecting…</span>
+    <div class="header-actions">
+      <a href="/aquarium/">Aquarium Mode</a>
+      <span class="badge" id="statusBadge">Connecting…</span>
+    </div>
   </header>
   <main>
     <section class="observation">

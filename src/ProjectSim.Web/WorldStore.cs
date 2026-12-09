@@ -118,7 +118,8 @@ internal sealed class WorldStore : IDisposable
         return EcosystemSimulation.RestoreCheckpoint(save.Simulation);
     }
 
-    public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration, bool expandWorld = false)
+    public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null)
     {
         using var store = Open(directory);
         var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld);
@@ -130,6 +131,13 @@ internal sealed class WorldStore : IDisposable
             var result = ForeverWorldExpansion.Expand(previous.Simulation);
             previous = previous with { Simulation = result.Checkpoint };
             expansion = result.Report;
+        }
+        FoodProductionAdjustment[]? foodAdjustment = null;
+        if (reduceFoodProduction)
+        {
+            var result = ForeverWorldFoodProduction.Reduce(previous.Simulation);
+            previous = previous with { Simulation = result.Checkpoint };
+            foodAdjustment = result.Food;
         }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
@@ -161,13 +169,27 @@ internal sealed class WorldStore : IDisposable
                     species = simulation.Config.Species.Select(species => new { species.Name, species.MovementModes }).ToArray() },
                 "Introduced configurable Socialize, Wander, Forage, Run and Flee movement modes."));
         }
+        if (foodAdjustment is not null)
+            records.Add(history.Record(++sequence, tick, seconds, "event", "FoodProductionChanged",
+                new { sources = foodAdjustment, existingProductionDeadlinesPreserved = true },
+                "Reduced nominal food production by approximately 25%. Apple intervals are 256 +/- 43 simulated seconds and berry intervals are 245 +/- 37 simulated seconds."));
+        var nextMetricAt = previous.NextMetricAt;
+        var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;
+        if (metricsIntervalSeconds != previous.MetricsIntervalSeconds)
+        {
+            nextMetricAt = seconds + metricsIntervalSeconds;
+            records.Add(history.Record(++sequence, tick, seconds, "event", "ConfigurationChanged",
+                new { setting = "metricsIntervalSeconds", previousValue = previous.MetricsIntervalSeconds, value = metricsIntervalSeconds },
+                $"Metrics interval changed to {metricsIntervalSeconds:g} simulated seconds."));
+        }
         if (!string.IsNullOrWhiteSpace(migration))
             records.Add(history.Record(++sequence, tick, seconds, "event", "SaveMigrated",
                 new { formatVersion = SaveFormatVersion, migration }, migration));
         await history.AppendAsync(records.ToArray());
         await store.WriteAsync(previous with
         {
-            ApplicationVersion = ApplicationVersion, IsRunning = false, SavedAtUtc = now, HistoryCursor = history.PublishedCursor
+            ApplicationVersion = ApplicationVersion, IsRunning = false, SavedAtUtc = now, HistoryCursor = history.PublishedCursor,
+            MetricsIntervalSeconds = metricsIntervalSeconds, NextMetricAt = nextMetricAt
         });
         Console.WriteLine($"Prepared paused world {previous.Id} at tick {simulation.Clock.Tick} for {ApplicationVersion}.");
     }

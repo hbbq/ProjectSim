@@ -1,0 +1,331 @@
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const fullCircle = 2 * Math.PI;
+const fruitSpots = [[-.16, -.07], [.13, -.15], [.06, .09], [-.08, -.22], [.22, .02], [-.23, .12]];
+
+export function speciesSprite(name, index) {
+  if (name === 'Species A') return 'a';
+  if (name === 'Species B') return 'b';
+  return index % 2 === 1 ? 'b' : 'a';
+}
+
+export function sourceSprite(kind) {
+  return kind === 'BerryBush' ? 'berry' : 'apple';
+}
+
+function circle(ctx, x, y, radius, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, fullCircle);
+  ctx.fill();
+}
+
+function fruit(ctx, type, x, y, radius) {
+  const berry = type === 'Berry';
+  circle(ctx, x, y, radius + .6, berry ? '#383459' : '#903d26');
+  circle(ctx, x, y, radius, berry ? '#7269bf' : '#e56940');
+  circle(ctx, x - radius * .3, y - radius * .36, radius * .29, berry ? '#c1b4ef' : '#ffba7d');
+}
+
+function thought(animal, sourceTypes) {
+  if (animal.behavior === 'Rest') return 'Rest';
+  const hungry = animal.hungry ?? animal.satiety < animal.hungerThreshold;
+  const eating = animal.eating ?? (animal.activity === 'ConsumeFood' && animal.currentActivity?.status === 'Running');
+  if (animal.behavior === 'Forage' && hungry && !eating) {
+    return sourceTypes.get(animal.targetSourceId) ?? 'Hungry';
+  }
+  return null;
+}
+
+function drawThought(ctx, kind, x, y) {
+  circle(ctx, x + 5, y + 9, 1.5, '#fff5db');
+  circle(ctx, x, y, 8.5, '#fff5db');
+  ctx.beginPath();
+  ctx.arc(x, y, 8.5, 0, fullCircle);
+  ctx.strokeStyle = '#6f755982';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  if (kind === 'Rest') {
+    ctx.fillStyle = '#52697d';
+    ctx.font = 'bold 9px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('Zz', x, y);
+  } else if (kind === 'Hungry') {
+    ctx.strokeStyle = '#7b6642';
+    ctx.lineWidth = 1.25;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y - 4);
+    ctx.lineTo(x - 4, y - 1);
+    ctx.lineTo(x, y - 1);
+    ctx.lineTo(x, y - 4);
+    ctx.moveTo(x - 2, y - 4);
+    ctx.lineTo(x - 2, y + 4);
+    ctx.moveTo(x + 3, y + 4);
+    ctx.lineTo(x + 3, y - 4);
+    ctx.lineTo(x + 5, y + 1);
+    ctx.lineTo(x + 3, y + 1);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+  } else if (kind === 'Berry') {
+    fruit(ctx, kind, x - 2.3, y + 1, 2.3);
+    fruit(ctx, kind, x + 2.3, y + 1, 2.3);
+    fruit(ctx, kind, x, y - 2, 2.3);
+  } else {
+    ctx.strokeStyle = '#59704a';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 1, y - 5);
+    ctx.lineTo(x + 3, y - 6);
+    ctx.stroke();
+    fruit(ctx, kind, x, y + .5, 4);
+  }
+}
+
+export class WorldMap {
+  constructor(canvas, { aquarium = false, drawOverlays } = {}) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.aquarium = aquarium;
+    this.drawOverlays = drawOverlays;
+    this.showThoughts = true;
+    this.tracks = new Map();
+    this.images = {};
+    for (const key of ['a', 'b', 'apple', 'berry', 'spawner', 'ground']) {
+      const img = new Image();
+      img.onload = () => {
+        if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
+        this.invalidate();
+      };
+      img.src = `/sprites/${key}.svg`;
+      this.images[key] = img;
+    }
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.disconnect();
+      else this.resize();
+    });
+    this.resize();
+  }
+
+  resize() {
+    const { width, height } = this.canvas.getBoundingClientRect();
+    if (!width || !height) return;
+    this.width = width;
+    this.height = height;
+    const ratio = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(8300000 / (width * height)));
+    const pixelsWide = Math.max(1, Math.round(width * ratio));
+    const pixelsHigh = Math.max(1, Math.round(height * ratio));
+    if (this.canvas.width !== pixelsWide) this.canvas.width = pixelsWide;
+    if (this.canvas.height !== pixelsHigh) this.canvas.height = pixelsHigh;
+    this.ctx.setTransform(pixelsWide / width, 0, 0, pixelsHigh / height, 0, 0);
+    this.invalidate();
+  }
+
+  update(state) {
+    const now = performance.now();
+    const previous = this.state;
+    const sameWorld = previous && previous.id === state.id && previous?.generation === state.generation &&
+      previous?.config.width === state.config.width && previous?.config.height === state.config.height &&
+      state.tick >= previous.tick;
+    const elapsed = now - this.received;
+    const continuous = sameWorld && this.connected && previous.isRunning && state.isRunning &&
+      elapsed < 1000 && !document.hidden;
+    const duration = continuous && state.tick > previous.tick ? clamp(elapsed, 80, 450) : 0;
+    const tracks = new Map();
+    this.interpolating = false;
+    for (const animal of state.animals) {
+      if (animal.isAlive === false) continue;
+      const old = sameWorld ? this.tracks.get(animal.id) : null;
+      const dx = old ? animal.x - old.x : 0;
+      const dy = old ? animal.y - old.y : 0;
+      const angle = dx * dx + dy * dy > .000001 ? Math.atan2(dy, dx) : old?.angle ?? 0;
+      const track = { x: animal.x, y: animal.y, angle, fromX: animal.x, fromY: animal.y, start: now, end: now };
+      if (old && duration && (dx || dy)) {
+        const { x, y } = this.position(old, now);
+        track.fromX = x;
+        track.fromY = y;
+        track.end += duration;
+        this.interpolating = true;
+      } else if (old && continuous && old.end > now) {
+        tracks.set(animal.id, old);
+        this.interpolating = true;
+        continue;
+      }
+      tracks.set(animal.id, track);
+    }
+    this.tracks = tracks;
+    this.state = state;
+    this.received = now;
+    this.connected = true;
+    this.sourceTypes = new Map(state.sources.map(source => [source.id, source.foodType]));
+    this.species = new Map(state.config.species.map(({ name }, index) => [name, speciesSprite(name, index)]));
+    if (this.aquarium) this.canvas.setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters`);
+    this.invalidate();
+  }
+
+  disconnect() {
+    this.connected = false;
+    this.interpolating = false;
+    for (const track of this.tracks.values()) track.end = track.start;
+    this.invalidate();
+  }
+
+  setThoughts(show) {
+    this.showThoughts = show;
+    this.invalidate();
+  }
+
+  position(track, now) {
+    if (now >= track.end) return track;
+    const fraction = clamp((now - track.start) / (track.end - track.start), 0, 1);
+    return {
+      x: track.fromX + (track.x - track.fromX) * fraction,
+      y: track.fromY + (track.y - track.fromY) * fraction
+    };
+  }
+
+  point(entity, animal = false, now = this.lastFrame) {
+    const track = animal && entity.isAlive !== false ? this.tracks.get(entity.id) : null;
+    const pos = track ? this.position(track, now) : entity;
+    return { x: this.ox + pos.x * this.scale, y: this.oy + pos.y * this.scale };
+  }
+
+  invalidate() {
+    this.dirty = true;
+    this.schedule();
+  }
+
+  schedule() {
+    if (this.frame || !this.state || !this.width || document.hidden) return;
+    this.frame = requestAnimationFrame(now => {
+      this.frame = 0;
+      if (this.dirty || now - this.lastFrame >= 30) {
+        this.draw(now);
+        this.dirty = false;
+      }
+      if (this.interpolating) this.schedule();
+    });
+  }
+
+  sprite(key, x, y, size) {
+    const img = this.images[key];
+    if (img?.naturalWidth) this.ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
+  }
+
+  draw(now) {
+    const { ctx, state, width, height } = this;
+    this.lastFrame = now;
+    this.interpolating = false;
+    for (const track of this.tracks.values()) {
+      if (track.end <= now) continue;
+      this.interpolating = true;
+      break;
+    }
+    const pad = this.aquarium ? 19 : 25;
+    const worldWidth = state.config.width;
+    const worldHeight = state.config.height;
+    const scale = this.scale = Math.max(.001, Math.min((width - 2 * pad) / worldWidth, (height - 2 * pad) / worldHeight));
+    const mapWidth = worldWidth * scale;
+    const mapHeight = worldHeight * scale;
+    const ox = this.ox = (width - mapWidth) / 2;
+    const oy = this.oy = (height - mapHeight) / 2;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = this.ground ?? '#c0d09a';
+    ctx.fillRect(ox, oy, mapWidth, mapHeight);
+    ctx.strokeStyle = '#505d3f';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, mapWidth, mapHeight);
+    this.drawOverlays?.(ctx, this, 'under');
+    const animalSize = clamp(19 + scale * .88, 23, this.aquarium ? 44 : 33);
+    const plantSize = clamp(22 + scale * 1.48, 29, this.aquarium ? 70 : 43);
+    const sourceLabels = [];
+    const bubbleCandidates = [];
+    const animalPositions = [];
+
+    for (const spawner of state.spawners ?? []) {
+      const pos = this.point(spawner);
+      ctx.globalAlpha = spawner.enabled ? .88 : .43;
+      this.sprite('spawner', pos.x, pos.y, animalSize * .85);
+      ctx.globalAlpha = 1;
+    }
+    for (const source of state.sources) {
+      const pos = this.point(source);
+      const sprite = sourceSprite(source.kind);
+      const size = sprite === 'berry' ? plantSize * .86 : plantSize;
+      this.sprite(sprite, pos.x, pos.y, size);
+      const indicators = Math.min(source.food, fruitSpots.length);
+      for (let i = 0; i < indicators; i++) {
+        const [dx, dy] = fruitSpots[i];
+        fruit(ctx, source.foodType, pos.x + dx * size, pos.y + dy * size, clamp(size * .055, 1.8, 3.2));
+      }
+      const label = String(source.food);
+      const halfWidth = Math.max(9, label.length * 3.7 + 4);
+      sourceLabels.push({
+        x: clamp(pos.x + size * .29, halfWidth, width - halfWidth),
+        y: clamp(pos.y + size * .28, 8, height - 8),
+        halfWidth, label
+      });
+    }
+    for (const animal of state.animals) {
+      const alive = animal.isAlive !== false;
+      const pos = this.point(animal, true, now);
+      const rest = animal.behavior === 'Rest';
+      ctx.save();
+      ctx.translate(pos.x, pos.y);
+      ctx.rotate(this.tracks.get(animal.id)?.angle ?? 0);
+      if (alive && rest) ctx.scale(.96, .77);
+      ctx.globalAlpha = alive ? (rest ? .83 : 1) : .36;
+      this.sprite(this.species.get(animal.species), 0, 0, animalSize);
+      ctx.restore();
+      if (this.showThoughts && alive) {
+        animalPositions.push(pos);
+        const kind = thought(animal, this.sourceTypes);
+        if (kind) bubbleCandidates.push({ ...pos, kind });
+      }
+    }
+    if (bubbleCandidates.length) this.drawThoughts(bubbleCandidates, animalPositions, sourceLabels, animalSize);
+    this.drawOverlays?.(ctx, this, 'over');
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const { x, y, halfWidth, label } of sourceLabels) {
+      ctx.fillStyle = '#283b2c';
+      ctx.beginPath();
+      ctx.roundRect(x - halfWidth, y - 7, halfWidth * 2, 14, 6);
+      ctx.fill();
+      ctx.fillStyle = '#fff8e6';
+      ctx.fillText(label, x, y + .25);
+    }
+  }
+
+  drawThoughts(candidates, animals, labels, size) {
+    // At crowded locations give the animals and food counts first use of the screen space.
+    const occupied = new Set();
+    const columns = Math.ceil(this.width / 8) + 2;
+    const cells = (x, y, halfWidth, halfHeight, mark) => {
+      for (let row = Math.floor((y - halfHeight) / 8); row <= Math.floor((y + halfHeight) / 8); row++) {
+        for (let col = Math.floor((x - halfWidth) / 8); col <= Math.floor((x + halfWidth) / 8); col++) {
+          const key = row * columns + col;
+          if (mark) occupied.add(key);
+          else if (occupied.has(key)) return true;
+        }
+      }
+      return false;
+    };
+    for (const { x, y } of animals) cells(x, y, size * .34, size * .34, true);
+    for (const { x, y, halfWidth } of labels) cells(x, y, halfWidth, 7, true);
+    for (const candidate of candidates) {
+      const y = Math.max(10, candidate.y - size * .48 - 17);
+      for (const dx of [0, -13, 13]) {
+        const x = clamp(candidate.x + dx, 10, this.width - 10);
+        if (cells(x, y, 8, 10, false)) continue;
+        drawThought(this.ctx, candidate.kind, x, y);
+        cells(x, y, 8, 10, true);
+        break;
+      }
+    }
+  }
+}
+

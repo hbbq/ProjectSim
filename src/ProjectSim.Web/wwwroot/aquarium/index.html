@@ -1,0 +1,35 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#18251f">
+  <title>ProjectSim · Aquarium</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/aquarium/aquarium.css">
+  <script type="module" src="/aquarium/aquarium.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="world-heading">
+      <h1 id="worldName">ProjectSim</h1>
+      <span class="world-age">World age <time id="worldAge">—</time></span>
+    </div>
+    <div id="playback" class="playback" data-state="connecting"><span class="status-dot" aria-hidden="true"></span><span id="runningStatus">Connecting…</span><span id="playbackSpeed"></span></div>
+    <nav class="presentation" aria-label="Presentation controls">
+      <button id="thoughtsButton" type="button" aria-pressed="true">Thought bubbles</button>
+      <button id="fullscreenButton" type="button" aria-pressed="false">Fullscreen</button>
+      <a id="detailedLink" href="/">Detailed view</a>
+    </nav>
+  </header>
+  <main class="world-stage">
+    <canvas id="worldCanvas" role="img" aria-label="World map"></canvas>
+    <p id="connectionMessage" class="connection-message" role="status">Connecting to the world…</p>
+    <p id="presentationError" class="presentation-error" role="alert" hidden></p>
+  </main>
+  <footer class="world-summary">
+    <section class="summary-group" aria-label="Living animals per species"><span class="summary-label">Living</span><div id="populationCounts" class="counts"></div></section>
+    <section class="summary-group" aria-label="Available food per type"><span class="summary-label">Food</span><div id="foodCounts" class="counts"></div></section>
+  </footer>
+</body>
+</html>

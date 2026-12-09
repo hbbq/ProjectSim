@@ -273,11 +273,109 @@ async function testForever(page, initial) {
   }
 }
 
+async function testAquarium(browser, initial) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const aquarium = await (await api.get('/api/aquarium')).json();
+  assert.equal(aquarium.name, initial.world?.name ?? (initial.config.experiment === 'AppleWorld' ? 'Apple World' : 'Population Dynamics'));
+  assert.equal(aquarium.config.width, initial.config.width);
+  assert.ok(aquarium.animals.every(animal => !('currentActivity' in animal)));
+  assert.equal(aquarium.history, undefined);
+  const apiMethods = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/api/')) apiMethods.push(request.method());
+  });
+  await page.goto(origin + '/aquarium/');
+  await page.locator('body[data-ready="true"]').waitFor();
+  assert.equal(await page.locator('#worldName').innerText(), aquarium.name);
+  assert.equal(await page.locator('#playbackSpeed').innerText(), `${aquarium.speed}×`);
+  assert.match(await page.locator('#populationCounts').innerText(), /Species/);
+  assert.match(await page.locator('#foodCounts').innerText(), /Apples/);
+  const thoughts = page.getByRole('button', { name: /thought/i });
+  assert.equal(await thoughts.getAttribute('aria-pressed'), 'true');
+  await thoughts.click();
+  assert.equal(await thoughts.getAttribute('aria-pressed'), 'false');
+  await thoughts.click();
+  const canvas = page.locator('#worldCanvas');
+  const fullscreen = page.locator('#fullscreenButton');
+  await fullscreen.click();
+  await until(() => page.evaluate(() => document.fullscreenElement !== null), 'enter fullscreen');
+  await fullscreen.click();
+  await until(() => page.evaluate(() => document.fullscreenElement === null), 'exit fullscreen');
+
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
+    await page.setViewportSize(viewport);
+    await until(async () => (await canvas.boundingBox())?.height > viewport.height * .8, 'large aquarium canvas');
+    assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+    await page.evaluate(() => document.fonts.ready);
+    await mkdir('artifacts', { recursive: true });
+    const suffix = initial.world ? 'forever' : 'lab';
+    await page.screenshot({ path: `artifacts/aquarium-${suffix}-${viewport.width}.png` });
+  }
+
+  let blocked = true;
+  await page.route('**/api/aquarium', route => blocked ? route.fulfill({ status: 503 }) : route.continue());
+  await page.locator('#connectionMessage').waitFor();
+  const age = await page.locator('#worldAge').innerText();
+  await page.waitForTimeout(350);
+  assert.equal(await page.locator('#worldAge').innerText(), age);
+  blocked = false;
+  await page.locator('#connectionMessage').waitFor({ state: 'hidden' });
+  assert.ok(apiMethods.length > 1);
+  assert.deepEqual([...new Set(apiMethods)], ['GET']);
+
+  const pausedAquarium = {
+    ...aquarium, isRunning: false,
+    sources: aquarium.sources.map((source, index) => index ? source : { ...source, food: 0 })
+  };
+  await page.evaluate(() => {
+    const ctx = document.getElementById('worldCanvas').getContext('2d');
+    const fillText = ctx.fillText;
+    window.zeroFoodDrawn = false;
+    ctx.fillText = function (text, ...args) {
+      if (text === '0' && this.fillStyle === '#fff8e6') window.zeroFoodDrawn = true;
+      fillText.call(this, text, ...args);
+    };
+  });
+  await page.route('**/api/aquarium', route => route.fulfill({ json: pausedAquarium }));
+  await until(() => page.evaluate(() => window.zeroFoodDrawn), 'numeric label for empty plant');
+
+  const interpolation = await page.evaluate(async () => {
+    const { WorldMap } = await import('/world-map.js');
+    const canvas = document.createElement('canvas');
+    const map = new WorldMap(canvas, { aquarium: true });
+    const initial = {
+      id: 'test', generation: 1, tick: 1, isRunning: true,
+      config: { width: 10, height: 10, species: [{ name: 'Species A' }] },
+      sources: [], animals: [{ id: 1, x: 1, y: 1, species: 'Species A' }]
+    };
+    map.update(initial);
+    const moved = { ...initial, tick: 2, animals: [{ ...initial.animals[0], x: 3, y: 3 }] };
+    map.update(moved);
+    const track = map.tracks.get(1);
+    const halfway = map.position(track, (track.start + track.end) / 2);
+    map.update({ ...moved, isRunning: false });
+    const paused = map.tracks.get(1);
+    map.disconnect();
+    map.update({ ...moved, generation: 2, tick: 0 });
+    const reset = map.tracks.get(1);
+    return { halfway, paused: { x: paused.x, angle: paused.angle, snapped: paused.start === paused.end },
+      reset: { angle: reset.angle, snapped: reset.start === reset.end } };
+  });
+  assert.deepEqual(interpolation, {
+    halfway: { x: 2, y: 2 }, paused: { x: 3, angle: Math.PI / 4, snapped: true },
+    reset: { angle: 0, snapped: true }
+  });
+  await page.close();
+  console.log('PASS Aquarium read-only playback, fullscreen, responsive canvas, reconnection, and interpolation');
+}
+
 try {
   const initial = await state();
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   page.on('pageerror', error => errors.push(error.message));
+  await testAquarium(browser, initial);
   if (initial.mode === 'ForeverWorld') await testForever(page, initial);
   else await testLab(page);
   assert.deepEqual(errors, []);

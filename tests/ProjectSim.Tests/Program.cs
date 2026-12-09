@@ -39,6 +39,7 @@ var tests = new (string Name, Func<Task> Run)[] {
     ("Configuration rejects invalid energy and bounds", Validation),
     ("Checkpoints preserve movement, reserved meals, RNG and reproduction", CheckpointTests.RoundTrip),
     ("Forever controllers cannot stall ticks and pending decisions are reissued", CheckpointTests.PendingAndAsynchronousProgress),
+    ("Food production upgrade preserves world state and existing deadlines", FoodProductionTests.UpgradePreservesWorld),
     ("Single step remains pending without blocking controls", Session)
 };
 var failures = 0;

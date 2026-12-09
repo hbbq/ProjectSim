@@ -1,0 +1,11 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+  <defs>
+    <radialGradient id="leaves" cx="0.35" cy="0.25" r="0.8"><stop stop-color="#7da94e"/><stop offset="0.65" stop-color="#527c39"/><stop offset="1" stop-color="#365c2f"/></radialGradient>
+  </defs>
+  <ellipse cx="37" cy="60" rx="19" ry="6" fill="#263c27" opacity="0.18"/>
+  <path d="M31 38h10l3 25-8 3-7-3Z" fill="#906440" stroke="#664b33" stroke-width="1.5"/>
+  <path d="m35 48 1 14" stroke="#c0935e" stroke-width="2" stroke-linecap="round"/>
+  <path d="M14 42C3 35 8 20 19 18 20 5 36 2 45 12c12-4 24 5 22 17 8 11 0 25-12 25-7 12-23 13-30 3C14 59 7 49 14 42Z" fill="url(#leaves)" stroke="#35552f" stroke-width="1.6"/>
+  <path d="M15 30c-1-7 5-11 13-10 2-10 13-11 18-3M20 49c5 5 14 5 19 0M48 25c7-1 12 3 11 9" fill="none" stroke="#a4be6d" stroke-width="3.5" opacity="0.65" stroke-linecap="round"/>
+  <path d="m27 28 5-3 3 4-5 3Zm18 13 5-3 3 4-5 3ZM20 39l4-3 3 4-4 3Z" fill="#8eb45e" opacity="0.7"/>
+</svg>
