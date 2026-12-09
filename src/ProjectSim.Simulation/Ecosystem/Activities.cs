@@ -12,7 +12,7 @@ public sealed record EcosystemActorContext(EcosystemSimulation World,Entity Acto
         _ => false
     };
 }
-public sealed record MoveToRequest(Position Destination,double Range=0,int? SourceId=null) : ActivityRequest<EcosystemActorContext>
+public sealed record MoveToRequest(Position Destination,MovementMode Mode,double Range=0,int? SourceId=null) : ActivityRequest<EcosystemActorContext>
 {
     public override string Label => SourceId is int id?$"MoveTo source {id}":$"MoveTo ({Destination.X:F1}, {Destination.Y:F1})";
     public override Activity<EcosystemActorContext> Create() => new MoveToActivity(this);
@@ -23,6 +23,7 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
     public override double? Progress => !double.IsFinite(initialDistance)?null:initialDistance<=request.Range?1:Math.Clamp((initialDistance-remainingDistance)/(initialDistance-request.Range),0,1);
     public override int? TargetId => request.SourceId;
     public override object Destination => request.Destination;
+    public MovementMode Mode => request.Mode;
     internal MovementCheckpoint? CaptureMovement() =>
         double.IsFinite(initialDistance) ? new(initialDistance, remainingDistance) : null;
 
@@ -33,14 +34,14 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
     }
     protected override ActivityOutcome OnStart(EcosystemActorContext context)
     {
-        if(context.Actor is not Animal || !context.IsEligible || !context.World.Bounds.Contains(request.Destination) || !double.IsFinite(request.Range) || request.Range<0 || request.SourceId is int id&&!context.World.Sources.Any(s=>s.Id==id))
+        if(context.Actor is not Animal || !context.IsEligible || !Enum.IsDefined(request.Mode) || !context.World.Bounds.Contains(request.Destination) || !double.IsFinite(request.Range) || request.Range<0 || request.SourceId is int id&&!context.World.Sources.Any(s=>s.Id==id))
         { Reason="Invalid actor, destination or target"; return ActivityOutcome.Fail; }
         initialDistance=remainingDistance=context.Animal.Position.DistanceTo(request.Destination);
         return remainingDistance<=request.Range?ActivityOutcome.Complete:ActivityOutcome.Continue;
     }
     protected override ActivityOutcome OnTick(EcosystemActorContext context,double seconds)
     {
-        context.Animal.MoveTowards(request.Destination,seconds,context.World.Bounds);
+        context.Animal.MoveTowards(request.Destination,seconds,context.World.Bounds,request.Mode);
         remainingDistance=context.Animal.Position.DistanceTo(request.Destination);
         if(!context.IsEligible) { Reason="Actor died"; return ActivityOutcome.Fail; }
         return remainingDistance<=request.Range?ActivityOutcome.Complete:ActivityOutcome.Continue;

@@ -17,7 +17,7 @@ public sealed record FoodSourceCheckpoint(int Id, int AvailableFood, double Next
 public sealed record AnimalCheckpoint(
     int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
     double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
-    ActorCheckpoint Actor);
+    ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null);
 
 public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
 
@@ -43,7 +43,7 @@ public sealed record MovementCheckpoint(double InitialDistance, double Remaining
 [JsonDerivedType(typeof(SpawnAnimalCheckpoint), "spawnAnimal")]
 public abstract record ActivityRequestCheckpoint;
 
-public sealed record MoveToCheckpoint(Position Destination, double Range, int? SourceId) : ActivityRequestCheckpoint;
+public sealed record MoveToCheckpoint(Position Destination, MovementMode Mode, double Range, int? SourceId) : ActivityRequestCheckpoint;
 public sealed record ConsumeFoodCheckpoint(int SourceId) : ActivityRequestCheckpoint;
 public sealed record WaitCheckpoint(double DurationSeconds, string Name) : ActivityRequestCheckpoint;
 public sealed record SpawnAnimalCheckpoint : ActivityRequestCheckpoint;
@@ -63,7 +63,7 @@ public sealed partial class EcosystemSimulation
         return new(config, Clock.Tick, Clock.SimulatedSeconds, nextEntityId, random.State, executionRandom.State, nextHistoryAt,
             sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
-                a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)))).ToArray(),
+                a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior)).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray());
@@ -86,7 +86,7 @@ public sealed partial class EcosystemSimulation
 
     private static ActivityRequestCheckpoint CaptureRequest(ActivityRequest<EcosystemActorContext> request) => request switch
     {
-        MoveToRequest move => new MoveToCheckpoint(move.Destination, move.Range, move.SourceId),
+        MoveToRequest move => new MoveToCheckpoint(move.Destination, move.Mode, move.Range, move.SourceId),
         ConsumeFoodRequest meal => new ConsumeFoodCheckpoint(meal.SourceId),
         WaitRequest wait => new WaitCheckpoint(wait.DurationSeconds, wait.Name),
         SpawnAnimalRequest => new SpawnAnimalCheckpoint(),
@@ -167,7 +167,11 @@ public sealed partial class EcosystemSimulation
         {
             if (liveAnimals.TryGetValue(id, out var animal))
             {
-                var restored = new Animal(animal, definitions[animal.Species]) { Origin = animal.Origin };
+                var restored = new Animal(animal, definitions[animal.Species])
+                {
+                    Origin = animal.Origin,
+                    Behavior = RestoreBehavior(animal)
+                };
                 RegisterAnimal(restored);
                 RestoreActor(Actor(id), animal.Actor, restored);
             }
@@ -205,6 +209,26 @@ public sealed partial class EcosystemSimulation
             "Invalid recent events.");
         history.AddRange(saved.History!);
         events.AddRange(saved.Events!);
+    }
+
+    private AnimalBehaviorState RestoreBehavior(AnimalCheckpoint animal)
+    {
+        var behavior = animal.Behavior ?? AnimalBehaviorState.None;
+        var social = behavior.Kind == AnimalBehavior.Socialize;
+        var timed = social || behavior.Kind == AnimalBehavior.Rest;
+        Require(Enum.IsDefined(behavior.Kind) && (timed
+                ? behavior.ExpiresAt is double deadline && AtOrAfterNow(deadline)
+                : behavior.ExpiresAt is null) &&
+            (behavior.Destination is not Position destination
+                ? behavior.Kind != AnimalBehavior.Wander
+                : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize) &&
+            (social ? behavior.SocialCenter is Position center && Bounds.Contains(center) : behavior.SocialCenter is null),
+            $"Invalid behavior for animal {animal.Id}.");
+        var neighbors = behavior.SocialNeighbors?.ToArray();
+        Require(neighbors is not null && (social ? neighbors.Length > 0 : neighbors.Length == 0) &&
+            neighbors.All(id => id > 0 && id <= nextEntityId && id != animal.Id) &&
+            neighbors.Distinct().Count() == neighbors.Length, $"Invalid social neighbors for animal {animal.Id}.");
+        return behavior with { SocialNeighbors = Array.AsReadOnly(neighbors!) };
     }
 
     private void RestoreCounters(Dictionary<string, int>? saved, Dictionary<string, int> counters, string label)
@@ -298,8 +322,8 @@ public sealed partial class EcosystemSimulation
 
     private ActivityRequest<EcosystemActorContext> RestoreRequest(ActivityRequestCheckpoint? saved, bool isAnimal) => saved switch
     {
-        MoveToCheckpoint move when isAnimal && Bounds.Contains(move.Destination) && Nonnegative(move.Range) &&
-            (move.SourceId is null || sources.Any(s => s.Id == move.SourceId)) => new MoveToRequest(move.Destination, move.Range, move.SourceId),
+        MoveToCheckpoint move when isAnimal && Enum.IsDefined(move.Mode) && Bounds.Contains(move.Destination) && Nonnegative(move.Range) &&
+            (move.SourceId is null || sources.Any(s => s.Id == move.SourceId)) => new MoveToRequest(move.Destination, move.Mode, move.Range, move.SourceId),
         ConsumeFoodCheckpoint meal when isAnimal && sources.Any(s => s.Id == meal.SourceId) => new ConsumeFoodRequest(meal.SourceId),
         WaitCheckpoint wait when isAnimal && Nonnegative(wait.DurationSeconds) && !string.IsNullOrWhiteSpace(wait.Name) =>
             new WaitRequest(wait.DurationSeconds, wait.Name),

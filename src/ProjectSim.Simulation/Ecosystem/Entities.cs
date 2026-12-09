@@ -64,6 +64,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
         NextReproductionAgeSeconds = state.NextReproductionAgeSeconds;
     }
 
+    public AnimalBehaviorState Behavior { get; internal set; } = AnimalBehaviorState.None;
     public SpeciesDefinition Species { get; }
     public AnimalOrigin Origin { get; internal set; }
     public Position Position { get; private set; }
@@ -93,11 +94,15 @@ public sealed class Animal : Entity, ISpatial, INourishable
         if(IsAlive && AgeSeconds+1e-9>=MaximumLifespanSeconds) DeathCause=Ecosystem.DeathCause.OldAge;
     }
     internal void Feed(double energy) { if(IsAlive) Satiety=Math.Min(MaxSatiety,Satiety+energy); }
-    internal double MoveTowards(Position destination,double seconds,WorldBounds bounds)
+    internal double MoveTowards(Position destination,double seconds,WorldBounds bounds,MovementMode mode)
     {
         if(!IsAlive) return 0;
-        var next=bounds.Clamp(Position.MoveTowards(destination,Speed*seconds)); var distance=Position.DistanceTo(next);
-        Position=next; Consume(distance*Species.MovementEnergyPerMeter); return distance;
+        var parameters=Species.MovementModes.For(mode);
+        var next=bounds.Clamp(Position.MoveTowards(destination,Speed*parameters.SpeedMultiplier*seconds));
+        var distance=Position.DistanceTo(next);
+        Position=next;
+        Consume(distance*Species.MovementEnergyPerMeter*parameters.EnergyCostPerMeterMultiplier);
+        return distance;
     }
     internal void PayReproduction()
     {
@@ -106,7 +111,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
     }
 }
 
-public sealed record ActivityState(string Name,string Status,double ElapsedSeconds,double? DurationSeconds,double? Progress,int? TargetId,Position? Destination,string? Reason);
+public sealed record ActivityState(string Name,string Status,double ElapsedSeconds,double? DurationSeconds,double? Progress,int? TargetId,Position? Destination,string? Reason,MovementMode? MovementMode=null,double? EffectiveMovementSpeed=null);
 public sealed record FoodSourceState(int Id,FoodSourceKind Kind,FoodType FoodType,double X,double Y,int Food,int Capacity,double NextProductionAt,double EnergyPerUnit,double ConsumptionDurationSeconds,double InteractionRange)
 { public Position Position => new(X,Y); }
 public sealed record AnimalState(int Id,string Species,double X,double Y,double Satiety,double MaxSatiety,bool IsAlive,
@@ -114,48 +119,18 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     double HungerThreshold,IReadOnlyList<FoodType> CompatibleFoodTypes,bool ReproductionEligible,double ReproductionCooldownRemaining,DeathCause? DeathCause,
     string Activity,int? TargetSourceId,ActivityState? CurrentActivity,string PlanStatus,bool HasPlan,IReadOnlyList<string> RemainingPlan,
     bool DecisionPending,bool DecisionReady,DecisionTimingPolicy DecisionPolicy,long? DecisionRequestId,double? DecisionRequestedAt,
-    double? DecisionApplyAt,double? LastDecisionAppliedAt,double? ComputationMilliseconds,long DecisionRequests,long DecisionsApplied,string? DecisionError,AnimalOrigin Origin)
+    double? DecisionApplyAt,double? LastDecisionAppliedAt,double? ComputationMilliseconds,long DecisionRequests,long DecisionsApplied,string? DecisionError,AnimalOrigin Origin,
+    AnimalBehavior Behavior,double? BehaviorRemainingSeconds,Position? BehaviorDestination,IReadOnlyList<int> SocialNeighbors,
+    Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt)
 { public Position Position => new(X,Y); }
-public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double RestDurationSeconds,double WaitDurationSeconds);
-public sealed record SpeciesStatistics(string Name,int Living,int Births,int Deaths,double AverageSatiety,long Spawned);
+public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
+    IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed);
+public sealed record SpeciesStatistics(string Name,int Living,int Births,int Deaths,double AverageSatiety,long Spawned,AnimalBehaviorCounts? Behavior=null);
 public sealed record FoodStatistics(FoodType FoodType,int Available);
 public sealed record HistorySample(long Tick,double SimulatedSeconds,int LivingAnimals,int Births,int Deaths,int StarvationDeaths,int OldAgeDeaths,
     IReadOnlyList<SpeciesStatistics> Species,IReadOnlyList<FoodStatistics> Food,bool PopulationLimitReached,long Spawned);
 public sealed record SimulationEvent(long Tick,string Message);
 
-public sealed class ForagingController : IController<WorldObservation,EcosystemActorContext>
-{
-    public ValueTask<Decision<EcosystemActorContext>> DecideAsync(WorldObservation observation,DecisionRequestInfo request,CancellationToken cancellationToken)
-    {
-        var animal=observation.Animals.Single(a=>a.Id==request.ActorId);
-        var activity = animal.HasPlan ? animal.Activity : null;
-        if (activity == ConsumeFoodActivity.ActivityName)
-            return ValueTask.FromResult(Decision<EcosystemActorContext>.Keep());
-
-        var hungry = animal.Satiety < animal.HungerThreshold;
-        if (!hungry && activity != "MoveTo")
-            return activity == "Rest"
-                ? ValueTask.FromResult(Decision<EcosystemActorContext>.Keep())
-                : ReplacePlan(new WaitRequest(observation.RestDurationSeconds, "Rest"));
-
-        var position = animal.Position;
-        var source = observation.Sources.Where(s => s.Food > 0 && animal.CompatibleFoodTypes.Contains(s.FoodType))
-            .OrderBy(s => position.DistanceTo(s.Position)).ThenBy(s => s.Id).FirstOrDefault();
-        if (source is null)
-            return activity == "Wait"
-                ? ValueTask.FromResult(Decision<EcosystemActorContext>.Keep())
-                : ReplacePlan(new WaitRequest(observation.WaitDurationSeconds));
-        if (activity == "MoveTo" && animal.TargetSourceId == source.Id)
-            return ValueTask.FromResult(Decision<EcosystemActorContext>.Keep());
-
-        return position.DistanceTo(source.Position) <= source.InteractionRange
-            ? ReplacePlan(new ConsumeFoodRequest(source.Id))
-            : ReplacePlan(new MoveToRequest(source.Position, source.InteractionRange, source.Id), new ConsumeFoodRequest(source.Id));
-
-        static ValueTask<Decision<EcosystemActorContext>> ReplacePlan(params ActivityRequest<EcosystemActorContext>[] plan) =>
-            ValueTask.FromResult(Decision<EcosystemActorContext>.Replace(plan) with { PreserveRunningActivity = ConsumeFoodActivity.ActivityName });
-    }
-}
 public sealed class DelayedController(IController<WorldObservation,EcosystemActorContext> inner,double delaySeconds) : IController<WorldObservation,EcosystemActorContext>
 {
     internal bool IsBuiltIn => inner is ForagingController;

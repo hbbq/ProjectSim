@@ -62,3 +62,35 @@ A two-minute live sample at 1× began 23 simulated seconds after resuming, with 
 The deployed binary validated the independent backup and staged save. The paused live restore matched the staged config, IDs, sampled traits, ages, satiety, food stocks, spawner counts, cumulative population counters and journal lineage. The same service advanced and saved at 1× after resuming. Binary hashes matched before and after the cutover. The Release build, all 29 C# checks, and Playwright checks on Lab and Forever World passed. The Debug build was blocked by the running Lab's DLL lock.
 
 Local experiment and migration evidence is under `artifacts/ecology-rebalance/`. See the [Forever World operations guide](forever-world.md#deployed-ecology) for the complete tuning values and cutover details.
+
+## Spontaneous and social behavior · 2026-12-09
+
+Two fresh Lab runs used the live rebalanced ecology and the selected Forever World behavior parameters. Each began with four Species A and three Species B animals and ran for about eight simulated minutes at 30×. Both retained all seven animals, with no births in this window. These runs used the same placement rules as a fresh world and are short observations of the feature.
+
+| Seed | Decision policy | Simulated seconds sampled | Social movement legs observed | Social Rest to MoveTo transitions observed |
+| --- | --- | ---: | ---: | ---: |
+| 42 | Synchronous | 483.6 | 5 | 2 |
+| 93 | Asynchronous | 482.9 | 8 | 4 |
+
+Both runs showed Rest, Wander and Socialize, plus normal food pursuit and eating. In both, Species B was observed socializing more often than Species A. The Asynchronous run had pending animal decisions in 68 of 110 samples and never reported a decision wait. Polls sampled roughly every four simulated seconds, so brief activity transitions could fall between samples. Full samples are under `artifacts/behavior-lab-runs.json`.
+
+- The solution built without warnings and all 32 C# checks passed. Browser checks passed against Lab and the paused upgraded Forever World.
+- Format 2 to 3 migration was checked on a disposable snapshot and again with a reserved meal and a movement plan. The exact existing plan records, food reservation, both RNGs and prior history carried across.
+- The live upgrade used the paused boundary at tick 127,844 and restored all 17 animals. No meal reservation or food plan was active at that boundary. The original timeline gained the application upgrade, feature introduction and save migration events. After resuming at 5×, Forever World advanced and saved new behavior metrics for both species.
+
+See the [Forever World operations guide](forever-world.md#spontaneous-behavior) for the deployed settings and rollback pair.
+
+## World expansion and movement modes · 2026-12-09
+
+Two fresh Lab runs used the expanded 64 × 48 map with 28 plants, the rebalanced animal physiology, and the proposed movement multipliers. Each began with seven animals and 84 available food units. Both ran for about 20 simulated minutes at 50× and retained all seven animals.
+
+| Seed | Decision policy | Simulated seconds sampled | Distinct plants used for observed meals | Animals observed outside the original bounds | Final apples / berries |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 42 | Synchronous | 1,200.9 | 7 | 6 of 7 | 87 / 72 |
+| 93 | Asynchronous | 1,206.9 | 7 | 6 of 7 | 87 / 71 |
+
+Wander, Socialize and Forage movement were observed at their configured effective speeds. Food accumulated overall while meals occurred at plants in the old and added terrain. The Asynchronous run had pending decisions in 104 of 164 samples and no wait for decisions. These polls can miss brief meals or movements and cover an early period in the expanded ecology. Full samples are under `artifacts/expansion-lab-runs.json`.
+
+Build and all 35 C# checks passed. Browser checks covered the movement inspector, editable mode settings and the expanded map at desktop and mobile widths. Disposable migrations validated seeded positions and unique source IDs, food conservation and nominal production, and active social, wandering and forage movement alongside an already reserved meal.
+
+Forever World was restored at tick 203,319 with 17 living animals, 47 available apples and 33 available berries. The live boundary had no active move or reserved meal. The paused viewer and checkpoint matched the prior state apart from the documented expansion and movement settings. Playback resumed at 5×, then advanced and saved fresh metrics on the same timeline. The [operations guide](forever-world.md#expanded-world) records the release, resource changes and rollback location.

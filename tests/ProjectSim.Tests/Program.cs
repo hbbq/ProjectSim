@@ -7,11 +7,17 @@ using ProjectSim.Mechanisms;
 var tests = new (string Name, Func<Task> Run)[] {
     ("Activity terminal effects happen once", Lifecycle),
     ("Movement persists and charges actual distance", Movement),
+    ("Movement modes apply speed and actual-distance energy multipliers", MovementModeTests.DistanceAndEnergy),
+    ("Movement configuration preserves sampled base characteristics", MovementModeTests.IndividualCharacteristics),
+    ("Movement modes and activity progress survive checkpoints", MovementModeTests.Checkpoint),
     ("Food compatibility and nearest compatible foraging", Compatibility),
     ("Foragers keep moving until a closer source becomes available", ForagingRetargets),
     ("Foragers abandon a depleted target, then leave their wait when food returns", ForagingDepletion),
     ("Foragers keep resting until hungry", ForagingRest),
     ("A delayed foraging replacement preserves a meal started in the meantime", ForagingDelayedReplacement),
+    ("Seeded weighted selections and bounded wander destinations", BehaviorTests.SelectionAndWander),
+    ("Social behavior updates eligible neighbors and retains suitable movement", BehaviorTests.SocialBehavior),
+    ("Behavior state and duration survive a checkpoint round trip", BehaviorTests.Checkpoint),
     ("Consumption reserves once and feeds on completion", Consumption),
     ("Abort refunds food within capacity", AbortConsumption),
     ("Plans advance automatically and discard failed tails", Plans),
@@ -92,7 +98,7 @@ static async Task Movement()
     using var world = World(Config() with { TickSeconds = .25, Species = [Species() with {
         InitialSatiety = 80, BasalEnergyPerSecond = 1, MovementEnergyPerMeter = 2 }] });
     var id = world.Animals.Single().Id; var calls = 0;
-    world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(5, 1)))); }));
+    world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(5, 1),MovementMode.Forage))); }));
     await Steps(world, 4); Near(3, world.Animals.Single().Position.X); Near(75, world.Animals.Single().Satiety);
     Equal(1, calls); Near(1, Actor(world, id).CurrentActivity!.ElapsedSeconds); Near(.5, Actor(world, id).CurrentActivity!.Progress!.Value);
     await Steps(world, 4); Near(5, world.Animals.Single().Position.X); Near(70, world.Animals.Single().Satiety); Equal(1, calls);
@@ -169,16 +175,19 @@ static async Task ForagingDepletion()
 static async Task ForagingRest()
 {
     using var world = World(Config() with {
-        Sources = [Food()], RestDurationSeconds = 10,
-        Species = [Species() with { InitialSatiety = 77, BasalEnergyPerSecond = 2, DecisionIntervalSeconds = 1 }]
+        Sources = [Food()],
+        Species = [Species() with { InitialSatiety = 77, BasalEnergyPerSecond = 2, DecisionIntervalSeconds = 1,
+            Behavior = new() { RestWeight = 1, WanderWeight = 0, SocializeWeight = 0, MinRestSeconds = 10, MaxRestSeconds = 10 } }]
     }, automate: true);
     var id = world.Animals.Single().Id;
     await Steps(world, 4);
     var state = Actor(world, id);
     Equal("Rest", state.Activity);
+    Equal(AnimalBehavior.Rest, state.Behavior);
     Near(2, state.CurrentActivity!.ElapsedSeconds);
     await world.StepAsync();
     Equal("ConsumeFood", Actor(world, id).Activity);
+    Equal(AnimalBehavior.Forage, Actor(world, id).Behavior);
 }
 static async Task ForagingDelayedReplacement()
 {
@@ -228,7 +237,7 @@ static async Task Plans()
     using var world = World(Config() with { TickSeconds = 1, Sources = [Food() with { Position = new(4, 1) }], Species = [Species() with { MovementSpeed = 1 }] });
     var id = world.Animals.Single().Id; var calls = 0;
     world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(calls == 1
-        ? Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(4, 1)), new ConsumeFoodRequest(world.Sources[0].Id), new WaitRequest(1))
+        ? Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(4, 1),MovementMode.Forage), new ConsumeFoodRequest(world.Sources[0].Id), new WaitRequest(1))
         : Decision<EcosystemActorContext>.Keep()); }));
     await Steps(world, 6); Near(4, world.Animals.Single().Position.X); Near(70, world.Animals.Single().Satiety); Equal(1, calls); Equal("Completed", Actor(world, id).PlanStatus);
     using var failed = World(Config() with { Sources = [Food() with { InitialFood = 0 }] }); id = failed.Animals.Single().Id;
@@ -340,7 +349,7 @@ static async Task Asynchronous()
     await Steps(world, 5); Equal(5L, world.Clock.Tick); Near(45, world.Animals.Single().Satiety); Near(5, Actor(world, id).CurrentActivity!.ElapsedSeconds); Equal(1, gate.Calls);
     gate.Result.SetResult(Decision<EcosystemActorContext>.Keep()); await Ready(world, id); await world.StepAsync(); Near(5, Actor(world, id).LastDecisionAppliedAt!.Value);
     var stale = new Gate(); world.SetController(id, stale); await world.StepAsync(); world.AssignPlan(id, new WaitRequest(42));
-    stale.Result.SetResult(Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(20, 1)))); await world.StepAsync();
+    stale.Result.SetResult(Decision<EcosystemActorContext>.Replace(new MoveToRequest(new(20, 1),MovementMode.Forage))); await world.StepAsync();
     Equal("Wait", Actor(world, id).CurrentActivity!.Name); Near(42, Actor(world, id).CurrentActivity!.DurationSeconds!.Value);
 }
 static string Snapshot(EcosystemSimulation world) => JsonSerializer.Serialize(new {

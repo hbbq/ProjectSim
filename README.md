@@ -1,10 +1,10 @@
 # ProjectSim
 
-ProjectSim is a small .NET simulation sandbox. The same viewer and command-line runner support **Experiment 001 · Apple World**, a foraging and decision-timing demonstration, and **Experiment 002 · Population Dynamics**, a two-species ecosystem with renewable food, reproduction, starvation and aging.
+ProjectSim is a small .NET simulation sandbox. The same viewer and command-line runner support **Experiment 001 · Apple World**, a foraging and decision-timing demonstration, and **Experiment 002 · Population Dynamics**, a two-species ecosystem with renewable food, reproduction, starvation and aging. Both share the animal controller for foraging, rest, wandering and same-species social attraction.
 
 ## Environments
 
-[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World advances continuously at 1× by default and uses Asynchronous decisions for every actor. Its deployed ecology spaces meals by minutes and lifespans by days. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World advances continuously at 1× by default and uses Asynchronous decisions for every actor. Its 64 × 48 m world has 16 apple trees and 12 berry bushes. The deployed ecology spaces meals by minutes and lifespans by days. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
 ## Start Lab with BQ
 
@@ -23,7 +23,7 @@ Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population D
 
 1. Choose an **Experiment** and **Preset** under **Experiment setup**. Expand the world, species or food-source groups to edit parameters. Use **Apply configuration & reset** to create the edited world. **Reset world** recreates the active configuration.
 2. Select **Start** or **Single step**. Speed is simulated seconds per wall-clock second. At 20×, about 20 simulated seconds elapse per real second when computation permits. Tick duration is a separate setting.
-3. Click an entity on the map or choose one in the inspector. Animals show age, individual traits, satiety, reproduction status, activity, plan and decision timing. Recently dead animals also show their cause of death.
+3. Click an entity on the map or choose one in the inspector. Animals show behavioral intention and physical activity alongside age, satiety, reproduction and decision timing. A moving animal shows its movement mode and effective speed. Inspect a socializing animal to see its neighbors, their center and the desired proximity on the map. Recently dead animals also show their cause of death.
 4. Follow the five charts for living populations, cumulative births and deaths, deaths by cause, available food and average satiety of living animals. Hover over a chart for sample values.
 
 | Population Dynamics preset | What to explore |
@@ -38,7 +38,7 @@ Species A moves faster and reaches reproductive age sooner. It has higher energy
 
 Apple World includes Asynchronous, Scheduled and Synchronous demonstration presets. Try them at 1× to see how artificial wall-clock computation delays affect decision application, pausing and single-stepping. Ordinary foraging controllers respond immediately.
 
-Foragers reconsider food at their configured decision interval. When two animals approach the same source and one takes the last unit, the other can switch to the nearest available compatible source or wait for food to return.
+Foragers reconsider food at their configured decision interval and finish meals already underway. Satiated animals choose a weighted Rest, Wander or Socialize intention and retain it across decisions. Hunger interrupts spontaneous behavior at a decision boundary. Expand a species’ **Spontaneous behavior** settings in Lab to edit weights, time and distance ranges, and social limits. The species summary reports the current intentions and the count of active meals. Expand **Movement modes** for a species to adjust the speed and energy cost per meter for Socialize, Wander, Forage, Run and Flee. The standard controller uses the first three modes.
 
 ## Run headlessly
 

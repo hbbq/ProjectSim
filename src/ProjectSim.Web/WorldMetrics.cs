@@ -33,6 +33,14 @@ internal static class WorldMetrics
             Add("population.natural_births", species.Births, dimensions);
             Add("population.spawned", species.Spawned, dimensions);
             Add("population.deaths", species.Deaths, dimensions);
+            if (species.Behavior is { } behavior)
+            {
+                Add("animal.behavior.resting", behavior.Resting, dimensions);
+                Add("animal.behavior.wandering", behavior.Wandering, dimensions);
+                Add("animal.behavior.socializing", behavior.Socializing, dimensions);
+                Add("animal.behavior.foraging", behavior.Foraging, dimensions);
+                Add("animal.activity.eating", behavior.Eating, dimensions);
+            }
             if (species.Living > 0)
             {
                 Add("animal.average_satiety", (decimal)species.AverageSatiety, dimensions);

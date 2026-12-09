@@ -6,7 +6,7 @@ namespace ProjectSim.Mechanisms;
 public enum DecisionTimingPolicy { Asynchronous, Scheduled, Synchronous }
 public sealed record DecisionSettings(DecisionTimingPolicy Policy, double IntervalSeconds, double LatencySeconds, double TimeoutWallSeconds);
 public sealed record DecisionRequestInfo(long Generation, int ActorId, long RequestId, double RequestedAt, double? ApplyAt, DecisionTimingPolicy Policy);
-public sealed record Decision<TContext>(IReadOnlyList<ActivityRequest<TContext>>? Plan)
+public record Decision<TContext>(IReadOnlyList<ActivityRequest<TContext>>? Plan)
 {
     // Keep this activity if it is running when the result reaches its application boundary.
     public string? PreserveRunningActivity { get; init; }
@@ -20,13 +20,15 @@ public interface IController<TObservation, TContext>
 }
 
 public sealed class DecisionAgent<TObservation, TContext>(int actorId, PlanExecutor<TContext> execution,
-    IController<TObservation, TContext> controller, DecisionSettings settings, Func<bool> eligible)
+    IController<TObservation, TContext> controller, DecisionSettings settings, Func<bool> eligible,
+    Func<Decision<TContext>, Decision<TContext>>? prepareDecision = null)
 {
     public int ActorId { get; } = actorId;
     public PlanExecutor<TContext> Execution { get; } = execution;
     public IController<TObservation, TContext> Controller { get; internal set; } = controller;
     public DecisionSettings Settings { get; internal set; } = settings;
     public bool IsEligible => eligible();
+    internal Decision<TContext> PrepareDecision(Decision<TContext> decision) => prepareDecision?.Invoke(decision) ?? decision;
     public double NextDecisionAt { get; internal set; }
     public long RequestsIssued { get; internal set; }
     public long ResultsApplied { get; internal set; }
@@ -156,11 +158,16 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
                 log($"Actor {agent.ActorId} decision failed: {agent.LastDecisionError}; retry at interval"); continue;
             }
             agent.ResultsApplied++; agent.LastAppliedAt = now;
-            if (outcome.Result.Plan is not null &&
-                !(agent.Execution.Current is { Status: ActivityStatus.Running } activity && activity.Name == outcome.Result.PreserveRunningActivity))
+            if (agent.Execution.Current is { Status: ActivityStatus.Running } activity && activity.Name == outcome.Result.PreserveRunningActivity)
+                continue;
+            try
             {
-                try { agent.Execution.Replace(outcome.Result.Plan); }
-                catch (ArgumentException ex) { agent.LastDecisionError = ex.Message; agent.Execution.Reconsider = false; log($"Actor {agent.ActorId} invalid plan: {ex.Message}"); }
+                var decision = agent.PrepareDecision(outcome.Result);
+                if (decision.Plan is not null) agent.Execution.Replace(decision.Plan);
+            }
+            catch (ArgumentException ex)
+            {
+                agent.LastDecisionError = ex.Message; agent.Execution.Reconsider = false; log($"Actor {agent.ActorId} invalid plan: {ex.Message}");
             }
         }
         return true;

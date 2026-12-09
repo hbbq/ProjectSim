@@ -40,7 +40,7 @@ internal static class CheckpointTests
         using var original = new EcosystemSimulation(worldConfig, [new(1, 1), new(6, 1)]);
         var walkingId = original.Animals[0].Id;
         var eatingId = original.Animals[1].Id;
-        original.AssignPlan(walkingId, new MoveToRequest(new(9, 1)), new WaitRequest(4));
+        original.AssignPlan(walkingId, new MoveToRequest(new(9, 1),MovementMode.Forage), new WaitRequest(4));
         original.AssignPlan(eatingId, new ConsumeFoodRequest(original.Sources[0].Id));
         await original.StepAsync();
 

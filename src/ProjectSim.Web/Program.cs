@@ -35,7 +35,8 @@ try
             case "prepare-upgrade":
                 await WorldStore.PrepareUpgradeAsync(directory,
                     builder.Configuration["World:PreviousVersion"] ?? throw new ArgumentException("Specify --World:PreviousVersion."),
-                    builder.Configuration["World:Migration"]);
+                    builder.Configuration["World:Migration"],
+                    builder.Configuration.GetValue("World:ExpandWorld", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");

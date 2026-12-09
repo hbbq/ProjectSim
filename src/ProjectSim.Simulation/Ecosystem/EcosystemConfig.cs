@@ -42,6 +42,8 @@ public sealed record SpeciesDefinition
     public double MaximumLifespanSeconds { get; init; } = 180;
     public double DecisionIntervalSeconds { get; init; } = 1;
     public bool ReproductionEnabled { get; init; } = true;
+    public AnimalBehaviorConfig Behavior { get; init; } = new();
+    public MovementModeConfig MovementModes { get; init; } = new();
 }
 public sealed record EcosystemConfig
 {
@@ -53,7 +55,6 @@ public sealed record EcosystemConfig
     public int PopulationLimit { get; init; } = 300;
     public double HistoryIntervalSeconds { get; init; } = 1;
     public int HistoryCapacity { get; init; } = 2000;
-    public double RestDurationSeconds { get; init; } = 3;
     public double WaitDurationSeconds { get; init; } = 1;
     public DecisionTimingPolicy DecisionPolicy { get; init; } = DecisionTimingPolicy.Synchronous;
     public bool RequireAsynchronousDecisions { get; init; }
@@ -72,7 +73,7 @@ public sealed record EcosystemConfig
         Check(Enum.IsDefined(Experiment),"Unknown experiment.");
         Check(In(Width,1,10000)&&In(Height,1,10000)&&In(TickSeconds,.001,60),"Invalid world dimensions or tick duration.");
         Check(PopulationLimit is >=1 and <=10000 && HistoryCapacity is >=2 and <=10000 && In(HistoryIntervalSeconds,.001),"Invalid population or history limits.");
-        Check(In(RestDurationSeconds,.001)&&In(WaitDurationSeconds,.001)&&In(IndividualVariation,0,.5)&&In(DemoDecisionDelaySeconds,0,120),"Invalid activity duration, variation or demo delay.");
+        Check(In(WaitDurationSeconds,.001)&&In(IndividualVariation,0,.5)&&In(DemoDecisionDelaySeconds,0,120),"Invalid activity duration, variation or demo delay.");
         ValidateActorSettings(new(DecisionPolicy,1,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
         Check(Sources is not null && Sources.Length<=500 && Sources.All(s=>s is not null),"At most 500 sources are supported.");
         Check(Species is not null && Species.Length is >=1 and <=16 && Species.All(s=>s is not null),"Define 1..16 species.");
@@ -97,6 +98,10 @@ public sealed record EcosystemConfig
             Check(In(s.MinimumReproductiveAgeSeconds,0)&&In(s.ReproductionCooldownSeconds,.001)&&In(s.ReproductionSatietyThreshold,0,s.MaxSatiety),"Invalid reproduction age, cooldown or threshold.");
             Check(In(s.ReproductionEnergyCost,0,s.MaxSatiety)&&In(s.OffspringInitialSatiety,.001,s.MaxSatiety)&&s.ReproductionEnergyCost>=s.OffspringInitialSatiety,"Reproduction cost must cover offspring satiety.");
             Check(In(s.MaximumLifespanSeconds,.001),"Lifespan must be positive.");
+            Check(s.Behavior is not null,"Missing animal behavior settings.");
+            s.Behavior!.Validate();
+            Check(s.MovementModes is not null,"Missing movement mode settings.");
+            s.MovementModes!.Validate();
             ValidateActorSettings(DecisionSettings(s));
         }
         foreach(var spawner in Spawners!)

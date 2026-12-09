@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using ProjectSim.Ecosystem;
 using ProjectSim.Experiments;
@@ -11,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 2;
+    internal const int SaveFormatVersion = 4;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -69,16 +70,34 @@ internal sealed class WorldStore : IDisposable
         Console.WriteLine($"Initialized {newWorld.Name} ({id}) at {store.SavePath}.");
     }
 
-    public static async Task<WorldSave> ReadAsync(string path, string expectedVersion)
+    public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
+        ReadAsync(path, expectedVersion, expandWorld: false);
+
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var document = await JsonDocument.ParseAsync(stream);
         if (document.RootElement.ValueKind != JsonValueKind.Object ||
             !document.RootElement.TryGetProperty("formatVersion", out var format) ||
-            !format.TryGetInt32(out int version) || version != SaveFormatVersion)
-            throw new InvalidDataException($"Unsupported world save format. This application requires format {SaveFormatVersion}.");
-        var save = document.Deserialize<WorldSave>(JsonOptions) ?? throw new InvalidDataException("Empty world save.");
+            !format.TryGetInt32(out int version))
+            throw new InvalidDataException("Missing world save format.");
+        WorldSave? save;
+        if (expandWorld)
+        {
+            if (version != 3)
+                throw new InvalidDataException("World expansion requires a format 3 save.");
+            var migrated = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
+            IntroduceMovementModes(migrated);
+            save = migrated.Deserialize<WorldSave>(JsonOptions);
+        }
+        else
+        {
+            if (version != SaveFormatVersion)
+                throw new InvalidDataException($"Unsupported world save format. This application requires format {SaveFormatVersion}.");
+            save = document.Deserialize<WorldSave>(JsonOptions);
+        }
+        if (save is null) throw new InvalidDataException("Empty world save.");
         if (!string.Equals(save.ApplicationVersion, expectedVersion, StringComparison.Ordinal))
             throw new InvalidDataException($"World save requires application '{save.ApplicationVersion}'; expected '{expectedVersion}'. Use the matching deployment or prepare an upgrade on a copy.");
         if (save.Id == Guid.Empty || string.IsNullOrWhiteSpace(save.Name) || save.CreatedAtUtc == default ||
@@ -99,12 +118,19 @@ internal sealed class WorldStore : IDisposable
         return EcosystemSimulation.RestoreCheckpoint(save.Simulation);
     }
 
-    public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration)
+    public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration, bool expandWorld = false)
     {
         using var store = Open(directory);
-        var previous = await ReadAsync(store.SavePath, previousVersion);
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
+        WorldExpansionReport? expansion = null;
+        if (expandWorld)
+        {
+            var result = ForeverWorldExpansion.Expand(previous.Simulation);
+            previous = previous with { Simulation = result.Checkpoint };
+            expansion = result.Report;
+        }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
         var history = TimelineHistory.Restore(store.HistoryDirectory, previous.Id, previous.HistoryCursor,
@@ -118,6 +144,23 @@ internal sealed class WorldStore : IDisposable
                 new { parent = previous.HistoryCursor }, "Continued from an older saved boundary."));
         records.Add(history.Record(++sequence, tick, seconds, "event", "ApplicationUpgraded",
             new { previousVersion, currentVersion = ApplicationVersion }, $"{previousVersion} to {ApplicationVersion}."));
+        if (expansion is not null)
+        {
+            migration = string.IsNullOrWhiteSpace(migration)
+                ? "Migrated format 3 to 4, expanded bounds and resources, redistributed excess food without loss, and assigned explicit movement modes to saved movement requests."
+                : migration;
+            records.Add(history.Record(++sequence, tick, seconds, "event", "WorldExpanded", expansion,
+                "Expanded Forever World to 64 by 48 meters with 16 apple trees and 12 berry bushes."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "FoodProductionChanged",
+                new { sources = expansion.Food, sourceCapacity = ForeverWorldExpansion.SourceCapacity,
+                    appleIntervalSeconds = 192, appleVariationSeconds = 32, berryIntervalSeconds = 184, berryVariationSeconds = 28,
+                    discardedFood = 0, existingProductionPhaseMultiplier = 4 },
+                "Reduced each source production rate to one quarter and capacity to six. Redistributed excess food to new same-type sources."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "ContentIntroduced",
+                new { movementModes = Enum.GetNames<MovementMode>(),
+                    species = simulation.Config.Species.Select(species => new { species.Name, species.MovementModes }).ToArray() },
+                "Introduced configurable Socialize, Wander, Forage, Run and Flee movement modes."));
+        }
         if (!string.IsNullOrWhiteSpace(migration))
             records.Add(history.Record(++sequence, tick, seconds, "event", "SaveMigrated",
                 new { formatVersion = SaveFormatVersion, migration }, migration));
@@ -129,6 +172,32 @@ internal sealed class WorldStore : IDisposable
         Console.WriteLine($"Prepared paused world {previous.Id} at tick {simulation.Clock.Tick} for {ApplicationVersion}.");
     }
 
+    private static void IntroduceMovementModes(JsonObject save)
+    {
+        var simulation = save["simulation"]?.AsObject() ?? throw new InvalidDataException("Missing simulation.");
+        var config = simulation["config"]?.AsObject() ?? throw new InvalidDataException("Missing configuration.");
+        var species = config["species"]?.AsArray() ?? throw new InvalidDataException("Missing species.");
+        foreach (var definition in species)
+            definition!["movementModes"] = JsonSerializer.SerializeToNode(new MovementModeConfig(), JsonOptions);
+
+        var animals = simulation["animals"]?.AsArray() ?? throw new InvalidDataException("Missing animals.");
+        foreach (var animal in animals)
+        {
+            var plan = animal?["actor"]?["plan"]?.AsObject() ?? throw new InvalidDataException("Missing animal plan.");
+            var purpose = animal!["behavior"]?["kind"]?.GetValue<string>();
+            var mode = purpose is "Socialize" or "Wander" or "Forage" ? purpose : "Forage";
+            if (plan["current"]?["request"] is JsonObject current) AddMode(current, mode);
+            if (plan["remaining"] is JsonArray remaining)
+                foreach (var request in remaining.OfType<JsonObject>()) AddMode(request, mode);
+        }
+        save["formatVersion"] = SaveFormatVersion;
+
+        static void AddMode(JsonObject request, string purpose)
+        {
+            if (request["kind"]?.GetValue<string>() == "moveTo")
+                request["mode"] = request["sourceId"] is null ? purpose : "Forage";
+        }
+    }
     public async Task WriteAsync(WorldSave save, bool initial = false)
     {
         var temporary = SavePath + "." + Guid.NewGuid().ToString("N") + ".tmp";

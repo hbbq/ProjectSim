@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const $ = id => document.getElementById(id);
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
@@ -22,7 +22,6 @@ const worldFields = [
   ['individualVariation', 'Individual variation (0 disables)', 0, .5],
   ['historyIntervalSeconds', 'History sampling (sim s)', .001, 1000000],
   ['historyCapacity', 'History sample limit', 2, 10000, true],
-  ['restDurationSeconds', 'Rest duration (sim s)', .001, 1000000],
   ['waitDurationSeconds', 'Wait duration (sim s)', .001, 1000000],
   ['decisionLatencySeconds', 'Scheduled latency (sim s)', 0, 1000000],
   ['demoDecisionDelaySeconds', 'Demo computation delay (wall s)', 0, 120],
@@ -30,9 +29,9 @@ const worldFields = [
 ];
 const speciesFields = [
   ['initialPopulation', 'Initial population', 0, 10000, true],
-  ['movementSpeed', 'Movement speed (m/s)', 0, 10000],
+  ['movementSpeed', 'Base movement speed (m/s)', 0, 10000],
   ['basalEnergyPerSecond', 'Basal energy per second', 0, 1000000],
-  ['movementEnergyPerMeter', 'Movement energy per meter', 0, 1000000],
+  ['movementEnergyPerMeter', 'Base movement energy per meter', 0, 1000000],
   ['maxSatiety', 'Maximum satiety', .001, 1000000],
   ['initialSatiety', 'Initial satiety', 0, 1000000],
   ['hungerThreshold', 'Hunger threshold', 0, 1000000],
@@ -44,6 +43,7 @@ const speciesFields = [
   ['maximumLifespanSeconds', 'Maximum lifespan (sim s)', .001, 1000000],
   ['decisionIntervalSeconds', 'Decision interval (sim s)', .001, 1000000]
 ];
+const movementModes = ['Socialize', 'Wander', 'Forage', 'Run', 'Flee'];
 const sourceFields = [
   ['initialFood', 'Initial food units', 0, 100000, true],
   ['capacity', 'Maximum food units', 1, 100000, true],
@@ -52,6 +52,20 @@ const sourceFields = [
   ['energyPerUnit', 'Energy per food unit', 0, 1000000],
   ['consumptionDurationSeconds', 'Consumption duration (sim s)', 0, 1000000],
   ['interactionRange', 'Interaction range (m)', 0, 10000]
+];
+const behaviorFields = [
+  ['restWeight', 'Rest relative weight', 0, 1000000],
+  ['wanderWeight', 'Wander relative weight', 0, 1000000],
+  ['socializeWeight', 'Socialize relative weight', 0, 1000000],
+  ['minRestSeconds', 'Minimum rest duration (sim s)', .001, 1000000],
+  ['maxRestSeconds', 'Maximum rest duration (sim s)', .001, 1000000],
+  ['minWanderDistance', 'Minimum wander distance (m)', 0, 10000],
+  ['maxWanderDistance', 'Maximum wander distance (m)', 0, 10000],
+  ['minSocializeSeconds', 'Minimum socialize duration (sim s)', .001, 1000000],
+  ['maxSocializeSeconds', 'Maximum socialize duration (sim s)', .001, 1000000],
+  ['maxSocialNeighbors', 'Maximum social neighbors', 1, 10000, true],
+  ['maxSocialDistance', 'Maximum social distance (m)', .001, 10000],
+  ['desiredSocialProximity', 'Desired social proximity (m)', 0, 10000]
 ];
 
 function clone(value) {
@@ -226,6 +240,20 @@ function renderConfig() {
     nameLabel.append(input);
     section.grid.append(nameLabel);
     for (const field of speciesFields) numberField(section.grid, species, prefix, field);
+    const behavior = group('Spontaneous behavior', false, `behavior-${index}`);
+    for (const field of behaviorFields) numberField(behavior.grid, species.behavior, prefix + 'behavior.', field);
+    behavior.details.classList.add('full');
+    section.grid.append(behavior.details);
+    const movement = group('Movement modes', false, `movement-${index}`);
+    for (const mode of movementModes) {
+      const key = mode.toLowerCase();
+      const multipliers = species.movementModes[key];
+      const modePrefix = prefix + `movementModes.${key}.`;
+      numberField(movement.grid, multipliers, modePrefix, ['speedMultiplier', `${mode} speed multiplier`, Number.MIN_VALUE, 100]);
+      numberField(movement.grid, multipliers, modePrefix, ['energyCostPerMeterMultiplier', `${mode} energy per meter multiplier`, 0, 100]);
+    }
+    movement.details.classList.add('full');
+    section.grid.append(movement.details);
     const reproduction = document.createElement('label');
     reproduction.className = 'checkbox-label full';
     const enabled = document.createElement('input');
@@ -428,8 +456,14 @@ function render() {
   if (selector.value !== selected) selected = '';
   const living = state.animals.filter(animal => animal.isAlive);
   const counts = new Map();
+  const behaviorCounts = new Map();
   for (const animal of living) counts.set(animal.activity, (counts.get(animal.activity) || 0) + 1);
-  $('animalStatus').textContent = [...counts].map(([activity, count]) => `${count} ${activity}`).join(' · ');
+  for (const animal of living) behaviorCounts.set(animal.behavior ?? 'None', (behaviorCounts.get(animal.behavior ?? 'None') || 0) + 1);
+  const behaviorSummary = document.createElement('div');
+  behaviorSummary.textContent = 'Behavior — ' + [...behaviorCounts].map(([behavior, count]) => `${count} ${behavior}`).join(' · ');
+  const activitySummary = document.createElement('div');
+  activitySummary.textContent = 'Activity — ' + [...counts].map(([activity, count]) => `${count} ${activity}`).join(' · ');
+  $('animalStatus').replaceChildren(behaviorSummary, activitySummary);
   legend('worldLegend', [
     { label: 'Apple tree', color: foodColors.Apple }, { label: 'Berry bush', color: foodColors.Berry },
     ...state.config.species.map(species => ({ label: species.name, color: speciesColor(species.name) })),
@@ -492,15 +526,24 @@ function renderInspector() {
       ['Satiety', `${format(entity.satiety)} / ${format(entity.maxSatiety)}`],
       ['Hunger threshold', format(entity.hungerThreshold)],
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
-      ['Individual speed', `${format(entity.speed, 3)} m/s`],
+      ['Individual base speed', `${format(entity.speed, 3)} m/s`],
       ['Individual basal consumption', `${format(entity.basalEnergyPerSecond, 3)} energy/s`],
-      ['Movement consumption', `${format(entity.movementEnergyPerMeter, 3)} energy/m`],
+      ['Base movement consumption', `${format(entity.movementEnergyPerMeter, 3)} energy/m`],
       ['Compatible food', entity.compatibleFoodTypes.join(', ') || 'None'],
       ['Reproduction', reproduction],
       ['Minimum reproductive age', `${format(species.minimumReproductiveAgeSeconds)} sim s`],
       ['Reproduction cost', format(species.reproductionEnergyCost)],
       ['Reproduction satiety threshold', format(species.reproductionSatietyThreshold)],
+      ['Behavior', entity.behavior ?? 'None'],
+      ['Behavior time remaining', entity.behaviorRemainingSeconds == null ? '—' : `${format(entity.behaviorRemainingSeconds, 2)} sim s`],
+      ['Behavior destination', entity.behaviorDestination ? `${format(entity.behaviorDestination.x)}, ${format(entity.behaviorDestination.y)} m` : 'None'],
+      ['Social neighbors', entity.socialNeighbors?.join(', ') || 'None'],
+      ['Social center', entity.socialCenter ? `${format(entity.socialCenter.x)}, ${format(entity.socialCenter.y)} m` : 'None'],
       ['Activity', activity?.name || 'None'], ['Activity status', activity?.status || 'None'],
+      ...(activity?.movementMode == null ? [] : [
+        ['Movement mode', activity.movementMode],
+        ['Effective movement speed', `${format(activity.effectiveMovementSpeed, 3)} m/s`]
+      ]),
       ...(activity?.reason ? [['Activity reason', activity.reason]] : []),
       ['Elapsed', activity ? `${format(activity.elapsedSeconds, 2)} sim s` : '—'],
       ['Duration', activity?.durationSeconds == null ? (activity ? 'Until condition' : '—') : `${format(activity.durationSeconds, 2)} sim s`],
@@ -546,7 +589,9 @@ function surface(canvas) {
 }
 function drawWorld() {
   if (!state) return;
-  const { ctx, width, height } = surface($('worldCanvas'));
+  const canvas = $('worldCanvas');
+  const { ctx, width, height } = surface(canvas);
+  canvas.setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters. Click an entity or use the entity selector to inspect it.`);
   const pad = 25;
   const scale = Math.max(.001, Math.min((width - 2 * pad) / state.config.width, (height - 2 * pad) / state.config.height));
   const ox = (width - state.config.width * scale) / 2;
@@ -557,6 +602,24 @@ function drawWorld() {
   ctx.strokeStyle = '#d5dfcd';
   ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, state.config.width * scale, state.config.height * scale);
+  const scaleMeters = 10 ** Math.floor(Math.log10(state.config.width / 4));
+  const scaleY = oy + state.config.height * scale + 12;
+  const scaleEnd = ox + scaleMeters * scale;
+  ctx.strokeStyle = '#617064';
+  ctx.beginPath();
+  ctx.moveTo(ox, scaleY - 3);
+  ctx.lineTo(ox, scaleY + 3);
+  ctx.moveTo(ox, scaleY);
+  ctx.lineTo(scaleEnd, scaleY);
+  ctx.lineTo(scaleEnd, scaleY + 3);
+  ctx.moveTo(scaleEnd, scaleY - 3);
+  ctx.lineTo(scaleEnd, scaleY);
+  ctx.stroke();
+  ctx.fillStyle = '#53624f';
+  ctx.font = '10px system-ui';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`${scaleMeters} m`, scaleEnd + 5, scaleY);
   const point = entity => ({ x: ox + entity.x * scale, y: oy + entity.y * scale });
   const spawners = state.spawners ?? [];
   const selectedSpawner = spawners.find(spawner => selected === `spawner:${spawner.id}`);
@@ -579,8 +642,44 @@ function drawWorld() {
   const mapAnimals = selectedAnimal
     ? [...state.animals.filter(animal => animal !== selectedAnimal), selectedAnimal]
     : state.animals;
+  if (selectedAnimal?.isAlive && selectedAnimal.behavior === 'Socialize' && selectedAnimal.socialCenter) {
+    const center = point(selectedAnimal.socialCenter);
+    const behavior = state.config.species.find(species => species.name === selectedAnimal.species)?.behavior;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, state.config.width * scale, state.config.height * scale);
+    ctx.clip();
+    ctx.strokeStyle = '#175b9b88';
+    ctx.fillStyle = '#175b9b0d';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, (behavior?.desiredSocialProximity ?? 0) * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    for (const neighborId of selectedAnimal.socialNeighbors ?? []) {
+      const neighbor = state.animals.find(animal => animal.id === neighborId && animal.isAlive);
+      if (!neighbor) continue;
+      const neighborPoint = point(neighbor);
+      ctx.beginPath();
+      ctx.moveTo(center.x, center.y);
+      ctx.lineTo(neighborPoint.x, neighborPoint.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(neighborPoint.x, neighborPoint.y, 11, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(center.x - 4, center.y);
+    ctx.lineTo(center.x + 4, center.y);
+    ctx.moveTo(center.x, center.y - 4);
+    ctx.lineTo(center.x, center.y + 4);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (selectedAnimal?.isAlive && selectedAnimal.hasPlan && selectedAnimal.currentActivity?.status === 'Running') {
-    const target = state.sources.find(source => source.id === selectedAnimal.targetSourceId);
+    const target = selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId);
     if (target) {
       const animalPoint = point(selectedAnimal);
       const targetPoint = point(target);
@@ -596,13 +695,14 @@ function drawWorld() {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.font = '10px system-ui';
+  const sourceRadius = Math.max(6, Math.min(12, scale * 1.1));
   for (const source of state.sources) {
     const pos = point(source);
     if (selected === `source:${source.id}`) {
       ctx.strokeStyle = '#175b9b';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, 18, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, sourceRadius + 6, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = '#175b9b55';
       ctx.beginPath();
@@ -611,14 +711,14 @@ function drawWorld() {
     }
     ctx.fillStyle = source.kind === 'BerryBush' ? foodColors.Berry : foodColors.Apple;
     ctx.beginPath();
-    if (source.kind === 'BerryBush') ctx.roundRect(pos.x - 12, pos.y - 9, 24, 18, 5);
-    else ctx.arc(pos.x, pos.y, 12, 0, Math.PI * 2);
+    if (source.kind === 'BerryBush') ctx.roundRect(pos.x - sourceRadius, pos.y - sourceRadius * .75, sourceRadius * 2, sourceRadius * 1.5, 5);
+    else ctx.arc(pos.x, pos.y, sourceRadius, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.fillText(String(source.food), pos.x, pos.y);
-    if (state.sources.length < 60 || selected === `source:${source.id}`) {
+    if (state.sources.length <= 24 || selected === `source:${source.id}`) {
       ctx.fillStyle = '#53624f';
-      ctx.fillText(`${source.kind === 'BerryBush' ? 'B' : 'T'}${source.id}`, pos.x, pos.y + 21);
+      ctx.fillText(`${source.kind === 'BerryBush' ? 'B' : 'T'}${source.id}`, pos.x, pos.y + sourceRadius + 9);
     }
   }
   for (const animal of mapAnimals) {

@@ -47,10 +47,21 @@ async function testLab(page) {
   assert.match(await inspector.innerText(), /maximum lifespan/);
   assert.match(await inspector.innerText(), /Decision policy/);
   assert.match(await inspector.innerText(), /Reproduction/);
+  assert.match(await inspector.innerText(), /Behavior time remaining/);
+  assert.match(await inspector.innerText(), /Social neighbors/);
+  assert.match(await inspector.innerText(), /Social center/);
+  assert.match(await page.locator('#animalStatus').innerText(), /Behavior.*Activity/s);
 
   await page.locator('#stepButton').click();
   await until(async () => (await state()).tick === 1, 'single step');
-  assert.equal((await state()).stepPending, false);
+  const stepped = await state();
+  assert.equal(stepped.stepPending, false);
+  const mover = stepped.animals.find(item => item.currentActivity?.status === 'Running' && item.currentActivity.movementMode === 'Forage');
+  assert.ok(mover);
+  assert.equal(mover.currentActivity.effectiveMovementSpeed, mover.speed);
+  await select.selectOption('animal:' + mover.id);
+  await until(async () => /Movement mode\s+Forage/.test(await inspector.innerText()), 'moving animal inspection');
+  assert.match(await inspector.innerText(), /Effective movement speed/);
   await page.locator('#speedInput').fill('40');
   await page.locator('#speedInput').dispatchEvent('change');
   await until(async () => (await state()).speed === 40, 'speed multiplier');
@@ -83,6 +94,12 @@ async function testLab(page) {
   await form.locator('[name="seed"]').fill('123');
   await form.locator('summary').filter({ hasText: /^Species A$/ }).click();
   await form.locator('[name="species.0.initialPopulation"]').fill('5');
+  await form.locator('[data-key="behavior-0"] > summary').click();
+  await form.locator('[name="species.0.behavior.restWeight"]').fill('50');
+  await form.locator('[name="species.0.behavior.maxSocialNeighbors"]').fill('3');
+  await form.locator('[data-key="movement-0"] > summary').click();
+  await form.locator('[name="species.0.movementModes.wander.speedMultiplier"]').fill('0.72');
+  await form.locator('[name="species.0.movementModes.wander.energyCostPerMeterMultiplier"]').fill('0.95');
   await form.locator('summary').filter({ hasText: /^Food sources/ }).click();
   await form.locator('[data-key="source-0"] > summary').click();
   await form.locator('[name="sources.0.consumptionDurationSeconds"]').fill('1.5');
@@ -92,6 +109,10 @@ async function testLab(page) {
   assert.equal(edited.tick, 0);
   assert.equal(edited.config.sources[0].consumptionDurationSeconds, 1.5);
   assert.equal(edited.config.species[0].initialPopulation, 5);
+  assert.equal(edited.config.species[0].behavior.restWeight, 50);
+  assert.equal(edited.config.species[0].behavior.maxSocialNeighbors, 3);
+  assert.equal(edited.config.species[0].movementModes.wander.speedMultiplier, 0.72);
+  assert.equal(edited.config.species[0].movementModes.wander.energyCostPerMeterMultiplier, 0.95);
   console.log('PASS world, resource and species parameter edits');
 
   await page.locator('#experimentSelect').selectOption('AppleWorld');
@@ -191,6 +212,28 @@ async function testForever(page, initial) {
   const other = initial.spawners[1];
   await select.selectOption('spawner:' + other.id);
   assert.match(await inspector.innerText(), new RegExp(`Spawner ${other.id}`));
+  if (initial.config.width === 64 && initial.config.height === 48) {
+    assert.match(await canvas.getAttribute('aria-label'), /64 by 48 meters/);
+    const source = initial.sources.reduce((furthest, item) => item.x + item.y > furthest.x + furthest.y ? item : furthest);
+    assert.ok(source.x > 32 && source.y > 24);
+    for (const viewport of [{ width: 1440, height: 1100 }, { width: 430, height: 900 }]) {
+      await page.setViewportSize(viewport);
+      await until(async () => (await canvas.boundingBox())?.width > 0, 'expanded canvas');
+      await canvas.scrollIntoViewIfNeeded();
+      const rect = await canvas.boundingBox();
+      const resizeScale = Math.min((rect.width - 50) / initial.config.width, (rect.height - 50) / initial.config.height);
+      await canvas.click({ position: {
+        x: (rect.width - initial.config.width * resizeScale) / 2 + source.x * resizeScale,
+        y: (rect.height - initial.config.height * resizeScale) / 2 + source.y * resizeScale
+      } });
+      assert.equal(await select.inputValue(), 'source:' + source.id);
+      if (viewport.width === 1440) {
+        await mkdir('artifacts', { recursive: true });
+        await canvas.screenshot({ path: 'artifacts/viewer-expanded-world.png' });
+      }
+    }
+    console.log('PASS expanded world map and plant selection at desktop and mobile widths');
+  }
   console.log('PASS Forever World identity, event and metric history, save status, spawner map and inspector, hidden Lab controls');
 
   if (process.env.PROJECTSIM_DISPOSABLE !== '1') return;

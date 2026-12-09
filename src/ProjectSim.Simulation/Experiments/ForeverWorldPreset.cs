@@ -27,14 +27,35 @@ public static class ForeverWorldPreset
         ],
         Species =
         [
-            ExperimentPresets.SpeciesA with { InitialPopulation = 4 },
-            ExperimentPresets.SpeciesB with { InitialPopulation = 3 }
+            ExperimentPresets.SpeciesA with { InitialPopulation = 4, Behavior = BehaviorFor("Species A") },
+            ExperimentPresets.SpeciesB with { InitialPopulation = 3, Behavior = BehaviorFor("Species B") }
         ],
         Spawners =
         [
             new() { Species = ExperimentPresets.SpeciesA.Name, Position = new(8, 8), SpawnRadius = 4, MinimumPopulation = 3, DecisionIntervalSeconds = 8 },
             new() { Species = ExperimentPresets.SpeciesB.Name, Position = new(24, 16), SpawnRadius = 4, MinimumPopulation = 2, DecisionIntervalSeconds = 10 }
         ]
+    };
+
+    public static AnimalBehaviorConfig BehaviorFor(string species) => species switch
+    {
+        "Species A" => new()
+        {
+            RestWeight = 55, WanderWeight = 35, SocializeWeight = 10,
+            MinRestSeconds = 60, MaxRestSeconds = 180,
+            MinWanderDistance = 2, MaxWanderDistance = 7,
+            MinSocializeSeconds = 60, MaxSocializeSeconds = 180,
+            MaxSocialNeighbors = 2, MaxSocialDistance = 8, DesiredSocialProximity = 3
+        },
+        "Species B" => new()
+        {
+            RestWeight = 45, WanderWeight = 10, SocializeWeight = 45,
+            MinRestSeconds = 90, MaxRestSeconds = 240,
+            MinWanderDistance = 1, MaxWanderDistance = 4,
+            MinSocializeSeconds = 120, MaxSocializeSeconds = 360,
+            MaxSocialNeighbors = 4, MaxSocialDistance = 12, DesiredSocialProximity = 2
+        },
+        _ => throw new ArgumentException($"No Forever World behavior parameters for species '{species}'.", nameof(species))
     };
 
     private static FoodSourceConfig Plant(FoodType foodType, Position position)
