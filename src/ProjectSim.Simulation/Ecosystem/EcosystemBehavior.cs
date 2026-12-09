@@ -85,6 +85,16 @@ public sealed partial class EcosystemSimulation
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
+        if (kind == AnimalBehavior.ReturnHome &&
+            (HomeOf(animal) is not { } home || proposal.Behavior.TargetId != home.Id ||
+             proposal.Behavior.Destination is not { } destination || !Bounds.Contains(destination) ||
+             !home.Contains(destination) || animal.Behavior.Kind!=AnimalBehavior.ReturnHome && home.Contains(animal.Position) ||
+             proposal.Plan is null &&
+                (!execution.HasPlan || animal.Behavior.Kind != kind || animal.Behavior.Destination != destination)))
+        {
+            execution.Reconsider = true;
+            return Decision<EcosystemActorContext>.Keep();
+        }
         if (kind == AnimalBehavior.Hunt && (proposal.Behavior.TargetId is not int preyId || DetectablePrey(animal, preyId) is null))
         {
             execution.Reconsider = true;
@@ -138,6 +148,11 @@ public sealed partial class EcosystemSimulation
             execution.Abort("Behavior duration elapsed");
             execution.Reconsider = true;
             animal.Behavior = AnimalBehaviorState.None;
+        }
+        else if (behavior.Kind == AnimalBehavior.ReturnHome && !execution.HasPlan)
+        {
+            animal.Behavior = AnimalBehaviorState.None;
+            execution.Reconsider = true;
         }
         else if (behavior.Kind == AnimalBehavior.Wander && !execution.HasPlan &&
             (behavior.WanderLegsRemaining == 0 || execution.Status != PlanStatus.Completed))

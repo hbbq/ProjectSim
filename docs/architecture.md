@@ -64,6 +64,12 @@ Periodic decision intervals, Scheduled latency and activity durations use simula
 
 In Forever World the configuration and actor registration enforce Asynchronous decisions, including after restore. The coordinator dispatches computation outside the simulation lock, and the worker continues existing plans while decisions are pending. The web worker polls without awaiting while holding the state lock. A blocked single step remains pending until it advances exactly once. Reset pauses at tick zero and disposes the previous world. Playback can fall behind its target speed when ticks or decisions require more work.
 
+## Settlements and simulated daylight
+
+A settlement is a spatial entity with an identity, radius and associated entity IDs. Human state stores the home ID and the simulated time it last left home. Membership and presence are derived from living humans and current positions. Configured spawners resolve their settlement assignment when spawning, and offspring inherit their parent's home. The controller receives explicit home identity and location in its self observation. Ordinary detection still governs knowledge of nearby entities.
+
+The world clock reads the current simulated time and derives the day, normalized time of day, phase and darkness. Configurable phase weights affect humans' spontaneous decisions. ReturnHome persists its selected destination in the existing intention and movement plan. Fleeing and urgent needs retain priority. The two viewers interpolate a shared canvas tint and draw resource counts and thought bubbles above it.
+
 ## Observation views
 
 The detailed viewer uses `GET /api/state` for inspection, runtime diagnostics and charts. Aquarium Mode at `/aquarium/` polls `GET /api/aquarium` for a compact detached snapshot under the same simulation lock. It includes living animals, source stock, water sources, spawners, inventory containers, playback and bounds. Both views draw the same local SVGs and individual numeric food counts with the shared canvas renderer. Sprite and thought-bubble mappings live in the browser.

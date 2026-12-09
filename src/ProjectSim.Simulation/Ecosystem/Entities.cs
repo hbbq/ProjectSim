@@ -113,6 +113,8 @@ public sealed class Animal : Entity, ISpatial, INourishable
     }
 
     public AnimalBehaviorState Behavior { get; internal set; } = AnimalBehaviorState.None;
+    public int? HomeSettlementId { get; internal set; }
+    internal double? AwayFromHomeSince { get; set; }
     public SpeciesDefinition Species { get; }
     public Inventory? Inventory { get; }
     private static Inventory? CreateInventory(SpeciesDefinition species) => species.Human is { } human
@@ -186,11 +188,13 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, double Hydration,HydrationConfig HydrationSettings, PerceptionConfig? Perception=null,
     IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null,
     double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null,
-    InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null)
+    InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null,
+    int? HomeSettlementId=null, HomeSettlementObservation? HomeSettlement=null, double? DistanceFromHome=null,
+    double? SecondsAwayFromHome=null, bool IsAtHome=false)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,
-    IReadOnlyList<InventoryContainerState>? Containers=null);
+    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null);
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);

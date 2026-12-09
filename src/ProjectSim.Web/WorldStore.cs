@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 9;
+    internal const int SaveFormatVersion = 10;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -71,9 +71,9 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false, introduceHumans: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false, introduceHumans: false, introduceSettlements: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,7 +93,7 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : introduceHumans ? 8 : SaveFormatVersion;
+            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : introduceHumans ? 8 : introduceSettlements ? 9 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             if (version is >= 5 and <= 7)
@@ -129,7 +129,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -142,7 +142,9 @@ internal sealed class WorldStore : IDisposable
             throw new ArgumentException("Behavior refinements must be prepared as their own upgrade.");
         if (introduceHumans && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || refineBehavior || metricsInterval is not null))
             throw new ArgumentException("Human introduction must be prepared as its own upgrade.");
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior, introduceHumans);
+        if (introduceSettlements && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || refineBehavior || introduceHumans || metricsInterval is not null))
+            throw new ArgumentException("Settlement introduction must be prepared as its own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior, introduceHumans, introduceSettlements);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -188,6 +190,13 @@ internal sealed class WorldStore : IDisposable
             var result = ForeverWorldHumans.Introduce(previous.Simulation);
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
             humanIntroduction = result.Report;
+        }
+        SettlementIntroductionReport? settlementIntroduction = null;
+        if (introduceSettlements)
+        {
+            var result = ForeverWorldSettlements.Introduce(previous.Simulation);
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
+            settlementIntroduction = result.Report;
         }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
@@ -299,6 +308,17 @@ internal sealed class WorldStore : IDisposable
             records.Add(history.Record(++sequence, tick, seconds, "event", "SharedStorageIntroduced",
                 new { humanIntroduction.StorageId, humanIntroduction.Storage },
                 "Introduced freely accessible shared food storage near the human spawner and water."));
+        }
+        if (settlementIntroduction is not null)
+        {
+            migration ??= "Migrated format 9 to 10, established First Settlement around the existing shared storage, assigned human homes and the human spawner, and introduced the day/night cycle derived from preserved simulated time.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "SettlementEstablished", settlementIntroduction,
+                "Established First Settlement around the existing shared storage and assigned existing humans and their spawner."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "DayNightCycleIntroduced",
+                new { settings = settlementIntroduction.DayNight, current = simulation.WorldTime,
+                    humans = simulation.Config.Species.Where(species => species.Human is not null)
+                        .Select(species => new { species.Name, species.Human }).ToArray() },
+                "Introduced a day/night cycle derived from elapsed simulated time and configurable human daily behavior weights."));
         }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;

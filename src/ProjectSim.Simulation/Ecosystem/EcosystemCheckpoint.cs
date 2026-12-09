@@ -14,9 +14,11 @@ public sealed record EcosystemCheckpoint(
     int PredationDeaths = 0, long SuccessfulAttacks = 0, long FailedAttacks = 0,
     WaterSourceCheckpoint[]? WaterSources = null, int DehydrationDeaths = 0, long CompletedDrinks = 0,
     long AttackProbabilityFailures = 0, long AttackEligibilityFailures = 0,
-    InventoryContainerCheckpoint[]? Storages = null, ResourceActivityTotals? ResourceTotals = null);
+    InventoryContainerCheckpoint[]? Storages = null, ResourceActivityTotals? ResourceTotals = null,
+    SettlementCheckpoint[]? Settlements = null);
 
 public sealed record WaterSourceCheckpoint(int Id);
+public sealed record SettlementCheckpoint(int Id, int[] AssociatedEntityIds);
 public sealed record FoodSourceCheckpoint(int Id, int AvailableFood, double NextProductionAt);
 public sealed record CarcassCheckpoint(int Id, Position Position, int AvailableFood, double ExpiresAt,
     int? Capacity = null, int? AnimalId = null, string? Species = null, DeathCause? DeathCause = null);
@@ -24,7 +26,8 @@ public sealed record CarcassCheckpoint(int Id, Position Position, int AvailableF
 public sealed record AnimalCheckpoint(
     int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
     double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
-    ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null);
+    ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null,
+    int? HomeSettlementId = null, double? AwayFromHomeSince = null);
 
 public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
 
@@ -79,12 +82,14 @@ public sealed partial class EcosystemSimulation
             Species = Config.Species.Select(DetachSpecies).ToArray(),
             Spawners = Config.Spawners.ToArray(),
             WaterSources = Config.WaterSources.ToArray(),
-            Storages = Config.Storages.Select(DetachStorage).ToArray()
+            Storages = Config.Storages.Select(DetachStorage).ToArray(),
+            Settlements = Config.Settlements.Select(DetachSettlement).ToArray()
         };
         return new(config, Clock.Tick, Clock.SimulatedSeconds, nextEntityId, random.State, executionRandom.State, nextHistoryAt,
             sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
-                a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture())).ToArray(),
+                a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture(),
+                a.HomeSettlementId, a.AwayFromHomeSince)).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray(),
@@ -94,7 +99,8 @@ public sealed partial class EcosystemSimulation
             attackProbabilityFailures, attackEligibilityFailures,
             storages.Select(container => new InventoryContainerCheckpoint(container.Id, container.Inventory.Capture()))
                 .Concat(droppedResources.Select(container => new InventoryContainerCheckpoint(container.Id,
-                    container.Inventory.Capture(), container.Position, container.Inventory.Capacity))).ToArray(), ResourceTotals);
+                    container.Inventory.Capture(), container.Position, container.Inventory.Capacity))).ToArray(), ResourceTotals,
+            settlements.Select(settlement => new SettlementCheckpoint(settlement.Id, settlement.AssociatedEntityIds.ToArray())).ToArray());
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -224,6 +230,16 @@ public sealed partial class EcosystemSimulation
             }
         }
 
+        var savedSettlements = saved.Settlements ?? [];
+        Require(savedSettlements.Length == Config.Settlements.Length, "Settlement state must match configured settlements.");
+        foreach (var (state, config) in savedSettlements.Zip(Config.Settlements))
+        {
+            if (state?.AssociatedEntityIds is null || !state.AssociatedEntityIds.SequenceEqual(SettlementStorageIds(config)))
+                throw new InvalidDataException("Settlement associations do not match configured storage.");
+            AddId(state.Id);
+            settlements.Add(new(state.Id, config, state.AssociatedEntityIds));
+        }
+
         var definitions = Config.Species.ToDictionary(s => s.Name, StringComparer.Ordinal);
         var liveAnimals = new Dictionary<int, AnimalCheckpoint>();
         foreach (var animal in saved.Animals!)
@@ -258,13 +274,19 @@ public sealed partial class EcosystemSimulation
         {
             if (liveAnimals.TryGetValue(id, out var animal))
             {
-                var restored = new Animal(animal, definitions[animal.Species])
-                {
-                    Origin = animal.Origin,
-                    Behavior = RestoreBehavior(animal)
-                };
+                var species = definitions[animal.Species];
+                var restored = new Animal(animal, species) { Origin = animal.Origin };
+                SetHome(restored, animal.HomeSettlementId);
+                if (restored.AwayFromHomeSince is not null && animal.AwayFromHomeSince is double since && InPast(since))
+                    restored.AwayFromHomeSince = since;
+                var home = HomeOf(restored);
+                var actor = animal.Actor;
+                if (animal.Behavior?.Kind == AnimalBehavior.ReturnHome && home is null)
+                    actor = actor with { Plan = new(PlanStatus.Idle, true, null, []) };
+                else
+                    restored.Behavior = RestoreBehavior(animal, home);
                 RegisterAnimal(restored);
-                RestoreActor(Actor(id), animal.Actor, restored);
+                RestoreActor(Actor(id), actor, restored);
             }
             else
             {
@@ -322,7 +344,7 @@ public sealed partial class EcosystemSimulation
         events.AddRange(saved.Events!);
     }
 
-    private AnimalBehaviorState RestoreBehavior(AnimalCheckpoint animal)
+    private AnimalBehaviorState RestoreBehavior(AnimalCheckpoint animal, Settlement? home)
     {
         var behavior = animal.Behavior ?? AnimalBehaviorState.None;
         var social = behavior.Kind == AnimalBehavior.Socialize;
@@ -331,14 +353,16 @@ public sealed partial class EcosystemSimulation
                 ? behavior.ExpiresAt is double deadline && AtOrAfterNow(deadline)
                 : behavior.ExpiresAt is null) &&
             (behavior.Destination is not Position destination
-                ? behavior.Kind is not (AnimalBehavior.Wander or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.Flee)
+                ? behavior.Kind is not (AnimalBehavior.Wander or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.Flee or AnimalBehavior.ReturnHome)
                 : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize
                     or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.SeekWater or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.Flee
-                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw) &&
+                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome) &&
             (behavior.TargetId is int target ? ValidTargetId(target) && target != animal.Id &&
                 behavior.Kind is AnimalBehavior.Hunt or AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.SeekWater
-                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw
-                : behavior.Kind is not (AnimalBehavior.Hunt or AnimalBehavior.SeekWater)) &&
+                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome
+                : behavior.Kind is not (AnimalBehavior.Hunt or AnimalBehavior.SeekWater or AnimalBehavior.ReturnHome)) &&
+            (behavior.Kind != AnimalBehavior.ReturnHome || home is not null && behavior.TargetId == home.Id &&
+                behavior.Destination is Position homeDestination && home.Contains(homeDestination)) &&
             (social ? behavior.SocialCenter is Position center && Bounds.Contains(center) : behavior.SocialCenter is null) &&
             (behavior.Kind == AnimalBehavior.Flee
                 ? behavior.FleeUntil is double minimum && Nonnegative(minimum) &&

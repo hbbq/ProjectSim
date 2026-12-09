@@ -211,6 +211,20 @@ async function testForever(page, initial) {
   assert.match(await inspector.innerText(), /Minimum living population/);
   assert.match(await inspector.innerText(), /Spawn radius/);
   assert.match(await inspector.innerText(), /Successful spawns/);
+  if (initial.settlements?.length) {
+    const settlement = initial.settlements[0];
+    await select.selectOption('settlement:' + settlement.id);
+    assert.ok((await inspector.innerText()).includes(settlement.name));
+    assert.match(await inspector.innerText(), /Associated entities\s+Shared storage/);
+    const human = initial.animals.find(item => item.homeSettlementId === settlement.id);
+    if (human) {
+      await select.selectOption('animal:' + human.id);
+      assert.ok((await inspector.innerText()).includes(settlement.name));
+      assert.match(await inspector.innerText(), /Time away from home/);
+    }
+    assert.match(await page.locator('#worldTime').innerText(), /Day \d+.*\d\d:\d\d/);
+    console.log('PASS Live settlement and human home inspection and simulated clock');
+  }
   const other = initial.spawners[1];
   await select.selectOption('spawner:' + other.id);
   assert.match(await inspector.innerText(), new RegExp(`Spawner ${other.id}`));
@@ -388,7 +402,11 @@ async function testHumanPresentation(browser, initial) {
   const humanConfig = { inventoryCapacity: 10, desiredFoodReserve: 3, sharedStorageTarget: 12, designatedStorageIndex: 0 };
   const humanSpecies = { ...initial.config.species[0], name: 'Human', human: humanConfig };
   const inventory = { capacity: 10, occupied: 3, available: 7, quantities: { Apple: 2, Berry: 1 }, acceptedTypes: ['Apple', 'Berry'] };
+  const settlement = { id: 910010, name: 'First Settlement', position: { x: 82, y: 55 }, radius: 6,
+    associatedEntityIds: [910002], inhabitantIds: [910001], inhabitantsAtHomeIds: [] };
+  const worldTime = { dayNumber: 3, timeOfDaySeconds: 21 * 3600 + 15 * 60, dayProgress: 21.25 / 24, phase: 'Night', darkness: 1 };
   const human = { ...prototype, id: 910001, species: 'Human', x: 80, y: 56, inventory, human: humanConfig,
+    homeSettlementId: settlement.id, homeSettlement: settlement, distanceFromHome: 12, secondsAwayFromHome: 300, isAtHome: false,
     designatedStorageId: 910002, designatedStoragePosition: { x: 82, y: 56 }, behavior: 'GatherForStorage',
     activity: 'Gather', hasPlan: true, remainingPlan: ['Deposit'],
     currentActivity: { name: 'Gather', status: 'Running', elapsedSeconds: 1, durationSeconds: 3, progress: 1 / 3, targetId: initial.sources[0].id } };
@@ -398,7 +416,7 @@ async function testHumanPresentation(browser, initial) {
   const snapshot = { ...initial, isRunning: false, executionState: 'Paused',
     config: { ...initial.config, width: 96, height: 72,
       species: [...initial.config.species.filter(species => species.name !== 'Human'), humanSpecies] },
-    animals: [human], containers: [storage, dropped] };
+    animals: [human], containers: [storage, dropped], settlements: [settlement], worldTime };
   await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
   await page.goto(origin);
   const select = page.locator('#entitySelect');
@@ -410,6 +428,17 @@ async function testHumanPresentation(browser, initial) {
   assert.match(await inspector.innerText(), /Desired personal food reserve\s+3/);
   assert.match(await inspector.innerText(), /Designated storage location\s+82.0, 56.0 m/);
   assert.match(await inspector.innerText(), /Behavior\s+GatherForStorage/);
+  assert.match(await inspector.innerText(), /Home settlement\s+First Settlement \(910010\)/);
+  assert.match(await inspector.innerText(), /Distance from home\s+12.0 m/);
+  assert.match(await inspector.innerText(), /Time away from home\s+300.0 sim s/);
+  assert.match(await page.locator('#worldTime').innerText(), /Day 3.*21:15.*Night/);
+  await select.selectOption('settlement:910010');
+  assert.match(await inspector.innerText(), /Associated entities\s+Shared storage 910002/);
+  assert.match(await inspector.innerText(), /Living inhabitants\s+1 \(910001\)/);
+  assert.match(await inspector.innerText(), /Inhabitants currently within settlement\s+0 \(None\)/);
+  await select.selectOption('animal:910001');
+  snapshot.animals[0] = { ...human, behavior: 'ReturnHome', behaviorDestination: { x: 81, y: 54 } };
+  await until(async () => /Return home intention\s+ReturnHome to 81.0, 54.0 m/.test(await inspector.innerText()), 'return home inspection');
   for (const name of ['Gather', 'ConsumeFromInventory', 'Deposit', 'Withdraw']) {
     snapshot.animals[0] = { ...human, activity: name, currentActivity: { ...human.currentActivity, name } };
     await until(async () => new RegExp(`Activity\\s+${name}`).test(await inspector.innerText()), `${name} inspection`);
@@ -459,7 +488,7 @@ async function testHumanPresentation(browser, initial) {
   }, snapshot);
   assert.equal(rendered.humanSprite, 'human');
   assert.ok(rendered.sprites.includes('human') && rendered.sprites.includes('storage') && rendered.sprites.includes('dropped'));
-  assert.ok(rendered.labels.includes('7') && rendered.labels.includes('3'));
+  assert.ok(rendered.labels.includes('7') && rendered.labels.includes('3') && rendered.labels.includes('First Settlement'));
   assert.deepEqual(rendered.thoughts, ['Gather', 'Transport', 'Transport']);
   assert.equal(rendered.storageVisible, true);
   await page.locator('#entitySelect').selectOption('animal:910001');
@@ -471,6 +500,44 @@ async function testHumanPresentation(browser, initial) {
   await page.goto(origin + '/aquarium/');
   await page.locator('body[data-ready="true"]').waitFor();
   assert.match(await page.locator('#populationCounts').innerText(), /Human\s+1/);
+  assert.match(await page.locator('#worldTime').innerText(), /Day 3.*21:15.*Night/);
+  const lighting = await page.evaluate(async snapshot => {
+    const { WorldMap } = await import('/world-map.js');
+    const results = [];
+    for (const aquarium of [false, true]) {
+      const canvas = document.createElement('canvas');
+      canvas.style.cssText = 'width:900px;height:675px';
+      document.body.append(canvas);
+      const map = new WorldMap(canvas, { aquarium });
+      const paints = [];
+      const fillRect = map.ctx.fillRect.bind(map.ctx);
+      map.ctx.fillRect = (...args) => { paints.push(map.ctx.fillStyle); fillRect(...args); };
+      const fillText = map.ctx.fillText.bind(map.ctx);
+      map.ctx.fillText = (...args) => { paints.push(`text:${args[0]}`); fillText(...args); };
+      map.drawThoughts = () => paints.push('thoughts');
+      const levels = [];
+      for (const darkness of [0, .5, 1]) {
+        paints.length = 0;
+        map.update({ ...snapshot, worldTime: { ...snapshot.worldTime, darkness }, animals: [
+          { ...snapshot.animals[0], behavior: 'ReturnHome' }
+        ] });
+        map.draw(performance.now());
+        const tint = paints.findIndex(paint => paint.startsWith('rgba(20, 32, 66,'));
+        const count = paints.indexOf('text:7');
+        levels.push({ darkness: map.darkness(performance.now()), tint,
+          informationAfterTint: count > tint && paints.indexOf('thoughts') > tint,
+          settlementDrawn: paints.includes('text:First Settlement') });
+      }
+      map.disconnect();
+      canvas.remove();
+      results.push(levels);
+    }
+    return results;
+  }, snapshot);
+  for (const levels of lighting) {
+    assert.deepEqual(levels.map(level => level.darkness), [0, .5, 1]);
+    assert.ok(levels.every(level => level.tint >= 0 && level.informationAfterTint && level.settlementDrawn));
+  }
   await page.screenshot({ path: 'artifacts/aquarium-humans.png' });
   await page.close();
   console.log('PASS human inventory and activities, designated storage, shared and dropped storage, resource thoughts, larger map and human Aquarium population');

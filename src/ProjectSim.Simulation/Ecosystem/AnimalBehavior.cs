@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,
@@ -113,6 +113,15 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         }
         if(animal.Satiety<animal.HungerThreshold)
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(Forage(observation,animal,activity,settings,random));
+        if(animal.Human is not null)
+        {
+            if(current.Kind==AnimalBehavior.ReturnHome && activity=="MoveTo" &&
+                animal.HomeSettlement is not null && current.TargetId==animal.HomeSettlement.Id &&
+                current.Destination is Position homeDestination && animal.Position.DistanceTo(homeDestination)>1e-9)
+                return ValueTask.FromResult<Decision<EcosystemActorContext>>(new AnimalDecision(null,current));
+            var daily=animal.Human.DailyBehavior.Weights(observation.WorldTime?.Phase??DaylightPhase.Day);
+            settings=settings with { RestWeight=daily.Rest, WanderWeight=daily.Wander, SocializeWeight=daily.Socialize };
+        }
         var unexpired=current.ExpiresAt is double deadline && request.RequestedAt+1e-9<deadline;
         if(current.Kind==AnimalBehavior.Rest && unexpired && activity=="Rest")
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(new AnimalDecision(null,current));
@@ -137,7 +146,8 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         if(observation.Predator is { } predator && animal.Satiety<predator.IncreasedWanderingThreshold)
             wanderWeight*=4;
         var socialWeight=neighbors.Length>0?settings.SocializeWeight:0;
-        var total=restWeight+wanderWeight+socialWeight;
+        var homeWeight=HomeSeekingWeight(observation,animal);
+        var total=restWeight+wanderWeight+socialWeight+homeWeight;
         if(total==0)
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(Decision(AnimalBehaviorState.None,new WaitRequest(observation.WaitDurationSeconds)));
         var selection=random.NextDouble()*total;
@@ -152,6 +162,8 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
             var legs=settings.WanderExcursion is { } range ? random.NextInclusive(range.MinLegs,range.MaxLegs) : 1;
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(Wander(observation,animal,wanderSettings,random,legs));
         }
+        if(selection>=restWeight+wanderWeight+socialWeight)
+            return ValueTask.FromResult<Decision<EcosystemActorContext>>(ReturnHome(observation,animal,random));
         var socialDuration=Sample(random,settings.MinSocializeSeconds,settings.MaxSocializeSeconds);
         var social=new AnimalBehaviorState(AnimalBehavior.Socialize,null,null,Array.Empty<int>(),null);
         return ValueTask.FromResult<Decision<EcosystemActorContext>>(

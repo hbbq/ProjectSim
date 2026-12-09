@@ -26,9 +26,22 @@ public sealed partial class ForagingController
 
         // Finish a resource operation before selecting another task. Need and danger checks run first.
         if(activity is "Gather" or "Deposit" or "Withdraw") return new(null,current);
+        if(current.Kind==AnimalBehavior.ReturnHome && activity=="MoveTo" && human.HomeSettlement is not null &&
+            current.TargetId==human.HomeSettlement.Id)
+            return null;
+        if(current.Kind is AnimalBehavior.Gather or AnimalBehavior.SearchForFood && activity=="MoveTo" && carried<reserve)
+            return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,reserve);
+        if(current.Kind==AnimalBehavior.Withdraw && activity=="MoveTo" && carried<reserve)
+            return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,reserve);
         if(current.Kind==AnimalBehavior.GatherForStorage && carried<Math.Min(inventory.Capacity,reserve+2))
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.GatherForStorage,
                 Math.Min(inventory.Capacity,reserve+2),allowWithdraw:false);
+
+        // Starting optional errands is less likely at night. Existing errands retain their plans.
+        if(observation.WorldTime?.Phase==DaylightPhase.Night &&
+            !(activity=="MoveTo" && current.Kind==AnimalBehavior.Deposit) &&
+            random.NextDouble()>=human.Human.DailyBehavior.NightResourceActivityProbability)
+            return null;
 
         var storage=(observation.Containers??Array.Empty<InventoryContainerState>())
             .FirstOrDefault(container=>container.Id==human.DesignatedStorageId);
@@ -65,6 +78,30 @@ public sealed partial class ForagingController
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.GatherForStorage,
                 Math.Min(inventory.Capacity,reserve+2),allowWithdraw:false);
         return null;
+    }
+
+    private static double HomeSeekingWeight(WorldObservation observation,AnimalState human)
+    {
+        if(human.Human is null || human.HomeSettlement is not { } home || human.IsAtHome)
+            return 0;
+        var settings=human.Human.DailyBehavior;
+        var distance=Math.Max(0,human.Position.DistanceTo(home.Position)-home.Radius);
+        var away=Math.Max(0,human.SecondsAwayFromHome??0);
+        var preference=1+Math.Min(3,distance/settings.HomeDistanceScaleMeters)+
+            Math.Min(3,away/settings.HomeAwayTimeScaleSeconds);
+        return settings.Weights(observation.WorldTime?.Phase??DaylightPhase.Day).ReturnHome*
+            settings.HomeSeekingWeight*preference;
+    }
+
+    private static AnimalDecision ReturnHome(WorldObservation observation,AnimalState human,DeterministicRandom random)
+    {
+        var home=human.HomeSettlement!;
+        var angle=random.NextDouble()*Math.Tau;
+        var radius=Math.Sqrt(random.NextDouble())*home.Radius*.8;
+        var destination=observation.Bounds.Clamp(new(home.Position.X+Math.Cos(angle)*radius,
+            home.Position.Y+Math.Sin(angle)*radius));
+        return Decision(new(AnimalBehavior.ReturnHome,null,destination,Array.Empty<int>(),null,home.Id),
+            new MoveToRequest(destination,MovementMode.Forage));
     }
 
     private static AnimalDecision AcquireHumanFood(WorldObservation observation,AnimalState human,string? activity,

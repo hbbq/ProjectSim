@@ -11,6 +11,7 @@ public sealed record SpawnerConfig
     public int MinimumPopulation { get; init; } = 1;
     public double DecisionIntervalSeconds { get; init; } = 8;
     public bool Enabled { get; init; } = true;
+    public int? HomeSettlementIndex { get; init; }
 }
 
 public sealed class Spawner(int id, SpawnerConfig config) : Entity(id), ISpatial
@@ -22,7 +23,7 @@ public sealed class Spawner(int id, SpawnerConfig config) : Entity(id), ISpatial
 
 public sealed record SpawnerState(int Id, string Species, double X, double Y, double SpawnRadius, int MinimumPopulation,
     double DecisionIntervalSeconds, bool Enabled, int LivingPopulation, long TotalSpawned, double NextDecisionAt,
-    bool DecisionPending, string Activity);
+    bool DecisionPending, string Activity, int? HomeSettlementId = null);
 
 public sealed class SpawnerController(string species, int minimumPopulation) : IController<WorldObservation, EcosystemActorContext>
 {

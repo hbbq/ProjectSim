@@ -2,6 +2,14 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const fullCircle = 2 * Math.PI;
 const fruitSpots = [[-.16, -.07], [.13, -.15], [.06, .09], [-.08, -.22], [.22, .02], [-.23, .12]];
 
+export function worldTimeLabel(time) {
+  if (!time) return '—';
+  const seconds = Math.max(0, Math.floor(time.timeOfDaySeconds));
+  const hours = String(Math.floor(seconds / 3600) % 24).padStart(2, '0');
+  const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+  return `Day ${time.dayNumber} · ${hours}:${minutes} · ${time.phase}`;
+}
+
 export function speciesSprite(name, index) {
   if (name === 'Species A') return 'a';
   if (name === 'Species B') return 'b';
@@ -35,6 +43,7 @@ function thought(animal, sourceTypes) {
   if (['Deposit', 'Withdraw'].includes(animal.activity) || ['Deposit', 'Withdraw'].includes(animal.behavior)) return 'Transport';
   if (animal.activity === 'Gather' || ['Gather', 'GatherForStorage'].includes(animal.behavior)) return 'Gather';
   if (animal.behavior === 'Rest') return 'Rest';
+  if (animal.behavior === 'ReturnHome') return 'Home';
   const hungry = animal.hungry ?? animal.satiety < animal.hungerThreshold;
   const eating = animal.eating ?? (['ConsumeFood', 'ConsumeFromInventory'].includes(animal.activity) && animal.currentActivity?.status === 'Running');
   if (['Forage', 'SearchForFood', 'Scavenge'].includes(animal.behavior) && hungry && !eating) {
@@ -57,6 +66,16 @@ function drawThought(ctx, kind, x, y) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Zz', x, y);
+  } else if (kind === 'Home') {
+    ctx.strokeStyle = '#6d7046';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, fullCircle);
+    ctx.moveTo(x, y - 3);
+    ctx.lineTo(x, y + 3);
+    ctx.moveTo(x - 3, y);
+    ctx.lineTo(x + 3, y);
+    ctx.stroke();
   } else if (kind === 'Flee') {
     ctx.fillStyle = '#b45239';
     ctx.font = 'bold 13px system-ui, sans-serif';
@@ -221,6 +240,9 @@ export class WorldMap {
       tracks.set(animal.id, track);
     }
     this.tracks = tracks;
+    const darkness = clamp(state.worldTime?.darkness ?? 0, 0, 1);
+    this.lighting = { from: sameWorld ? this.darkness(now) : darkness, to: darkness,
+      start: now, end: now + (continuous ? 300 : 0) };
     this.state = state;
     this.received = now;
     this.connected = true;
@@ -230,9 +252,18 @@ export class WorldMap {
     this.invalidate();
   }
 
+  darkness(now) {
+    const light = this.lighting;
+    if (!light) return 0;
+    if (now >= light.end) return light.to;
+    const fraction = clamp((now - light.start) / (light.end - light.start), 0, 1);
+    return light.from + (light.to - light.from) * fraction;
+  }
+
   disconnect() {
     this.connected = false;
     this.interpolating = false;
+    if (this.lighting) this.lighting.end = this.lighting.start;
     for (const track of this.tracks.values()) track.end = track.start;
     this.invalidate();
   }
@@ -282,7 +313,7 @@ export class WorldMap {
   draw(now) {
     const { ctx, state, width, height } = this;
     this.lastFrame = now;
-    this.interpolating = false;
+    this.interpolating = Boolean(this.connected && this.lighting?.end > now);
     for (const track of this.tracks.values()) {
       if (track.end <= now) continue;
       this.interpolating = true;
@@ -302,6 +333,18 @@ export class WorldMap {
     ctx.strokeStyle = '#505d3f';
     ctx.lineWidth = 1;
     ctx.strokeRect(ox, oy, mapWidth, mapHeight);
+    for (const settlement of state.settlements ?? []) {
+      const pos = this.point(settlement);
+      ctx.fillStyle = '#ead5a126';
+      ctx.strokeStyle = '#81704799';
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([4, 5]);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, settlement.radius * scale, 0, fullCircle);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     this.drawOverlays?.(ctx, this, 'under');
     const animalSize = clamp(19 + scale * .88, 23, this.aquarium ? 44 : 33);
     const plantSize = clamp(22 + scale * 1.48, 29, this.aquarium ? 70 : 43);
@@ -362,6 +405,21 @@ export class WorldMap {
         const kind = thought(animal, this.sourceTypes);
         if (kind) bubbleCandidates.push({ ...pos, kind });
       }
+    }
+    // Tint the rendered world before drawing information that must stay legible.
+    ctx.fillStyle = `rgba(20, 32, 66, ${this.darkness(now) * .34})`;
+    ctx.fillRect(ox, oy, mapWidth, mapHeight);
+    for (const settlement of state.settlements ?? []) {
+      const pos = this.point(settlement);
+      const labelY = clamp(pos.y - settlement.radius * scale - 9, oy + 9, oy + mapHeight - 9);
+      ctx.font = `${this.aquarium ? '500 11' : '600 12'}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#f6f1dcdd';
+      ctx.strokeText(settlement.name, pos.x, labelY);
+      ctx.fillStyle = '#44513b';
+      ctx.fillText(settlement.name, pos.x, labelY);
     }
     if (bubbleCandidates.length) this.drawThoughts(bubbleCandidates, animalPositions, sourceLabels, animalSize);
     this.drawOverlays?.(ctx, this, 'over');

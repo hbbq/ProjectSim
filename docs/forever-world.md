@@ -9,6 +9,27 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Settlements and the day/night cycle
+
+The settlement release uses save format 10. Prepare the backed-up format 9 world on a separate working copy using the controlled upgrade procedure below.
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.10 --World:IntroduceSettlements=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation creates **First Settlement** with one new stable entity identity at the existing shared storage position (82, 55), radius 6 m. It associates the existing storage identity, retaining its contents and reservations. Existing humans receive the settlement as their home and human spawners receive settlement index zero. Offspring inherit the parent's home. The migration starts time-away tracking at the upgrade boundary for humans currently outside the settlement, since earlier departure times were never recorded. It preserves existing humans, animals, resources, activities, inventories, statistics, random states, world identity, timeline, tick and elapsed simulated time.
+
+The world clock derives its day and phase directly from elapsed simulated seconds. Default days last 86,400 simulated seconds. Dawn runs from 05:00 to 07:00, day from 07:00 to 18:00, dusk from 18:00 to 20:00, and night from 20:00 to 05:00. Day one begins at elapsed time zero. Playback speed scales advancement in real time independently of these settings. Both viewers display the clock and gradual lighting transitions.
+
+Human spontaneous behavior uses relative Rest, Wander, Socialize and ReturnHome weights of 35/25/25/15 by day and dawn, 40/10/20/80 at dusk, and 80/5/10/100 at night. Home seeking has a global multiplier of 1. Excess distance beyond the settlement and time away each add a capped preference term, scaled by 30 m and 3,600 simulated seconds respectively. Urgent needs and fleeing can interrupt returning home. New optional resource errands pass a 15% gate at night. Ongoing errands, meals and drinks can finish. Home knowledge is limited to the home settlement's identity and location. The existing ordinary perception rules apply to surrounding resources and entities.
+
+Preparation records `ApplicationUpgraded`, `SettlementEstablished`, `DayNightCycleIntroduced` and `SaveMigrated` at the preserved boundary and writes a paused checkpoint with the previous playback speed. Periodic metrics retain their existing interval and next deadline. New settlement metrics are `settlement.population.human`, `settlement.humans.at_home`, `settlement.humans.away` and `settlement.humans.returning_home`, each with a `settlementId` dimension. Significant history records the introduction once. Routine daylight transitions and individual home arrivals remain ordinary simulation behavior.
+
+Release `1.0.0-forever.11` cut over at tick 645,158, 64,515.8 simulated seconds into Day 1. The world ID remained `e423f55c-b478-4664-897b-e5a8ba14c8c6` and the timeline remained `dd91f207-9411-4e05-9ee8-367cac36c644`. First Settlement received ID 635, with storage 629 and its four apples intact. Humans 631, 632 and 633 and spawner 630 received home assignments. All 16 living animals, 16 active activities, 553 cumulative deaths and the prior journal were preserved. Upgrade events used sequences 595–598. The matched backup is under `artifacts/forever/upgrade-settlements-20261209T161027558Z/before/`.
+
+Paused API and browser checks passed before playback resumed at 5×. The first upgraded metric at the preserved deadline of tick 645,638 recorded three inhabitants away from home, zero at home and zero returning at that sampling instant. The next sample at tick 651,638 recorded all three at home. Post-resume manual saves succeeded in dusk on the same timeline. The deployment script attempted to restore the previous BQ process snapshot after accepting the replacement. BQ left the new process in place, and the subsequent readiness check confirmed that both managed services were ready.
+
 ## The first humans
 
 Release `1.0.0-forever.10` migrates save format 8 to 9. Forever World expands from 64 × 48 m to 96 × 72 m with 28 apple trees, 20 berry bushes and seven water sources. The migration appends twelve apple trees and eight berry bushes using seed `worldSeed XOR 0x31C82A57`, sampled independently in the eastern and southern extensions. Existing source definitions, available food, production deadlines, entities, plans, activity reservations, random state and cumulative statistics carry forward. New plants begin with four units of food and inherit their existing food type's production and nutrition settings. The population limit carries forward.

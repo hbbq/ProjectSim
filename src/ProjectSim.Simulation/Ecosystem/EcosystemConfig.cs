@@ -80,6 +80,8 @@ public sealed record EcosystemConfig
     public CarcassConfig? Carcass { get; init; }
     public WaterSourceConfig[] WaterSources { get; init; } = [];
     public StorageConfig[] Storages { get; init; } = [];
+    public SettlementConfig[] Settlements { get; init; } = [];
+    public WorldClockConfig DayNight { get; init; } = new();
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -101,6 +103,13 @@ public sealed record EcosystemConfig
             bounds.Contains(storage.Position) && storage.Capacity is >= 1 and <= 100000 &&
             In(storage.InteractionRange, .001, 10000) && storage.AcceptedTypes is { Length: > 0 } &&
             storage.AcceptedTypes.All(type => type is FoodType.Apple or FoodType.Berry)), "Invalid storage configuration.");
+        Check(DayNight is not null, "Missing day/night clock settings.");
+        DayNight!.Validate();
+        Check(Settlements is not null && Settlements.All(settlement => settlement is not null &&
+            !string.IsNullOrWhiteSpace(settlement.Name) && settlement.Name.Length <= 80 &&
+            bounds.Contains(settlement.Position) && In(settlement.Radius, .001, 10000) &&
+            settlement.AssociatedStorageIndexes is { } indexes && indexes.Distinct().Count() == indexes.Length &&
+            indexes.All(index => index >= 0 && index < Storages!.Length)), "Invalid settlement configuration.");
         foreach(var s in Sources!)
         {
             Check(s.Kind is FoodSourceKind.AppleTree or FoodSourceKind.BerryBush && s.FoodType is FoodType.Apple or FoodType.Berry && bounds.Contains(s.Position),"Invalid plant source type or position.");
@@ -135,6 +144,11 @@ public sealed record EcosystemConfig
                     In(human.GatherDurationSeconds, .001) && s.Predator is null &&
                     s.CompatibleFoodTypes!.All(type => type is FoodType.Apple or FoodType.Berry),
                     "Invalid human inventory, food, storage reference or gathering duration.");
+            if (s.Human is { } person)
+            {
+                Check(person.DailyBehavior is not null, "Missing human daily behavior settings.");
+                person.DailyBehavior!.Validate();
+            }
             Check(s.Behavior is not null,"Missing animal behavior settings.");
             s.Behavior!.Validate();
             Check(s.MovementModes is not null,"Missing movement mode settings.");

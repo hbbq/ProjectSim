@@ -42,6 +42,8 @@ The human tests cover timed gathering without nutrition, source and slot content
 
 Browser checks exercise the 96 × 72 m map at desktop and mobile widths, human and container sprites, storage count labels, gathering and hauling thoughts, and the inventory, reserve and designated-storage inspector fields.
 
+Settlement checks cover spawn and offspring assignment, detached home knowledge, normalized time and phase boundaries, saved home and storage references, resumed ReturnHome destinations, need and danger interruptions, and nighttime weights and optional resource work. Browser fixtures exercise day, twilight and night in both renderers, including settlement labels and readable resource indicators and thought bubbles.
+
 The Lab API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
 
 See the [experiment results](experiment-results.md) for the observed outcomes and verification record.
@@ -63,5 +65,7 @@ For the water upgrade, compare the format 6 and format 7 saves at the paused bou
 For the targeted refinements, compare the format 7 and format 8 saves at the paused boundary. Check current hydration, existing activity progress, search destinations and derived headings, counters, both RNGs, the next sampling deadline and the journal prefix. The rehearsal includes a partly completed drink and a legacy attack that becomes recovery without a hit. Check the three adjustment events before resuming.
 
 For the human upgrade, compare format 8 and format 9 saves at the paused boundary. Check existing entity, source, plan and reservation state, both RNGs, statistics, the metrics deadline and the journal prefix. Confirm zero humans at cutover and an ordinary first spawn after resuming. Check asynchronous progress and the human and resource series in the next periodic sample.
+
+For the settlement upgrade, compare format 9 and format 10 at the same paused boundary. Check old activities, inventories and reservations, stable storage identity and contents, human and spawner home assignments, both RNGs, elapsed time, the metrics deadline and the journal prefix. Confirm the new events in history and the first settlement metric points after resuming.
 
 Run the shared browser check with `PROJECTSIM_URL` set to the Forever World viewer. It observes world metadata, map spawners, save status, hidden Lab controls and event and metric cursor retrieval. For the expanded world it also selects a new plant on the map at desktop and mobile widths. Set `PROJECTSIM_DISPOSABLE=1` on the disposable world to exercise pause, resume, speed and manual save. See the [Forever World operations guide](forever-world.md).

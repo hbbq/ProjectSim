@@ -5,6 +5,11 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("World time tracks simulated days and continuous lighting across phase boundaries", SettlementTests.ClockPhases),
+    ("Spawn and reproduction assign home, and settlement references survive restore", SettlementTests.HomesAndPersistence),
+    ("Settlement migration preserves living humans, activities and shared storage", SettlementMigrationTests.PreservesExistingWorld),
+    ("ReturnHome retains its destination and yields to danger or urgent needs", HumanDailyBehaviorTests.ReturnAndInterruptions),
+    ("Human daily weights and routine errands respond to darkness", HumanDailyBehaviorTests.DailyWeightsAndResources),
     ("Human introduction preserves existing world entities, activities and timelines", HumanMigrationTests.PreservesExistingWorld),
     ("Humans prioritize needs, carry food and stop gathering at their reserve", HumanBehaviorTests.NeedsAndReserves),
     ("Humans use designated storage knowledge and complete bounded storage errands", HumanBehaviorTests.StorageErrandsAndKnowledge),

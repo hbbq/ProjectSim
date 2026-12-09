@@ -145,6 +145,7 @@ public static class ForeverWorldHumans
             ProductionIntervalSeconds = i % 2 == 0 ? 256 : 245, ProductionVariationSeconds = 30
         }).ToArray(),
         WaterSources = [new() { Position = new(78, 53) }, new() { Position = new(20, 20) }],
-        Storages = [SharedStorage], Spawners = [HumanSpawner]
+        Storages = [SharedStorage], Settlements = [ForeverWorldSettlements.FirstSettlement],
+        Spawners = [HumanSpawner with { HomeSettlementIndex = 0 }]
     };
 }

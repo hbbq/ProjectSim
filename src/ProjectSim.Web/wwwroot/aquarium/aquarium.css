@@ -6,6 +6,8 @@ body { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
 .world-heading { display: flex; align-items: baseline; gap: 20px; min-width: 0; }
 h1 { font-family: Georgia, "Times New Roman", serif; font-size: 23px; font-weight: 400; letter-spacing: -.3px; margin: 0; max-width: 32vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .world-age { color: #9fae9f; font-size: 12px; white-space: nowrap; }
+.elapsed-age { display: block; margin-top: 3px; font-size: 11px; color: #9fae9f; }
+#worldTime { color: #d6e1d0; font-variant-numeric: tabular-nums; }
 .world-age time { color: #d6e1d0; margin-left: 6px; font-variant-numeric: tabular-nums; }
 .playback { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; color: #c8d6c3; }
 .status-dot { width: 6px; height: 6px; background: #b6c3ac; border-radius: 50%; }

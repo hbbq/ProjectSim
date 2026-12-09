@@ -101,6 +101,7 @@ public sealed record HumanConfig
     public int SharedStorageTarget { get; init; } = 12;
     public int? DesignatedStorageIndex { get; init; }
     public double GatherDurationSeconds { get; init; } = 3;
+    public HumanDailyBehaviorConfig DailyBehavior { get; init; } = new();
 }
 
 public sealed record StorageConfig

@@ -172,12 +172,13 @@ public sealed partial class EcosystemSimulation
             BehaviorRemainingSeconds = null, BehaviorExpiresAt = null, BehaviorTargetId = null,
             FleeUntil = null, LastThreatPosition = null, WanderLegsRemaining = 0,
             SocialNeighbors = Array.Empty<int>(), SocialCenter = null, Perception = null, DecisionError = null,
-            Inventory = null, Human = null, DesignatedStorageId = null, DesignatedStoragePosition = null
+            Inventory = null, Human = null, DesignatedStorageId = null, DesignatedStoragePosition = null,
+            HomeSettlementId = null, HomeSettlement = null, DistanceFromHome = null, SecondsAwayFromHome = null, IsAtHome = false
         });
         var settings = new ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             new Dictionary<string, AnimalBehaviorConfig> { [observer.Species.Name] = observer.Species.Behavior });
         return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
-            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer));
+            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime);
     }
 }

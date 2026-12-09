@@ -9,9 +9,14 @@ internal static class HumanBehaviorTests
     {
         Name="Human", InitialPopulation=1, MaxSatiety=200, InitialSatiety=160, HungerThreshold=120,
         BasalEnergyPerSecond=0, MovementEnergyPerMeter=0, ReproductionEnabled=false,
-        CompatibleFoodTypes=[FoodType.Apple,FoodType.Berry], Human=new(), ThreatSpecies=[],
+        CompatibleFoodTypes=[FoodType.Apple,FoodType.Berry], Human=new() { DailyBehavior=Daily }, ThreatSpecies=[],
         Hydration=new() { BasalWaterPerSecond=0, WaterPerMeter=0 },
         Behavior=new() { RestWeight=1, WanderWeight=0, SocializeWeight=0, MinRestSeconds=60, MaxRestSeconds=60 }
+    };
+
+    private static HumanDailyBehaviorConfig Daily => new()
+    {
+        Day=new(1,0,0,0), Dusk=new(1,0,0,0), Night=new(1,0,0,0), NightResourceActivityProbability=1
     };
 
     private static EcosystemConfig Config => new()
@@ -57,7 +62,7 @@ internal static class HumanBehaviorTests
     {
         var config=Config with
         {
-            Species=[Human with { Human=new() { DesignatedStorageIndex=0, SharedStorageTarget=6 } }],
+            Species=[Human with { Human=new() { DesignatedStorageIndex=0, SharedStorageTarget=6, DailyBehavior=Daily } }],
             Sources=[], Storages=[new() { Position=new(21,20) }]
         };
         using var world=new EcosystemSimulation(config,[new(20,20)]);
@@ -95,7 +100,7 @@ internal static class HumanBehaviorTests
         var config=Config with
         {
             DecisionPolicy=DecisionTimingPolicy.Asynchronous, RequireAsynchronousDecisions=true,
-            Species=[Human with { Human=new() { DesignatedStorageIndex=0, SharedStorageTarget=2 } }],
+            Species=[Human with { Human=new() { DesignatedStorageIndex=0, SharedStorageTarget=2, DailyBehavior=Daily } }],
             Storages=[new() { Position=new(26,20) }]
         };
         using var initial=new EcosystemSimulation(config,[new(20,20)]);

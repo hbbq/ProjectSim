@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## Settlements and simulated daylight · 2026-12-09
+
+A short Lab trial used a 120-second day and moved the human spawner outside the settlement. A human was returning by simulated second 8.7 and resting inside the settlement by second 17.1. The sampled run covered Night, Dawn, Day and Dusk, crossed into Day 2, and also showed gathering, depositing and socializing. Lab returned to the standard First Humans preset at 1×.
+
+The build completed with zero warnings and all 72 semantic checks passed. Browser checks passed in Lab and paused Forever World. The migration rehearsal preserved 16 active activities, an active food reservation, one carcass, shared storage stock, identity, elapsed time and the byte-identical journal prefix.
+
+Forever World resumed at 5× on Day 1. The first 600-second metric series reported three inhabitants away from home. Human 632 was observed returning home at tick 646,492 and fleeing at tick 646,544. At the early dusk check at tick 648,261, all three humans were resting away from home. A later dusk check at tick 651,253 showed two at home and human 632 returning. The next periodic sample at tick 651,638 recorded all three at home. The 39 initial post-resume polls included 26 intervals where the world advanced after a pending decision was observed. See the [Forever World operations log](forever-world.md#settlements-and-the-daynight-cycle).
+
 ## The first humans · 2026-12-09
 
 The standard asynchronous Lab preset ran for 1,568 simulated seconds. Three humans spawned, gathered 33 units, ate four, deposited 23 and withdrew three. Shared storage finished with 14 apples and six berries. Observation included gathering, hauling, rest, wandering and socializing. A second 180-second run started humans hungry and thirsty. Three humans spawned and completed nine carried meals and three drinks. The controlled runs exercised the mechanisms over short windows.

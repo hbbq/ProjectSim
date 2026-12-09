@@ -1,4 +1,4 @@
-import { WorldMap, sourceSprite, speciesSprite } from './world-map.js';
+import { WorldMap, sourceSprite, speciesSprite, worldTimeLabel } from './world-map.js';
 
 'use strict';
 
@@ -546,6 +546,7 @@ function render() {
   $('timeLabel').textContent = forever ? 'World age' : 'Simulated time';
   $('timeValue').textContent = `${format(state.simulatedSeconds)} s`;
   $('tickValue').textContent = `Tick ${state.tick}`;
+  $('worldTime').textContent = worldTimeLabel(state.worldTime);
   $('livingValue').textContent = state.livingAnimals;
   const populations = state.species ?? state.config.species.map(species => ({
     name: species.name,
@@ -570,9 +571,10 @@ function render() {
   $('limitMessage').textContent = `The population safety limit of ${state.config.populationLimit} living animals has been reached. New animals are blocked while the limit is full.`;
   if (document.activeElement !== $('speedInput')) $('speedInput').value = state.speed;
   const selector = $('entitySelect');
-  const signature = `${state.generation}|${(state.containers ?? []).map(container => container.id).join(',')}|${(state.waterSources ?? []).map(source => source.id).join(',')}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.filter(animal => animal.isAlive).map(animal => animal.id).join(',')}`;
+  const signature = `${state.generation}|${(state.settlements ?? []).map(settlement => `${settlement.id}:${settlement.name}`).join(',')}|${(state.containers ?? []).map(container => container.id).join(',')}|${(state.waterSources ?? []).map(source => source.id).join(',')}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.filter(animal => animal.isAlive).map(animal => animal.id).join(',')}`;
   if (selector.dataset.entities !== signature) {
     selector.replaceChildren(new Option('Select an entity', ''));
+    for (const settlement of state.settlements ?? []) selector.add(new Option(settlement.name, `settlement:${settlement.id}`));
     for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
     for (const source of state.waterSources ?? []) selector.add(new Option(`Water source ${source.id}`, `water:${source.id}`));
     for (const container of state.containers ?? []) selector.add(new Option(`${containerNames[container.kind] ?? container.kind} ${container.id}`, `container:${container.id}`));
@@ -616,7 +618,7 @@ function render() {
 }
 function renderInspector() {
   const [kind, id] = selected.split(':');
-  const collection = { container: state?.containers, source: state?.sources, water: state?.waterSources, spawner: state?.spawners, animal: state?.animals?.filter(animal => animal.isAlive) }[kind];
+  const collection = { settlement: state?.settlements, container: state?.containers, source: state?.sources, water: state?.waterSources, spawner: state?.spawners, animal: state?.animals?.filter(animal => animal.isAlive) }[kind];
   const entity = collection?.find(item => String(item.id) === id);
   const panel = $('inspector');
   panel.replaceChildren();
@@ -629,10 +631,25 @@ function renderInspector() {
     ? `${sourceNames[entity.kind] ?? entity.kind} ${entity.id}`
     : kind === 'container' ? `${containerNames[entity.kind] ?? entity.kind} ${entity.id}`
     : kind === 'water' ? `Water source ${entity.id}`
+    : kind === 'settlement' ? entity.name
     : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
   let rows;
-  if (kind === 'container') {
+  if (kind === 'settlement') {
+    const associated = (entity.associatedEntityIds ?? []).map(id => {
+      const container = state.containers?.find(item => item.id === id);
+      return container ? `${containerNames[container.kind] ?? container.kind} ${id}` : `Entity ${id}`;
+    });
+    rows = [
+      ['Name', entity.name],
+      ['Entity ID', entity.id],
+      ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
+      ['Radius', `${format(entity.radius)} m`],
+      ['Associated entities', associated.join(', ') || 'None'],
+      ['Living inhabitants', `${entity.inhabitantIds.length} (${entity.inhabitantIds.join(', ') || 'None'})`],
+      ['Inhabitants currently within settlement', `${entity.inhabitantsAtHomeIds.length} (${entity.inhabitantsAtHomeIds.join(', ') || 'None'})`]
+    ];
+  } else if (kind === 'container') {
     rows = [
       ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
       ['Inventory contents', inventoryContents(entity.inventory)],
@@ -717,6 +734,14 @@ function renderInspector() {
         ['Designated storage', entity.designatedStorageId ?? 'None'],
         ['Designated storage location', entity.designatedStoragePosition ? `${format(entity.designatedStoragePosition.x)}, ${format(entity.designatedStoragePosition.y)} m` : 'None']
       ] : []),
+      ...(entity.human ? [
+        ['Home settlement', entity.homeSettlement ? `${entity.homeSettlement.name} (${entity.homeSettlementId})` : entity.homeSettlementId == null ? 'None' : `Unavailable (${entity.homeSettlementId})`],
+        ['Distance from home', entity.distanceFromHome == null ? 'Unknown' : `${format(entity.distanceFromHome)} m`],
+        ['Time away from home', entity.secondsAwayFromHome == null ? 'Unknown' : `${format(entity.secondsAwayFromHome)} sim s`],
+        ['At home', entity.homeSettlement ? (entity.isAtHome ? 'Yes' : 'No') : 'Unknown'],
+        ['Return home intention', entity.behavior === 'ReturnHome' && entity.behaviorDestination
+          ? `ReturnHome to ${format(entity.behaviorDestination.x)}, ${format(entity.behaviorDestination.y)} m` : 'None']
+      ] : []),
       ['Behavior', entity.behavior ?? 'None'],
       ['Behavior time remaining', entity.behaviorRemainingSeconds == null ? '—' : `${format(entity.behaviorRemainingSeconds, 2)} sim s`],
       ['Behavior destination', entity.behaviorDestination ? `${format(entity.behaviorDestination.x)}, ${format(entity.behaviorDestination.y)} m` : 'None'],
@@ -778,14 +803,14 @@ function drawWorldOverlays(ctx, map, layer) {
   const { scale, ox, oy } = map;
   if (layer === 'over') {
     const [kind, id] = selected.split(':');
-    const collections = { container: state.containers, source: state.sources, water: state.waterSources, animal: state.animals.filter(animal => animal.isAlive), spawner: state.spawners };
+    const collections = { settlement: state.settlements, container: state.containers, source: state.sources, water: state.waterSources, animal: state.animals.filter(animal => animal.isAlive), spawner: state.spawners };
     const entity = collections[kind]?.find(item => String(item.id) === id);
     if (entity) {
       const pos = map.point(entity, kind === 'animal');
       ctx.strokeStyle = '#175b9b';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y, kind === 'source' ? 19 : 15, 0, Math.PI * 2);
+      ctx.arc(pos.x, pos.y, kind === 'settlement' ? entity.radius * scale : kind === 'source' ? 19 : 15, 0, Math.PI * 2);
       ctx.stroke();
     }
     ctx.textAlign = 'center';
@@ -924,6 +949,15 @@ $('worldCanvas').onclick = event => {
         distance = current;
       }
     }
+  }
+  if (!nearest) {
+    const settlement = (state.settlements ?? []).find(item => {
+      const pos = worldMap.point(item);
+      const labelY = Math.max(worldMap.oy + 9, pos.y - item.radius * worldMap.scale - 9);
+      return Math.hypot(pos.x - x, pos.y - y) <= item.radius * worldMap.scale ||
+        Math.abs(y - labelY) < 12 && Math.abs(x - pos.x) < item.name.length * 3.8;
+    });
+    if (settlement) nearest = `settlement:${settlement.id}`;
   }
   selected = nearest;
   $('entitySelect').value = selected;

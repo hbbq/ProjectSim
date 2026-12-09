@@ -17,6 +17,15 @@ internal static class WorldMetrics
         var humans = world.ObserveLiving().Animals.Where(animal => animal.Human is not null).ToArray();
         var humanSpecies = statistics.Species.Where(species => world.Config.Species.Single(s => s.Name == species.Name).Human is not null).ToArray();
         Add("human.population.living", humans.Length);
+        foreach (var settlement in world.ObserveSettlements())
+        {
+            var inhabitants = humans.Where(human => human.HomeSettlementId == settlement.Id).ToArray();
+            var dimensions = Dimension("settlementId", settlement.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            Add("settlement.population.human", inhabitants.Length, dimensions);
+            Add("settlement.humans.at_home", inhabitants.Count(human => human.IsAtHome), dimensions);
+            Add("settlement.humans.away", inhabitants.Count(human => !human.IsAtHome), dimensions);
+            Add("settlement.humans.returning_home", inhabitants.Count(human => human.Behavior == AnimalBehavior.ReturnHome), dimensions);
+        }
         Add("human.population.natural_births", humanSpecies.Sum(species => species.Births));
         Add("human.population.deaths", humanSpecies.Sum(species => species.Deaths));
         Add("human.population.spawned", humanSpecies.Sum(species => species.Spawned));
@@ -86,10 +95,11 @@ internal static class WorldMetrics
             Add("food.available", food.Available, Dimension("foodType", food.FoodType.ToString()));
 
         var sources = world.Sources.Concat(world.Carcasses).ToArray();
-        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count);
+        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count);
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));
+        Add("entity.count", world.ObserveSettlements().Count, Dimension("entityType", "Settlement"));
         Add("entity.count", world.Spawners.Count, Dimension("entityType", nameof(Spawner)));
         Add("entity.count", world.WaterSources.Count, Dimension("entityType", nameof(WaterSource)));
         foreach (var kind in Enum.GetValues<InventoryContainerKind>())

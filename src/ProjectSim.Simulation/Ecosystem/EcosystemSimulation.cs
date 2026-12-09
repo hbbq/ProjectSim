@@ -31,6 +31,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     public long Generation { get; } = Interlocked.Increment(ref nextGeneration);
     public EcosystemConfig Config { get; }
     public SimulationClock Clock { get; }
+    public WorldTime WorldTime => Config.DayNight.At(Clock.SimulatedSeconds);
     public WorldBounds Bounds { get; }
     public IReadOnlyList<FoodSource> Sources => sources.AsReadOnly();
     public IReadOnlyList<FoodSource> Carcasses => carcasses.AsReadOnly();
@@ -75,7 +76,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     private EcosystemSimulation(EcosystemConfig config,bool initialize,IReadOnlyList<Position>? animalPositions=null)
     {
         config.Validate();
-        Config=config with { Carcass=config.Carcass??new(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray() };
+        Config=config with { Carcass=config.Carcass??new(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray(),Settlements=config.Settlements.Select(DetachSettlement).ToArray() };
         storedFood = Config.Sources.GroupBy(source => source.FoodType).ToDictionary(group => group.Key, group => group.First());
         behaviorBySpecies = new System.Collections.ObjectModel.ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             Config.Species.ToDictionary(s => s.Name, s => s.Behavior, StringComparer.Ordinal));
@@ -90,6 +91,8 @@ public sealed partial class EcosystemSimulation : ISimulation
         foreach(var source in Config.Sources) sources.Add(new(++nextEntityId,source,random));
         foreach(var source in Config.WaterSources) waterSources.Add(new(checked(++nextEntityId),source));
         foreach (var configStorage in Config.Storages) storages.Add(CreateStorage(checked(++nextEntityId), configStorage));
+        foreach (var settlement in Config.Settlements)
+            settlements.Add(new(checked(++nextEntityId), settlement, SettlementStorageIds(settlement)));
         var index=0;
         foreach(var species in Config.Species)
         {
@@ -105,10 +108,11 @@ public sealed partial class EcosystemSimulation : ISimulation
         RecordHistory();
     }
     private Position UniformPosition() => new(random.NextDouble()*Bounds.Width,random.NextDouble()*Bounds.Height);
-    private Animal AddAnimal(SpeciesDefinition species,Position position,double? satiety,AnimalOrigin origin=AnimalOrigin.Initial)
+    private Animal AddAnimal(SpeciesDefinition species,Position position,double? satiety,AnimalOrigin origin=AnimalOrigin.Initial, int? homeSettlementId=null)
     {
         var animal=new Animal(checked(++nextEntityId),position,species,Config.IndividualVariation,random,satiety,
             origin==AnimalOrigin.NaturalBirth?species.Hydration.OffspringInitialHydration:null) { Origin=origin };
+        SetHome(animal, homeSettlementId);
         RegisterAnimal(animal);
         return animal;
     }
@@ -183,6 +187,11 @@ public sealed partial class EcosystemSimulation : ISimulation
         var agent=Actor(a.Id); var activity=agent.Execution.Current; var request=agent.LastRequest;
         var behavior = a.Behavior;
         var designated = DesignatedStorage(a);
+        var home = HomeOf(a);
+        var distanceFromHome = home?.Position.DistanceTo(a.Position);
+        var atHome = home is not null && home.Contains(a.Position);
+        var awaySeconds = home is null ? (double?)null : a.AwayFromHomeSince is double since
+            ? Clock.SimulatedSeconds - since : 0;
         var behaviorDestination = behavior.Kind == AnimalBehavior.Forage
             ? (activity is MoveToActivity { Status: ActivityStatus.Running } move ? move.Destination as Position? : null)
             : behavior.Destination;
@@ -198,7 +207,8 @@ public sealed partial class EcosystemSimulation : ISimulation
             behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt,
             a.Hydration, a.Species.Hydration, a.Species.Perception, detected, behavior.TargetId,
             behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining, behavior.SearchHeadingRadians,
-            a.Inventory?.Observe(), a.Species.Human, designated?.Id, designated?.Position);
+            a.Inventory?.Observe(), a.Species.Human, designated?.Id, designated?.Position,
+            a.HomeSettlementId, home?.ObserveHome(), distanceFromHome, awaySeconds, atHome);
     }
     public WorldObservation Observe() => Observe(inspectAnimals: true);
     public WorldObservation ObserveLiving() => Observe(inspectAnimals: false);
@@ -208,7 +218,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         var config=spawner.Config; var agent=Actor(spawner.Id);
         return new SpawnerState(spawner.Id,config.Species,spawner.Position.X,spawner.Position.Y,config.SpawnRadius,config.MinimumPopulation,
             config.DecisionIntervalSeconds,config.Enabled,LivingPopulation(config.Species),spawner.TotalSpawned,agent.NextDecisionAt,
-            agent.DecisionPending,!config.Enabled?"Disabled":agent.Execution.HasPlan?(agent.Execution.Current?.Name??"Plan pending"):"Idle");
+            agent.DecisionPending,!config.Enabled?"Disabled":agent.Execution.HasPlan?(agent.Execution.Current?.Name??"Plan pending"):"Idle", ConfiguredHome(config)?.Id);
     }).ToArray());
 
     private int LivingPopulation(string species) => animals.Count(animal=>animal.IsAlive&&animal.Species.Name==species);
@@ -223,7 +233,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             return "Population safety limit reached";
         }
         var species=Config.Species.Single(s=>s.Name==config.Species);
-        var animal=AddAnimal(species,SpawnPosition(spawner.Position,config.SpawnRadius),null,AnimalOrigin.Spawned);
+        var animal=AddAnimal(species,SpawnPosition(spawner.Position,config.SpawnRadius),null,AnimalOrigin.Spawned,ConfiguredHome(config)?.Id);
         spawner.TotalSpawned++; spawned[species.Name]++;
         Log($"Spawn: {species.Name} animal {animal.Id}, spawner {spawner.Id}.");
         NotePopulationLimit();
@@ -247,7 +257,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         Array.AsReadOnly(inspectAnimals
             ? animals.Select(InspectAnimal).OrderBy(a=>a.Id).ToArray()
             : animals.Select(a => AnimalSnapshot(a)).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed,
-            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers());
+            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers(), WorldTime: WorldTime);
 
     public bool TryStep()
     {
@@ -280,6 +290,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             if(!animal.IsAlive) HandleDeath(animal);
             else
             {
+                UpdateHomePresence(animal);
                 UpdateBehaviorAfterActivity(animal, actor.Execution);
                 if(animal.ReproductionEligible) parents.Add(animal);
             }
@@ -295,7 +306,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             parent.PayReproduction();
             var angle=random.NextDouble()*2*Math.PI; var distance=random.NextDouble();
             var position=Bounds.Clamp(new(parent.Position.X+Math.Cos(angle)*distance,parent.Position.Y+Math.Sin(angle)*distance));
-            var offspring=AddAnimal(parent.Species,position,parent.Species.OffspringInitialSatiety,AnimalOrigin.NaturalBirth);
+            var offspring=AddAnimal(parent.Species,position,parent.Species.OffspringInitialSatiety,AnimalOrigin.NaturalBirth,parent.HomeSettlementId);
             births[parent.Species.Name]++;
             Log($"Birth: {parent.Species.Name} animal {offspring.Id}, parent {parent.Id}.");
             if(!parent.IsAlive) HandleDeath(parent);

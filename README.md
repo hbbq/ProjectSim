@@ -16,7 +16,9 @@ Both viewers share original local sprites and client-side position interpolation
 
 Humans carry up to ten apples or berries, aim to keep three units for themselves and sometimes deliver surplus to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover resources through local perception. They flee Species C. On death, the carcass and any carried food remain at the death site for other creatures to use.
 
-Select **The First Humans** in Lab to watch three humans arrive through the asynchronous spawner. Select a human or storage container for inventory and activity details.
+Select **The First Humans** in Lab to watch three humans arrive through the asynchronous spawner. Their home is **First Settlement**, centered on the shared storage at (82, 55). Select the settlement to see its storage and inhabitants. Human inspection includes home distance, time away and active return plans.
+
+Both viewers show the simulated day and time. Lighting changes gradually around dawn and dusk. Humans are more inclined to return home at dusk and rest at night, while urgent needs and fleeing can interrupt a trip home.
 
 ## Start Lab with BQ
 

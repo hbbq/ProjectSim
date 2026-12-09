@@ -1,4 +1,4 @@
-import { WorldMap, speciesSprite } from '/world-map.js';
+import { WorldMap, speciesSprite, worldTimeLabel } from '/world-map.js';
 
 const element = id => document.getElementById(id);
 const map = new WorldMap(element('worldCanvas'), { aquarium: true });
@@ -55,6 +55,7 @@ function render(snapshot) {
   setText(element('worldName'), snapshot.name);
   document.title = `${snapshot.name} · Aquarium`;
   setText(element('worldAge'), age(snapshot.simulatedSeconds));
+  setText(element('worldTime'), worldTimeLabel(snapshot.worldTime));
   element('worldAge').dateTime = `PT${Math.max(0, snapshot.simulatedSeconds)}S`;
   element('playback').dataset.state = snapshot.isRunning ? 'running' : 'paused';
   setText(element('runningStatus'), snapshot.isRunning ? 'Running' : 'Paused');
