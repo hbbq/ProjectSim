@@ -94,40 +94,31 @@ public sealed class AttackActivity(int preyId) : Activity<EcosystemActorContext>
     private double? duration;
     public override double? DurationSeconds => duration;
     public override int? TargetId => preyId;
+    internal override bool IsInterruptible => false;
     internal void RestoreDuration(double? seconds) => duration = seconds;
 
     protected override ActivityOutcome OnStart(EcosystemActorContext context)
     {
         var settings = (context.Actor as Animal)?.Species.Predator;
-        duration = settings?.AttackDurationSeconds;
+        duration = settings?.AttackRecoverySeconds;
         if (!context.IsEligible || settings is null ||
-            context.Animal.Satiety >= context.Animal.Species.HungerThreshold || InRange(context, settings) is null)
+            context.Animal.Satiety >= context.Animal.Species.HungerThreshold ||
+            context.World.DetectablePrey(context.Animal, preyId) is not { } prey ||
+            prey.Position.DistanceTo(context.Animal.Position) > settings.AttackRange)
         {
+            context.World.RecordInvalidatedAttack();
             Reason = "No eligible prey in attack range or hunter is satiated";
             return ActivityOutcome.Fail;
         }
+
+        Reason = context.World.TryAttack(prey, settings.AttackSuccessProbability)
+            ? "Prey killed"
+            : "Attack missed";
         return ActivityOutcome.Continue;
     }
 
     protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds) =>
-        ElapsedSeconds + 1e-9 >= duration ? Resolve(context, context.Animal.Species.Predator!) : ActivityOutcome.Continue;
-
-    private Animal? InRange(EcosystemActorContext context, PredatorConfig settings) =>
-        context.World.DetectablePrey(context.Animal, preyId) is { } prey &&
-        prey.Position.DistanceTo(context.Animal.Position) <= settings.AttackRange ? prey : null;
-
-    private ActivityOutcome Resolve(EcosystemActorContext context, PredatorConfig settings)
-    {
-        if (InRange(context, settings) is not { } prey)
-        {
-            context.World.RecordInvalidatedAttack();
-            Reason = "Prey is no longer in attack range";
-            return ActivityOutcome.Fail;
-        }
-        if (context.World.TryAttack(prey, settings.AttackSuccessProbability)) return ActivityOutcome.Complete;
-        Reason = "Attack missed";
-        return ActivityOutcome.Fail;
-    }
+        ElapsedSeconds + 1e-9 >= duration ? ActivityOutcome.Complete : ActivityOutcome.Continue;
 }
 public sealed record ConsumeFoodRequest(int SourceId) : ActivityRequest<EcosystemActorContext>
 {

@@ -12,7 +12,7 @@ public abstract record ActivityRequest<TContext>
     public abstract Activity<TContext> Create();
 }
 
-/// <summary>All lifecycle calls belong to the simulation thread. Start rejection must be side-effect free.</summary>
+/// <summary>All lifecycle calls belong to the simulation thread. A rejected start must leave no reservations to clean up.</summary>
 public abstract class Activity<TContext>(string name, double? durationSeconds = null)
 {
     public string Name { get; } = name;
@@ -21,6 +21,7 @@ public abstract class Activity<TContext>(string name, double? durationSeconds = 
     public virtual double? DurationSeconds { get; } = durationSeconds;
     public virtual double? Progress => DurationSeconds is double d ? (d == 0 ? (Status == ActivityStatus.Completed ? 1 : 0) : Math.Clamp(ElapsedSeconds / d, 0, 1)) : null;
     public string? Reason { get; protected set; }
+    internal virtual bool IsInterruptible => true;
     public virtual int? TargetId => null;
     public virtual object? Destination => null;
     protected abstract ActivityOutcome OnStart(TContext context);
@@ -67,6 +68,7 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     public ActivityRequest<TContext>? CurrentRequest { get; private set; }
     public PlanStatus Status { get; private set; }
     public bool HasPlan => Status == PlanStatus.Running;
+    internal bool CanInterrupt => Current is not { Status: ActivityStatus.Running, IsInterruptible: false };
     public bool Reconsider { get; set; } = true;
     public IReadOnlyList<string> Remaining => remaining.Select(r => r.Label).ToArray();
     internal ActivityRequest<TContext>[] CaptureRemainingRequests() => remaining.ToArray();
@@ -85,6 +87,7 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     public void Replace(IReadOnlyList<ActivityRequest<TContext>> requests)
     {
         if (requests.Count > 32 || requests.Any(r => r is null)) throw new ArgumentException("A plan supports at most 32 non-null activities.");
+        if (!CanInterrupt) return;
         var existing = (Current?.Status == ActivityStatus.Running && CurrentRequest is not null ? new[] { CurrentRequest } : []).Concat(remaining);
         if (HasPlan && existing.SequenceEqual(requests)) return;
         Abort("Plan replaced");
@@ -95,7 +98,7 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     }
     public void StartReady()
     {
-        if (!eligible()) { Abort("Actor is no longer eligible"); return; }
+        if (!eligible()) { ForceAbort("Actor is no longer eligible"); return; }
         if (!HasPlan) return;
         if (Current?.Status == ActivityStatus.Running) return;
         while (remaining.TryDequeue(out var request))
@@ -109,10 +112,10 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     }
     public void Tick(double seconds)
     {
-        if (!eligible()) { Abort("Actor is no longer eligible"); return; }
+        if (!eligible()) { ForceAbort("Actor is no longer eligible"); return; }
         if (Current?.Status != ActivityStatus.Running) return;
         Current.Tick(context, seconds);
-        if (!eligible()) { Abort("Actor died or was removed"); return; }
+        if (!eligible()) { ForceAbort("Actor died or was removed"); return; }
         if (Current.Status == ActivityStatus.Failed) { log($"{Current.Name} failed: {Current.Reason}"); Fail(); }
         else if (Current.Status == ActivityStatus.Completed)
         {
@@ -122,6 +125,10 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     private void Finish() { Status = PlanStatus.Completed; Reconsider = true; }
     private void Fail() { remaining.Clear(); Status = PlanStatus.Failed; Reconsider = true; }
     public void Abort(string reason)
+    {
+        if (CanInterrupt) ForceAbort(reason);
+    }
+    internal void ForceAbort(string reason)
     {
         if (!HasPlan) return;
         Current?.Abort(context, reason); remaining.Clear(); Status = PlanStatus.Aborted; Reconsider = true; log($"Plan aborted: {reason}");

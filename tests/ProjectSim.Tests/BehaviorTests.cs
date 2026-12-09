@@ -156,6 +156,112 @@ internal static class BehaviorTests
         Equal(expected.BehaviorRemainingSeconds, actual.BehaviorRemainingSeconds);
     }
 
+    public static async Task DirectionalSearch()
+    {
+        var species = Species(new()) with { InitialSatiety = 30 };
+        var config = Config(species) with { Width = 80, Height = 80 };
+        var origin = new Position(40,40);
+        using var world = new EcosystemSimulation(config, [origin]);
+        await world.StepAsync();
+        var id = world.Animals[0].Id;
+        var first = Find(world,id);
+        Equal(AnimalBehavior.SearchForFood,first.Behavior);
+        Equal(MovementMode.Forage,first.CurrentActivity!.MovementMode);
+        var target = first.BehaviorDestination!.Value;
+        var initialHeading = first.SearchHeadingRadians!.Value;
+        Check(origin.DistanceTo(target) is >= 8 and <= 16,"Initial search leg outside the configured range");
+        await Steps(world,3);
+        Equal(target,Find(world,id).BehaviorDestination);
+        Equal(initialHeading,Find(world,id).SearchHeadingRadians);
+
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var saved = JsonSerializer.Deserialize<EcosystemCheckpoint>(JsonSerializer.Serialize(world.CaptureCheckpoint(),options),options)!;
+        using var restored = EcosystemSimulation.RestoreCheckpoint(saved);
+        Equal(target,Find(restored,id).BehaviorDestination);
+        Equal(initialHeading,Find(restored,id).SearchHeadingRadians);
+        for (var step=0;step<40 && Find(world,id).BehaviorDestination==target;step++)
+        {
+            await world.StepAsync();
+            await restored.StepAsync();
+        }
+        var second = Find(world,id);
+        Equal(second.BehaviorDestination,Find(restored,id).BehaviorDestination);
+        Equal(second.SearchHeadingRadians,Find(restored,id).SearchHeadingRadians);
+        Check(second.BehaviorDestination != target,"Search did not start a second leg");
+        Check(target.DistanceTo(second.BehaviorDestination!.Value) is >= 8 and <= 16,"Second search leg outside the configured range");
+        Check(Math.Abs(Math.IEEERemainder(second.SearchHeadingRadians!.Value-initialHeading,Math.Tau))<=Math.PI/6,
+            "Second search leg turned beyond the configured angle");
+
+        var controller = new ForagingController();
+        var boundary = second with { X=80, Y=80, HasPlan=false, PlanStatus="Completed", SearchHeadingRadians=0,
+            BehaviorDestination=new Position(80,80) };
+        var request = new DecisionRequestInfo(world.Generation,id,17,0,0,DecisionTimingPolicy.Asynchronous);
+        var inward = (AnimalDecision)await controller.DecideAsync(world.Observe() with { Animals=[boundary] },request,default);
+        var inwardTarget = inward.Behavior.Destination!.Value;
+        Check(inwardTarget.X<80 && inwardTarget.Y<80 && boundary.Position.DistanceTo(inwardTarget)>=8 &&
+            world.Bounds.Contains(inwardTarget),"Search at a corner did not turn inward for a usable leg");
+
+        using var feeding = new EcosystemSimulation(config with
+        {
+            Sources=[new() { Position=origin, InitialFood=0, ProductionIntervalSeconds=1.5, ProductionVariationSeconds=0 }]
+        },[origin]);
+        await feeding.StepAsync();
+        var eater = feeding.Animals[0].Id;
+        Equal(AnimalBehavior.SearchForFood,Find(feeding,eater).Behavior);
+        await Steps(feeding,4);
+        Equal(AnimalBehavior.Forage,Find(feeding,eater).Behavior);
+        Equal(feeding.Sources[0].Id,Find(feeding,eater).BehaviorTargetId);
+
+        var thirsty = species with { InitialSatiety=80, Hydration=new() { InitialHydration=30, DetectionRange=1.1 } };
+        var waterConfig = config with { Species=[thirsty], WaterSources=[new() { Position=new(0,0) }] };
+        using var firstWaterLeg = new EcosystemSimulation(waterConfig,[origin]);
+        await firstWaterLeg.StepAsync();
+        var waterSearch = Find(firstWaterLeg,firstWaterLeg.Animals[0].Id);
+        Equal(AnimalBehavior.SearchForWater,waterSearch.Behavior);
+        var waterPosition = origin.MoveTowards(waterSearch.BehaviorDestination!.Value,2);
+        using var drinking = new EcosystemSimulation(waterConfig with { WaterSources=[new() { Position=waterPosition }] },[origin]);
+        await drinking.StepAsync();
+        var drinker = drinking.Animals[0].Id;
+        Equal(AnimalBehavior.SearchForWater,Find(drinking,drinker).Behavior);
+        Equal(waterSearch.BehaviorDestination,Find(drinking,drinker).BehaviorDestination);
+        await Steps(drinking,4);
+        Equal(AnimalBehavior.SeekWater,Find(drinking,drinker).Behavior);
+        Equal("Drink",Find(drinking,drinker).Activity);
+    }
+
+    public static async Task VariedEscape()
+    {
+        var prey = Species(new()) with { Perception=new() { Predators=9 } };
+        var predator = PredatorSettings.SpeciesC with
+        {
+            InitialPopulation=1,
+            Predator=new() { PreySpecies=Array.AsReadOnly(new[] { prey.Name }) }
+        };
+        var config = Config(prey,predator) with { Width=80, Height=80, Carcass=new() };
+        var origin = new Position(40,40);
+        var threat = new Position(36,40);
+        var targets = new HashSet<Position>();
+        foreach (var seed in new[] { 42, 43, 44 })
+        {
+            using var world = new EcosystemSimulation(config with { Seed=seed },[origin,threat]);
+            var id = world.Animals[0].Id;
+            world.AssignPlan(world.Animals[1].Id,new WaitRequest(100));
+            await world.StepAsync();
+            var first = Find(world,id);
+            Equal(AnimalBehavior.Flee,first.Behavior);
+            Equal(MovementMode.Flee,first.CurrentActivity!.MovementMode);
+            var target = first.BehaviorDestination!.Value;
+            var angle = Math.Atan2(target.Y-origin.Y,target.X-origin.X);
+            Check(Math.Abs(angle)<=Math.PI/6+1e-9 && target.DistanceTo(threat)>=18-1e-8,
+                "Varied escape exceeded the angle or lost the configured threat clearance");
+            targets.Add(target);
+            await Steps(world,2);
+            Equal(target,Find(world,id).BehaviorDestination);
+            Check(Find(world,id).Position.DistanceTo(threat)<9,"Persistence scenario left predator perception");
+        }
+        Check(targets.Count==3,"Distinct seeds produced no variation in escape direction");
+    }
+
     private static AnimalState Find(EcosystemSimulation world, int id) => world.Observe().Animals.Single(animal => animal.Id == id);
     private static async Task Steps(EcosystemSimulation world, int count) { for (var i = 0; i < count; i++) await world.StepAsync(); }
     private static void Equal<T>(T expected, T actual) =>

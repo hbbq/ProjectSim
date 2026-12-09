@@ -159,7 +159,8 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
                 log($"Actor {agent.ActorId} decision failed: {agent.LastDecisionError}; retry at interval"); continue;
             }
             agent.ResultsApplied++; agent.LastAppliedAt = now;
-            if (agent.Execution.Current is { Status: ActivityStatus.Running } activity && activity.Name == outcome.Result.PreserveRunningActivity)
+            if (!agent.Execution.CanInterrupt ||
+                agent.Execution.Current is { Status: ActivityStatus.Running } activity && activity.Name == outcome.Result.PreserveRunningActivity)
                 continue;
             try
             {

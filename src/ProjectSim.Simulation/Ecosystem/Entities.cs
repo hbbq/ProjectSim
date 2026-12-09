@@ -161,7 +161,7 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     AnimalBehavior Behavior,double? BehaviorRemainingSeconds,Position? BehaviorDestination,IReadOnlyList<int> SocialNeighbors,
     Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, double Hydration,HydrationConfig HydrationSettings, PerceptionConfig? Perception=null,
     IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null,
-    double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0)
+    double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null);
@@ -172,7 +172,8 @@ public sealed record SpeciesStatistics(string Name,int Living,int Births,int Dea
 public sealed record FoodStatistics(FoodType FoodType,int Available);
 public sealed record HistorySample(long Tick,double SimulatedSeconds,int LivingAnimals,int Births,int Deaths,int StarvationDeaths,int OldAgeDeaths,
     IReadOnlyList<SpeciesStatistics> Species,IReadOnlyList<FoodStatistics> Food,bool PopulationLimitReached,long Spawned,
-    int PredationDeaths=0,int CarcassCount=0,long SuccessfulAttacks=0,long FailedAttacks=0,int DehydrationDeaths=0,long CompletedDrinks=0);
+    int PredationDeaths=0,int CarcassCount=0,long SuccessfulAttacks=0,long FailedAttacks=0,int DehydrationDeaths=0,long CompletedDrinks=0,
+    long AttackProbabilityFailures=0,long AttackEligibilityFailures=0);
 public sealed record SimulationEvent(long Tick,string Message);
 
 public sealed class DelayedController(IController<WorldObservation,EcosystemActorContext> inner,double delaySeconds) : IController<WorldObservation,EcosystemActorContext>

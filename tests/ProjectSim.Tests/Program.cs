@@ -37,6 +37,8 @@ var tests = new (string Name, Func<Task> Run)[] {
     ("Seeded weighted selections and bounded wander destinations", BehaviorTests.SelectionAndWander),
     ("Social behavior updates eligible neighbors and retains suitable movement", BehaviorTests.SocialBehavior),
     ("Behavior state and duration survive a checkpoint round trip", BehaviorTests.Checkpoint),
+    ("Directional searches retain headings, turn inward and stop for resources", BehaviorTests.DirectionalSearch),
+    ("Seeded escape variation retains suitable destinations", BehaviorTests.VariedEscape),
     ("Consumption reserves once and feeds on completion", Consumption),
     ("Abort refunds food within capacity", AbortConsumption),
     ("Plans advance automatically and discard failed tails", Plans),

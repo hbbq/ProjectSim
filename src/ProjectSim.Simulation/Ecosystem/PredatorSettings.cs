@@ -24,7 +24,7 @@ public sealed record PredatorConfig
     internal double ScavengingThreshold(double hungerThreshold) => OpportunisticScavengingThreshold ?? hungerThreshold;
 
     public double AttackRange { get; init; } = 1;
-    public double AttackDurationSeconds { get; init; } = 1;
+    public double AttackRecoverySeconds { get; init; } = 2;
     public double AttackSuccessProbability { get; init; } = .6;
 
     public void Validate(SpeciesDefinition species, IReadOnlyList<SpeciesDefinition> definitions)
@@ -37,7 +37,7 @@ public sealed record PredatorConfig
             (OpportunisticScavengingThreshold is double scavenging &&
                 (!double.IsFinite(scavenging) || scavenging < 0 || scavenging > species.MaxSatiety)) ||
             !double.IsFinite(AttackRange) || AttackRange < 0 || AttackRange > 10000 ||
-            !double.IsFinite(AttackDurationSeconds) || AttackDurationSeconds <= 0 || AttackDurationSeconds > 1000000 ||
+            !double.IsFinite(AttackRecoverySeconds) || AttackRecoverySeconds <= 0 || AttackRecoverySeconds > 1000000 ||
             !double.IsFinite(AttackSuccessProbability) || AttackSuccessProbability < 0 || AttackSuccessProbability > 1)
             throw new ArgumentException("Invalid predator diet, hunger threshold or attack settings.");
     }
@@ -82,7 +82,7 @@ public static class PredatorSettings
         Predator = new() { OpportunisticScavengingThreshold = 210 },
         Perception = new() { PlantFood = 0, SameSpecies = 8, Predators = 0, Prey = 10, Carcasses = 15 },
         MovementModes = new() { Run = new(3, 1.8, 1.5) },
-        Hydration = new() { BasalWaterPerSecond = .045, WaterPerMeter = .11, DetectionRange = 17 },
+        Hydration = new() { BasalWaterPerSecond = .0225, WaterPerMeter = .055, DetectionRange = 17 },
         Behavior = new()
         {
             RestWeight = 90, WanderWeight = 10, SocializeWeight = 0,

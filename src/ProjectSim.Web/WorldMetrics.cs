@@ -25,6 +25,8 @@ internal static class WorldMetrics
         Add("water.drinks_completed", statistics.CompletedDrinks);
         Add("hunting.attacks_succeeded", statistics.SuccessfulAttacks);
         Add("hunting.attacks_failed", statistics.FailedAttacks);
+        Add("hunting.attacks_failed_probability", statistics.AttackProbabilityFailures);
+        Add("hunting.attacks_failed_eligibility", statistics.AttackEligibilityFailures);
         Add("carcass.count", statistics.CarcassCount);
         if (animals.Count > 0)
         {

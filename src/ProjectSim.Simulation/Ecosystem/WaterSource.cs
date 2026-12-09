@@ -8,8 +8,8 @@ public sealed record HydrationConfig
     public double MaxHydration { get; init; } = 100;
     public double InitialHydration { get; init; } = 100;
     public double OffspringInitialHydration { get; init; } = 80;
-    public double BasalWaterPerSecond { get; init; } = .05;
-    public double WaterPerMeter { get; init; } = .10;
+    public double BasalWaterPerSecond { get; init; } = .025;
+    public double WaterPerMeter { get; init; } = .05;
     public double ThirstThreshold { get; init; } = 45;
     public double DetectionRange { get; init; } = 14;
 
@@ -29,8 +29,8 @@ public sealed record WaterSourceConfig
 {
     public Position Position { get; init; } = new(10, 10);
     public double InteractionRange { get; init; } = 1.5;
-    public double HydrationPerDrink { get; init; } = 40;
-    public double DrinkingDurationSeconds { get; init; } = 4;
+    public double HydrationPerDrink { get; init; } = 100;
+    public double DrinkingDurationSeconds { get; init; } = 8;
 
     public void Validate(WorldBounds bounds)
     {

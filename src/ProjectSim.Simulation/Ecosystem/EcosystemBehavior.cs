@@ -55,7 +55,10 @@ public sealed partial class EcosystemSimulation
             : visibleWater.Length > 0;
         var foodContextChanged = kind == AnimalBehavior.Scavenge
             ? !(hungry || opportunistic) || proposal.Behavior.TargetId is not int carcass || !visibleCarcasses.Contains(carcass)
-            : hungry != seekingFood || visibleCarcasses.Length > 0;
+            : hungry != seekingFood || visibleCarcasses.Length > 0 ||
+                kind == AnimalBehavior.SearchForFood &&
+                    (FoodDetections(animal).Any(contact => contact.Source.Food > 0) ||
+                     AnimalDetections(animal).Any(contact => contact.Kind == DetectionKind.Prey));
         var contextChanged = preferWater != seekingWater || (seekingWater ? waterContextChanged : foodContextChanged);
         if (contextChanged)
         {

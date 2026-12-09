@@ -40,7 +40,8 @@ try
                     builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval,
                     builder.Configuration.GetValue("World:IntroducePredators", false),
                     builder.Configuration.GetValue("World:UpdateBehavior", false),
-                    builder.Configuration.GetValue("World:IntroduceWater", false));
+                    builder.Configuration.GetValue("World:IntroduceWater", false),
+                    builder.Configuration.GetValue("World:RefineBehavior", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -254,6 +255,7 @@ internal sealed class ExperimentHost : IDisposable
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
             statistics.PredationDeaths, statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,
+            statistics.AttackProbabilityFailures, statistics.AttackEligibilityFailures,
             world.PopulationLimitReached, world.PopulationLimitBlocks, History = world.History.Count == 0 ? new[] { statistics } : world.History.ToArray(), Events = world.Events.ToArray()
         };
     }

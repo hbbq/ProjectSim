@@ -9,6 +9,33 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Targeted behavior refinements
+
+Release `1.0.0-forever.9` migrates save format 7 to 8. Each existing animal keeps its current hydration. Maximum hydration stays at 100 and thirst starts below 45.
+
+| Species | Basal water per simulated second | Base water per meter |
+| --- | ---: | ---: |
+| Species A | 0.025 | 0.050 |
+| Species B | 0.020 | 0.040 |
+| Species C | 0.0225 | 0.055 |
+
+Run and Flee still multiply the base distance cost by 1.5 and 2. Apples, berries and meat supply 8, 12 and 15 hydration per meal. Each of the four existing water sources supplies up to 100 hydration on completion of an eight-second drink. The new duration applies to an in-progress drink while retaining its elapsed time and source.
+
+Eligible attacks resolve immediately at activity start within 1 m, using the existing seeded 60% success probability. A hit kills through the shared death and carcass lifecycle. Hits and misses both enter two simulated seconds of uninterruptible recovery. A running attack from format 7 would carry its elapsed time into recovery without a retroactive hit. Queued attacks follow the new start rules. Legacy failure totals carry forward. New metrics distinguish probability misses and range or eligibility failures.
+
+When selecting a new escape, prey vary its heading by up to 30 degrees where the existing bounds and threat clearance allow it. Escape distance, minimum fleeing time, perception and movement settings carry forward. Food and water searches use a seeded initial heading and 8–16 m Forage legs. After completing a leg, animals continue with up to 30 degrees of heading variation or turn inward when the bounds would shorten the leg. Search destinations and headings persist across saves. Detected resources and higher-priority behaviors can interrupt search. Spontaneous Wander uses its existing settings.
+
+Prepare a working copy of the stopped, backed-up format 7 data using the [controlled upgrade sequence](#deliberate-upgrade-and-rollback).
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.8 --World:RefineBehavior=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation records `ApplicationUpgraded`, `HydrationAdjusted`, `PredatorAttacksAdjusted`, `EscapeAndSearchAdjusted` and `SaveMigrated` at the preserved boundary.
+
+The 2026-12-09 cutover kept world `e423f55c-b478-4664-897b-e5a8ba14c8c6` on timeline `dd91f207-9411-4e05-9ee8-367cac36c644` at tick 529,728 (52,972.8 simulated seconds). The paused save preserved 15 animals, 28 plants, four water sources, three spawners, 85 apples, 57 berries, 551 cumulative deaths, 564 historical attack failures and 46 completed drinks. The original journal prefix matched byte for byte. Upgrade events used sequences 559–563. Playback resumed at 5×. The first upgraded metrics sample used the preserved deadline at tick 531,638 and recorded one successful attack, one probability miss and zero range or eligibility failures. The independent backup pair is under `artifacts/forever/upgrade-refinements-20261209T153040449Z/before/`.
+
 ## Water, thirst and carcass lifecycle
 
 Release `1.0.0-forever.8` adds hydration and migrates save format 6 to 7. Maximum and initial hydration are 100, offspring start at 80, and thirst begins below 45. Existing animals receive full hydration at cutover.
@@ -21,7 +48,7 @@ The 2026-12-09 cutover preserved world `e423f55c-b478-4664-897b-e5a8ba14c8c6` on
 | Species B | 0.04 | 0.08 | 16 m |
 | Species C | 0.045 | 0.11 | 17 m |
 
-Run and Flee multiply the distance cost by 1.5 and 2, respectively. Other modes use 1. Apples, berries and meat supply 8, 12 and 15 hydration per completed meal. Water at (10, 10), (47, 7), (18, 36) and (52, 32) supplies 40 hydration per completed four-second drink within 1.5 m. The second source was moved from (48, 8) to keep it clear of plant 581.
+Run and Flee multiply the distance cost by 1.5 and 2, respectively. Other modes use 1. Apples, berries and meat supply 8, 12 and 15 hydration per completed meal. In release 1.0.0-forever.8, water at (10, 10), (47, 7), (18, 36) and (52, 32) supplied 40 hydration per completed four-second drink within 1.5 m. The second source was moved from (48, 8) to keep it clear of plant 581.
 
 Every animal death creates a carcass with the animal's ID, species and cause. All three species use the six-unit base setting. Default yields are six meat for predation, five for old age or dehydration, and two for starvation. Yields are rounded to the nearest unit with halves rounded up and a minimum of one unit. Existing carcasses carry forward with their original capacity and available or reserved meat. Format 6 lacked original-animal metadata, so those fields can be unknown. Historical deaths carry forward in the existing counters and journal.
 
@@ -66,7 +93,7 @@ Release `1.0.0-forever.6` migrated Forever World from save format 4 to 5 on 2026
 | Living prey | Disabled | Disabled | 10 m |
 | Carcasses | Disabled | Disabled | 15 m |
 
-Species C eats meat and hunts Species A and B. It moves at a nominal 0.55 m/s, or 1.65 m/s in Run mode. Nominal basal cost is 0.025 energy/s and base movement cost is 0.04 energy/m. Run multiplies movement cost by 1.8. The existing ±8% variation applies to movement speed, basal cost and lifespan. Spawn satiety is 250 out of 300. Active food seeking starts below 150, and spontaneous wandering has four times its base relative weight below 230. Base selection weights are 90 rest and 10 wander. Rests last 120–300 simulated seconds. Before the behavior adjustment, spontaneous wander legs spanned 2–8 m. This range still applies to food search. The decision interval is one simulated second.
+Species C eats meat and hunts Species A and B. It moves at a nominal 0.55 m/s, or 1.65 m/s in Run mode. Nominal basal cost is 0.025 energy/s and base movement cost is 0.04 energy/m. Run multiplies movement cost by 1.8. The existing ±8% variation applies to movement speed, basal cost and lifespan. Spawn satiety is 250 out of 300. Active food seeking starts below 150, and spontaneous wandering has four times its base relative weight below 230. Base selection weights are 90 rest and 10 wander. Rests last 120–300 simulated seconds. Before the behavior adjustment, spontaneous wander legs spanned 2–8 m. That release also used this range for food search. The decision interval is one simulated second.
 
 Species C reaches reproductive age at three simulated days, has a five-day cooldown and a nominal ten-day lifespan. Reproduction requires satiety above 260, costs 150 and gives the offspring 140. Attacks require detection and range of 1 m at the start and end of a one-second activity. An eligible completion rolls a 60% chance of success. Range loss before completion counts as a failed attack. A fresh carcass has six 90-energy meat units, decays after 3,600 simulated seconds and uses a five-second consumption activity within 1 m. All animal deaths leave carcasses in this world.
 

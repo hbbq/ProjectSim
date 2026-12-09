@@ -13,8 +13,8 @@ public static class ForeverWorldWater
     public static HydrationConfig HydrationFor(string species) => species switch
     {
         "Species A" => new(),
-        "Species B" => new() { BasalWaterPerSecond = .04, WaterPerMeter = .08, DetectionRange = 16 },
-        "Species C" => new() { BasalWaterPerSecond = .045, WaterPerMeter = .11, DetectionRange = 17 },
+        "Species B" => new() { BasalWaterPerSecond = .020, WaterPerMeter = .04, DetectionRange = 16 },
+        "Species C" => new() { BasalWaterPerSecond = .0225, WaterPerMeter = .055, DetectionRange = 17 },
         _ => throw new ArgumentException($"No hydration settings for species '{species}'.", nameof(species))
     };
 

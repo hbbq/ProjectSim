@@ -25,7 +25,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     private readonly DecisionCoordinator<WorldObservation,EcosystemActorContext> decisions;
     private readonly IReadOnlyDictionary<string, AnimalBehaviorConfig> behaviorBySpecies;
     private int nextEntityId,starvationDeaths,oldAgeDeaths,predationDeaths,dehydrationDeaths;
-    private long successfulAttacks,failedAttacks,completedDrinks;
+    private long successfulAttacks,failedAttacks,attackProbabilityFailures,attackEligibilityFailures,completedDrinks;
     private double nextHistoryAt;
     private bool disposed;
     public long Generation { get; } = Interlocked.Increment(ref nextGeneration);
@@ -67,7 +67,8 @@ public sealed partial class EcosystemSimulation : ISimulation
                 living.Length==0?0:living.Average(a=>a.Hydration),living.Count(a=>a.Hydration<s.Hydration.ThirstThreshold));
         }).ToArray()),
         Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
-        predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks,dehydrationDeaths,completedDrinks);
+        predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks,dehydrationDeaths,completedDrinks,
+        attackProbabilityFailures,attackEligibilityFailures);
 
     public EcosystemSimulation(EcosystemConfig config,IReadOnlyList<Position>? animalPositions=null) : this(config,true,animalPositions) { }
 
@@ -143,7 +144,9 @@ public sealed partial class EcosystemSimulation : ISimulation
     }
     public void AssignPlan(int actorId,params ActivityRequest<EcosystemActorContext>[] plan)
     {
-        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Replace(plan);
+        var actor=Actor(actorId);
+        if (!actor.Execution.CanInterrupt) return;
+        decisions.Cancel(actor); actor.Execution.Replace(plan);
         if (animalById.TryGetValue(actorId, out var animal))
         {
             var move = plan.OfType<MoveToRequest>().FirstOrDefault(request => request.SourceId is not null);
@@ -159,14 +162,16 @@ public sealed partial class EcosystemSimulation : ISimulation
     }
     public void AbortPlan(int actorId,string reason="Experiment interruption")
     {
-        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort(reason); actor.Execution.Reconsider=true;
+        var actor=Actor(actorId);
+        if (!actor.Execution.CanInterrupt) return;
+        decisions.Cancel(actor); actor.Execution.Abort(reason); actor.Execution.Reconsider=true;
         if (animalById.TryGetValue(actorId, out var animal)) animal.Behavior = AnimalBehaviorState.None;
         RemoveSpentCarcasses();
     }
     public void RemoveAnimal(int actorId)
     {
         if(!animalById.TryGetValue(actorId,out var animal)) throw new ArgumentException($"No active animal {actorId}.");
-        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort("Actor removed");
+        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.ForceAbort("Actor removed");
         agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animal); animalById.Remove(actorId);
         RemoveSpentCarcasses();
     }
@@ -188,7 +193,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             behavior.Kind, behavior.ExpiresAt is double expires ? Math.Max(0, expires - Clock.SimulatedSeconds) : null,
             behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt,
             a.Hydration, a.Species.Hydration, a.Species.Perception, detected, behavior.TargetId,
-            behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining);
+            behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining, behavior.SearchHeadingRadians);
     }
     public WorldObservation Observe() => Observe(inspectAnimals: true);
     public WorldObservation ObserveLiving() => Observe(inspectAnimals: false);
@@ -301,7 +306,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     }
     private void HandleDeath(Animal animal)
     {
-        var actor=Actor(animal.Id); actor.Execution.Abort($"Actor died of {animal.DeathCause}"); decisions.Cancel(actor);
+        var actor=Actor(animal.Id); actor.Execution.ForceAbort($"Actor died of {animal.DeathCause}"); decisions.Cancel(actor);
         deaths[animal.Species.Name]++;
         switch (animal.DeathCause)
         {
@@ -338,7 +343,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     public void Dispose()
     {
         if(disposed) return; disposed=true;
-        foreach(var actor in agents) { decisions.Cancel(actor); actor.Execution.Abort("World reset or disposed"); }
+        foreach(var actor in agents) { decisions.Cancel(actor); actor.Execution.ForceAbort("World reset or disposed"); }
         decisions.Dispose();
     }
 }

@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## Targeted behavior refinements · 2026-12-09
+
+Forever World release 1.0.0-forever.8 accumulated 564 failed attacks and zero kills before the cutover. The old activity rechecked range after a one-second windup, before its seeded roll. The focused moving-prey case reproduced a prey leaving the 1 m range during that interval. The legacy counter combined failures from the completion check and misses from the 40% probability roll.
+
+Release 1.0.0-forever.9 halved basal and movement water costs, extended drinking to eight simulated seconds and increased the refill to 100. Attacks now resolve immediately and retain two seconds of recovery. The controller adds seeded escape variation and directional food and water search. The solution built with zero warnings and all 57 tests passed. The focused cases covered moving-prey pursuit and attack, recovery during asynchronous replanning, checkpoint restore without duplicate attack effects, hydration and drinking, persistent flee and search destinations, boundary turns and resource interruptions. Playwright passed against Lab and the paused Forever World.
+
+The migration rehearsal retained a partly completed drink, a directional search's legacy destination, an in-flight legacy attack and a carcass with five units of meat. Live cutover at tick 529,728 preserved the world and timeline, all 15 animals and their reserves, plans, entity and resource state, RNGs, statistics and the byte-identical journal prefix. The five upgrade events used sequences 559–563. After resuming at 5×, the first live check at tick 530,810 recorded one successful attack, one probability miss and one additional completed drink. The periodic sample at the preserved tick 531,638 recorded those counts and zero range or eligibility failures.
+
 ## Water, thirst and carcass lifecycle · 2026-12-09
 
 Two seeded Synchronous Lab runs covered 1,500 simulated seconds each. Predators and perception finished with three Species B animals and one Species C. The run logged one completed drink, nine starvation deaths, eight remaining carcasses and no dehydration deaths. Mixed food sources finished with eight Species A animals and 29 Species B animals. It logged 154 starvation deaths and 147 old-age deaths. It logged no completed drinks or dehydration deaths.

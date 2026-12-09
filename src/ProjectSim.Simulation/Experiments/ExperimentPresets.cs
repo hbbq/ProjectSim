@@ -9,7 +9,7 @@ public static class ExperimentPresets
     internal static readonly SpeciesDefinition SpeciesA=new();
     internal static readonly SpeciesDefinition SpeciesB=new()
     {
-        Hydration=new() { BasalWaterPerSecond=.04,WaterPerMeter=.08,DetectionRange=16 },
+        Hydration=new() { BasalWaterPerSecond=.020,WaterPerMeter=.04,DetectionRange=16 },
         Name="Species B",MovementSpeed=1.8,BasalEnergyPerSecond=.35,MovementEnergyPerMeter=.08,
         Perception=new() { PlantFood=12,SameSpecies=12,Predators=7 },
         Behavior=new() { FleeDistance=14,MinFleeSeconds=15 },

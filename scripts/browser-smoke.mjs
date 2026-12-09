@@ -284,8 +284,8 @@ async function testPredatorPresentation(browser, initial) {
   const predatorId = 900002;
   const carcassId = 900003;
   const waterId = 900008;
-  const hydrationSettings = { maxHydration: 100, thirstThreshold: 45, basalWaterPerSecond: .05, waterPerMeter: .1, detectionRange: 14 };
-  const water = { id: waterId, x: 9, y: 8, interactionRange: 1.5, hydrationPerDrink: 40, drinkingDurationSeconds: 4 };
+  const hydrationSettings = { maxHydration: 100, thirstThreshold: 45, basalWaterPerSecond: .025, waterPerMeter: .05, detectionRange: 14 };
+  const water = { id: waterId, x: 9, y: 8, interactionRange: 1.5, hydrationPerDrink: 100, drinkingDurationSeconds: 8 };
   const perception = { plantFood: 0, sameSpecies: 8, predators: 0, prey: 10, carcasses: 15 };
   const predator = { ...prototype, id: predatorId, species: 'Species C', x: 20, y: 15,
     satiety: 100, maxSatiety: 300, hungerThreshold: 150, hydration: 35, hydrationSettings, compatibleFoodTypes: ['Meat'],
@@ -301,7 +301,7 @@ async function testPredatorPresentation(browser, initial) {
   const snapshot = { ...initial, isRunning: false, executionState: 'Paused',
     config: { ...initial.config, species: [...initial.config.species.filter(species => species.name !== 'Species C'),
       { ...initial.config.species[0], name: 'Species C', perception,
-        predator: { preySpecies: ['Species A', 'Species B'], increasedWanderingThreshold: 230, attackRange: 1, attackDurationSeconds: .5, attackSuccessProbability: .6 } }],
+        predator: { preySpecies: ['Species A', 'Species B'], increasedWanderingThreshold: 230, attackRange: 1, attackRecoverySeconds: 2, attackSuccessProbability: .6 } }],
       carcass: { meatUnits: 8, decaySeconds: 86400, energyPerUnit: 60, consumptionDurationSeconds: 8, interactionRange: 1 } },
     sources: [...initial.sources, carcass], waterSources: [water], animals: [predator, prey] };
   await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
@@ -325,8 +325,8 @@ async function testPredatorPresentation(browser, initial) {
   assert.match(await inspector.innerText(), /Detected water sources\s+900008/);
   await page.locator('#entitySelect').selectOption('water:' + waterId);
   assert.match(await inspector.innerText(), /Water source 900008/);
-  assert.match(await inspector.innerText(), /Hydration per drink\s+40.0/);
-  assert.match(await inspector.innerText(), /Drinking duration\s+4.0 sim s/);
+  assert.match(await inspector.innerText(), /Hydration per drink\s+100.0/);
+  assert.match(await inspector.innerText(), /Drinking duration\s+8.0 sim s/);
   await page.locator('#entitySelect').selectOption('source:' + carcassId);
   assert.match(await inspector.innerText(), /Carcass 900003/);
   assert.match(await inspector.innerText(), /Available meat\s+6 \/ 8/);
@@ -370,7 +370,7 @@ async function testPredatorPresentation(browser, initial) {
   assert.deepEqual(rendered.thoughts, ['Hunt', 'Flee', 'Hungry', 'Meat', 'Water', 'Water']);
   snapshot.animals[0] = { ...predator, behavior: 'SeekWater', behaviorTargetId: waterId,
     activity: 'Drink', targetSourceId: waterId,
-    currentActivity: { name: 'Drink', status: 'Running', elapsedSeconds: 1, durationSeconds: 4, targetId: waterId } };
+    currentActivity: { name: 'Drink', status: 'Running', elapsedSeconds: 1, durationSeconds: 8, targetId: waterId } };
   await page.locator('#entitySelect').selectOption('animal:' + predatorId);
   await until(async () => /Water intention\s+Drinking/.test(await inspector.innerText()), 'drinking inspection');
   await page.evaluate(() => document.fonts.ready);

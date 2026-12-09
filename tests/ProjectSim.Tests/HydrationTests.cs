@@ -17,7 +17,7 @@ internal static class HydrationTests
     private static EcosystemConfig Config() => new()
     {
         Width = 30, Height = 20, TickSeconds = .5, IndividualVariation = 0, Sources = [],
-        Species = [Species()], WaterSources = [new() { Position = new(1,1), DrinkingDurationSeconds = 2 }]
+        Species = [Species()], WaterSources = [new() { Position = new(1,1) }]
     };
 
     public static async Task ConsumptionAndMovement()
@@ -98,7 +98,12 @@ internal static class HydrationTests
         Near(80, restored.Animals.Single().Hydration);
         Equal("Drink", State(restored, animal.Id).CurrentActivity!.Name);
         Near(.5, State(restored, animal.Id).CurrentActivity!.ElapsedSeconds);
-        await Steps(restored, 3);
+        Near(8, restored.WaterSources.Single().Config.DrinkingDurationSeconds);
+        Near(100, restored.WaterSources.Single().Config.HydrationPerDrink);
+        await Steps(restored, 14);
+        Near(80, restored.Animals.Single().Hydration);
+        Equal(0L, restored.Statistics.CompletedDrinks);
+        await restored.StepAsync();
         Near(100, restored.Animals.Single().Hydration);
         Equal(1L, restored.Statistics.CompletedDrinks);
         await restored.StepAsync();
@@ -119,7 +124,7 @@ internal static class HydrationTests
         var move = new MoveToActivity(new MoveToRequest(new(10,1), MovementMode.Forage));
         move.Start(context);
         move.Tick(context, 4);
-        drink.Tick(context, 2);
+        drink.Tick(context, 8);
         Equal(ActivityStatus.Failed, drink.Status);
         Near(80, animal.Hydration);
         Equal(0L, world.Statistics.CompletedDrinks);

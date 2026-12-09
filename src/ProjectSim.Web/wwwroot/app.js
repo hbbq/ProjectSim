@@ -78,6 +78,10 @@ const behaviorFields = [
   ['maxWanderDistance', 'Maximum wander distance (m)', 0, 10000],
   ['fleeDistance', 'Desired escape distance (m)', .001, 10000],
   ['minFleeSeconds', 'Minimum fleeing duration (sim s)', 0, 1000000],
+  ['fleeAngleVariationDegrees', 'Flee heading variation (degrees)', 0, 180],
+  ['minSearchLegDistance', 'Minimum search leg distance (m)', .001, 10000],
+  ['maxSearchLegDistance', 'Maximum search leg distance (m)', .001, 10000],
+  ['searchAngleVariationDegrees', 'Search heading variation (degrees)', 0, 180],
   ['minSocializeSeconds', 'Minimum socialize duration (sim s)', .001, 1000000],
   ['maxSocializeSeconds', 'Maximum socialize duration (sim s)', .001, 1000000],
   ['maxSocialNeighbors', 'Maximum social neighbors', 1, 10000, true],
@@ -289,7 +293,7 @@ function renderConfig() {
       for (const field of [
         ['increasedWanderingThreshold', 'Increased wandering satiety threshold', 0, 1000000],
         ['attackRange', 'Attack range (m)', 0, 10000],
-        ['attackDurationSeconds', 'Attack duration (sim s)', 0, 1000000],
+        ['attackRecoverySeconds', 'Attack recovery (sim s)', 0, 1000000],
         ['attackSuccessProbability', 'Attack success probability', 0, 1]
       ]) numberField(hunting.grid, species.predator, prefix + 'predator.', field);
       hunting.details.classList.add('full');

@@ -78,6 +78,7 @@ public sealed partial class EcosystemSimulation
     {
         if (executionRandom.NextDouble() >= probability)
         {
+            attackProbabilityFailures++;
             failedAttacks++;
             return false;
         }
@@ -87,7 +88,11 @@ public sealed partial class EcosystemSimulation
         return true;
     }
 
-    internal void RecordInvalidatedAttack() => failedAttacks++;
+    internal void RecordInvalidatedAttack()
+    {
+        attackEligibilityFailures++;
+        failedAttacks++;
+    }
 
     private IEnumerable<(Animal Animal, DetectionKind Kind)> AnimalDetections(Animal observer)
     {

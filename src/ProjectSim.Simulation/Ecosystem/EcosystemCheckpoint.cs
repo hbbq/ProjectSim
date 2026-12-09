@@ -12,7 +12,8 @@ public sealed record EcosystemCheckpoint(
     int StarvationDeaths, int OldAgeDeaths, bool PopulationLimitReached, long PopulationLimitBlocks,
     HistorySample[] History, SimulationEvent[] Events, CarcassCheckpoint[]? Carcasses = null,
     int PredationDeaths = 0, long SuccessfulAttacks = 0, long FailedAttacks = 0,
-    WaterSourceCheckpoint[]? WaterSources = null, int DehydrationDeaths = 0, long CompletedDrinks = 0);
+    WaterSourceCheckpoint[]? WaterSources = null, int DehydrationDeaths = 0, long CompletedDrinks = 0,
+    long AttackProbabilityFailures = 0, long AttackEligibilityFailures = 0);
 
 public sealed record WaterSourceCheckpoint(int Id);
 public sealed record FoodSourceCheckpoint(int Id, int AvailableFood, double NextProductionAt);
@@ -79,7 +80,8 @@ public sealed partial class EcosystemSimulation
             history.ToArray(), events.ToArray(),
             carcasses.Select(c => new CarcassCheckpoint(c.Id, c.Position, c.Food, c.ExpiresAt!.Value, c.Capacity, c.AnimalId, c.Species, c.DeathCause)).ToArray(),
             predationDeaths, successfulAttacks, failedAttacks,
-            waterSources.Select(w => new WaterSourceCheckpoint(w.Id)).ToArray(), dehydrationDeaths, completedDrinks);
+            waterSources.Select(w => new WaterSourceCheckpoint(w.Id)).ToArray(), dehydrationDeaths, completedDrinks,
+            attackProbabilityFailures, attackEligibilityFailures);
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -245,6 +247,9 @@ public sealed partial class EcosystemSimulation
             saved.DehydrationDeaths >= 0 && saved.CompletedDrinks >= 0 &&
             totalDeaths == deaths.Values.Sum(value => (long)value) && totalDeaths <= nextEntityId &&
             saved.SuccessfulAttacks == saved.PredationDeaths && saved.FailedAttacks >= 0 &&
+            saved.AttackProbabilityFailures >= 0 && saved.AttackEligibilityFailures >= 0 &&
+            saved.AttackProbabilityFailures <= saved.FailedAttacks &&
+            saved.AttackEligibilityFailures <= saved.FailedAttacks - saved.AttackProbabilityFailures &&
             saved.PopulationLimitBlocks >= 0, "Invalid aggregate statistics.");
         starvationDeaths = saved.StarvationDeaths;
         oldAgeDeaths = saved.OldAgeDeaths;
@@ -253,6 +258,8 @@ public sealed partial class EcosystemSimulation
         completedDrinks = saved.CompletedDrinks;
         successfulAttacks = saved.SuccessfulAttacks;
         failedAttacks = saved.FailedAttacks;
+        attackProbabilityFailures = saved.AttackProbabilityFailures;
+        attackEligibilityFailures = saved.AttackEligibilityFailures;
         PopulationLimitReached = saved.PopulationLimitReached;
         PopulationLimitBlocks = saved.PopulationLimitBlocks;
         Require(saved.History is not null && saved.History.Length <= Config.HistoryCapacity &&
@@ -286,6 +293,9 @@ public sealed partial class EcosystemSimulation
                 ? behavior.FleeUntil is double minimum && Nonnegative(minimum) &&
                     (behavior.LastThreatPosition is not Position threat || Bounds.Contains(threat))
                 : behavior.FleeUntil is null && behavior.LastThreatPosition is null) &&
+            (behavior.SearchHeadingRadians is not double heading ||
+                double.IsFinite(heading) && heading >= -Math.PI && heading <= Math.PI &&
+                behavior.Kind is AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater) &&
             behavior.WanderLegsRemaining >= 0 &&
             (behavior.WanderLegsRemaining == 0 || behavior.Kind == AnimalBehavior.Wander &&
                 Config.Species.Single(s => s.Name == animal.Species).Behavior.WanderExcursion is { } excursion &&
@@ -388,8 +398,8 @@ public sealed partial class EcosystemSimulation
                 drink.RestoreSource(water);
                 break;
             case AttackActivity attack:
-                var duration = animal!.Species.Predator?.AttackDurationSeconds;
-                Require(duration is not null && (!running || active.ElapsedSeconds + 1e-9 < duration), "Invalid running attack.");
+                var duration = animal!.Species.Predator?.AttackRecoverySeconds;
+                Require(!running || duration is not null && active.ElapsedSeconds + 1e-9 < duration, "Invalid attack recovery.");
                 attack.RestoreDuration(duration);
                 break;
             case WaitActivity:

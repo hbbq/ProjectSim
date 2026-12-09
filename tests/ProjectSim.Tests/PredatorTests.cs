@@ -87,6 +87,7 @@ internal static class PredatorTests
         save = save with { Animals = save.Animals.Select(a => a.Id == starving ? a with { Satiety = .5, BasalEnergyPerSecond = 2 } : a).ToArray() };
         using var restored = EcosystemSimulation.RestoreCheckpoint(RoundTrip(save));
         restored.AssignPlan(restored.Animals[1].Id, new WaitRequest(100));
+        restored.AssignPlan(hunter, new WaitRequest(.5));
         await Steps(restored, 2);
         Equal(AnimalBehavior.Scavenge, State(restored, hunter).Behavior);
         Equal("ConsumeFood", State(restored, hunter).Activity);
@@ -141,31 +142,58 @@ internal static class PredatorTests
         Near(1.5, State(huntRestored, hunter).CurrentActivity!.ElapsedSeconds);
         await huntRestored.StepAsync();
         Near(2, State(huntRestored, hunter).CurrentActivity!.ElapsedSeconds);
+        for (var step = 0; step < 20 && huntRestored.Statistics.SuccessfulAttacks == 0; step++)
+            await huntRestored.StepAsync();
+        Equal(1L, huntRestored.Statistics.SuccessfulAttacks);
+        Equal("Attack", State(huntRestored, hunter).Activity);
+        Check(huntRestored.Carcasses.Single().Position.Y > 1, "The hunt never caught the moving prey");
     }
 
     public static async Task AttackOutcomesAndRestore()
     {
         foreach (var probability in new[] { 0d, 1d })
         {
-            using var world = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 100, CarcassMeatUnits = 12 }, Predator(probability) with { DecisionIntervalSeconds = 100 }), [new(1.5,1), new(1,1)]);
+            using var world = new EcosystemSimulation(Config(Prey(2) with
+            {
+                DecisionIntervalSeconds = 100, CarcassMeatUnits = 12
+            }, Predator(probability)) with { DecisionPolicy = DecisionTimingPolicy.Asynchronous },
+                [new(1.5,1), new(1,1.5), new(1,1)]);
             var prey = world.Animals[0].Id;
-            var predator = world.Animals[1].Id;
-            world.AssignPlan(prey, new WaitRequest(100));
+            var alternate = world.Animals[1].Id;
+            var predator = world.Animals[2].Id;
+            world.AssignPlan(prey, new MoveToRequest(new(25,1), MovementMode.Forage));
+            world.AssignPlan(alternate, new WaitRequest(100));
             world.AssignPlan(predator, new AttackRequest(prey));
             await world.StepAsync();
             Equal("Attack", State(world, predator).Activity);
-            Near(.5, State(world, predator).CurrentActivity!.ElapsedSeconds);
+            var attack = State(world, predator).CurrentActivity!;
+            Near(.5, attack.ElapsedSeconds);
+            Near(2, attack.DurationSeconds!.Value);
+            Equal(probability == 1, !State(world, prey).IsAlive);
+            if (probability == 1) Equal(DeathCause.Predation, State(world, prey).DeathCause);
             using var restored = EcosystemSimulation.RestoreCheckpoint(RoundTrip(world.CaptureCheckpoint()));
-            Near(.5, State(restored, predator).CurrentActivity!.ElapsedSeconds);
+            Equal(attack, State(restored, predator).CurrentActivity);
+            restored.AssignPlan(predator, new AttackRequest(alternate));
+            restored.AbortPlan(predator);
+            var results = State(restored, predator).DecisionsApplied;
+            restored.SetController(predator, new RepeatedAttackController(alternate));
+            await Steps(restored, 2);
+            var recovering = State(restored, predator);
+            Check(recovering.DecisionsApplied > results, "Asynchronous replacement did not reach the simulation");
+            Equal("Attack", recovering.Activity);
+            Equal<int?>(prey, recovering.CurrentActivity!.TargetId);
+            Near(1.5, recovering.CurrentActivity.ElapsedSeconds);
+            Check(State(restored, alternate).IsAlive, "Another attack bypassed recovery");
             await restored.StepAsync();
+            Equal("Completed", State(restored, predator).CurrentActivity!.Status);
             Near(100, State(restored, predator).Satiety);
-            Equal(probability == 1, !State(restored, prey).IsAlive);
             Equal(probability == 1 ? 1L : 0L, restored.Statistics.SuccessfulAttacks);
             Equal(probability == 0 ? 1L : 0L, restored.Statistics.FailedAttacks);
+            Equal(probability == 0 ? 1L : 0L, restored.Statistics.AttackProbabilityFailures);
+            Equal(0L, restored.Statistics.AttackEligibilityFailures);
             Equal(probability == 1 ? 1 : 0, restored.Carcasses.Count);
             if (probability == 1)
             {
-                Equal(DeathCause.Predation, State(restored, prey).DeathCause);
                 Equal(new Position(1.5,1), restored.Carcasses[0].Position);
                 Equal(1, restored.Statistics.PredationDeaths);
                 Equal(12, restored.Carcasses[0].Food);
@@ -174,22 +202,40 @@ internal static class PredatorTests
                 Equal<DeathCause?>(DeathCause.Predation, restored.Carcasses[0].DeathCause);
                 Check(restored.Observe().Animals.All(a => a.Id != prey), "Dead prey remains visible");
                 Check(restored.ObserveLiving().Animals.All(a => a.Id != prey), "Dead prey remains in Aquarium observation");
-                await Steps(restored, 2);
                 Equal(1, restored.Carcasses.Count);
-                Equal(1, restored.Statistics.PredationDeaths);
             }
+            else
+            {
+                Check(State(restored, prey).Position.DistanceTo(State(restored, predator).Position) > 1,
+                    "Missed prey did not move out of range during recovery");
+            }
+            await restored.StepAsync();
+            Equal(probability == 0, State(restored, alternate).IsAlive);
+            Equal(probability == 1 ? 2L : 0L, restored.Statistics.SuccessfulAttacks);
+            Equal(probability == 0 ? 2L : 0L, restored.Statistics.AttackProbabilityFailures);
         }
 
-        using var invalidated = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 100 }, Predator() with { DecisionIntervalSeconds = 100 }), [new(1.5,1), new(1,1)]);
-        var escapingPrey = invalidated.Animals[0].Id;
+        using var invalidated = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 100 },
+            Predator() with { DecisionIntervalSeconds = 100 }), [new(2.5,1), new(1,1)]);
+        var outOfRangePrey = invalidated.Animals[0].Id;
         var attacker = invalidated.Animals[1].Id;
-        invalidated.AssignPlan(escapingPrey, new WaitRequest(100));
-        invalidated.AssignPlan(attacker, new AttackRequest(escapingPrey));
+        invalidated.AssignPlan(outOfRangePrey, new WaitRequest(100));
+        invalidated.AssignPlan(attacker, new AttackRequest(outOfRangePrey));
+        var rngBefore = invalidated.CaptureCheckpoint().ExecutionRandomState;
         await invalidated.StepAsync();
-        invalidated.AssignPlan(escapingPrey, new MoveToRequest(new(20,1), MovementMode.Flee));
-        await invalidated.StepAsync();
-        Check(State(invalidated, escapingPrey).IsAlive, "Attack completion ignored target range");
+        Check(State(invalidated, outOfRangePrey).IsAlive, "Out-of-range attack killed prey");
+        Equal("Failed", State(invalidated, attacker).CurrentActivity!.Status);
         Equal(0L, invalidated.Statistics.SuccessfulAttacks);
+        Equal(1L, invalidated.Statistics.FailedAttacks);
+        Equal(1L, invalidated.Statistics.AttackEligibilityFailures);
+        Equal(0L, invalidated.Statistics.AttackProbabilityFailures);
+        Equal(rngBefore, invalidated.CaptureCheckpoint().ExecutionRandomState);
+
+        invalidated.AssignPlan(outOfRangePrey, new AttackRequest(attacker));
+        await invalidated.StepAsync();
+        using var invalidRestored = EcosystemSimulation.RestoreCheckpoint(RoundTrip(invalidated.CaptureCheckpoint()));
+        Equal(2L, invalidRestored.Statistics.AttackEligibilityFailures);
+        Equal("Failed", State(invalidRestored, outOfRangePrey).CurrentActivity!.Status);
     }
 
     public static async Task FleeInterruptsMeal()
@@ -547,6 +593,13 @@ internal static class PredatorTests
     private static void Equal<T>(T expected, T actual) => Check(EqualityComparer<T>.Default.Equals(expected, actual), $"Expected {expected}, got {actual}");
     private static void Near(double expected, double actual) => Check(Math.Abs(expected - actual) < 1e-8, $"Expected {expected}, got {actual}");
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private sealed class RepeatedAttackController(int preyId) : IController<WorldObservation, EcosystemActorContext>
+    {
+        public ValueTask<Decision<EcosystemActorContext>> DecideAsync(WorldObservation observation, DecisionRequestInfo request,
+            CancellationToken cancellationToken) =>
+            ValueTask.FromResult(Decision<EcosystemActorContext>.Replace(new AttackRequest(preyId)));
+    }
+
     private sealed class RecordingController : IController<WorldObservation, EcosystemActorContext>
     {
         public WorldObservation? Last { get; private set; }

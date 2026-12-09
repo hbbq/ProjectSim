@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 7;
+    internal const int SaveFormatVersion = 8;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -71,9 +71,9 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,10 +93,19 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : SaveFormatVersion;
+            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
-            save = document.Deserialize<WorldSave>(JsonOptions);
+            if (version is >= 5 and <= 7)
+            {
+                var migrated = JsonNode.Parse(document.RootElement.GetRawText())!.AsObject();
+                foreach (var species in migrated["simulation"]!["config"]!["species"]!.AsArray())
+                    if (species?["predator"] is JsonObject predator)
+                        predator.Remove("attackDurationSeconds");
+                save = migrated.Deserialize<WorldSave>(JsonOptions);
+            }
+            else
+                save = document.Deserialize<WorldSave>(JsonOptions);
         }
         if (save is null) throw new InvalidDataException("Empty world save.");
         if (!string.Equals(save.ApplicationVersion, expectedVersion, StringComparison.Ordinal))
@@ -120,7 +129,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -129,7 +138,9 @@ internal sealed class WorldStore : IDisposable
             throw new ArgumentException("Behavior adjustment must be prepared as its own upgrade.");
         if (introduceWater && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior))
             throw new ArgumentException("Water introduction must be prepared as its own upgrade.");
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater);
+        if (refineBehavior && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || metricsInterval is not null))
+            throw new ArgumentException("Behavior refinements must be prepared as their own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -167,6 +178,8 @@ internal sealed class WorldStore : IDisposable
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
             waterIntroduction = result.Report;
         }
+        if (refineBehavior)
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = ForeverWorldRefinements.Apply(previous.Simulation) };
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
         var history = TimelineHistory.Restore(store.HistoryDirectory, previous.Id, previous.HistoryCursor,
@@ -236,6 +249,29 @@ internal sealed class WorldStore : IDisposable
                     existingCarcassesPreserved = simulation.Carcasses.Count, historicalCarcassesCreated = 0,
                     legacyMetadata = "unknown", deadAnimalsRetainedOnMap = false },
                 "Unified all animal deaths with one carcass at the death position, configurable meat yields and persisted origin metadata. Existing carcasses were preserved with unknown origin metadata."));
+        }
+        if (refineBehavior)
+        {
+            migration ??= "Migrated format 7 to 8, preserving the world boundary, hydration reserves, activity progress and cumulative statistics. Saved search destinations carry forward with their heading. Any in-flight legacy attack continues as recovery with its elapsed time and no retroactive hit.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "HydrationAdjusted",
+                new
+                {
+                    species = simulation.Config.Species.Select(s => new { s.Name, s.Hydration.BasalWaterPerSecond, s.Hydration.WaterPerMeter }).ToArray(),
+                    sources = simulation.WaterSources.Select(source => new { source.Id, source.Config.HydrationPerDrink, source.Config.DrinkingDurationSeconds }).ToArray()
+                }, "Halved basal and movement water costs. Drinks supply 100 hydration after eight simulated seconds. Current hydration carried forward."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "PredatorAttacksAdjusted",
+                new { predators = simulation.Config.Species.Where(s => s.Predator is not null).Select(s => new
+                {
+                    s.Name, s.Predator!.AttackRange, s.Predator.AttackRecoverySeconds, s.Predator.AttackSuccessProbability
+                }).ToArray(), resolution = "activityStart", legacyFailures = previous.Simulation.FailedAttacks },
+                "Attacks resolve at activity start with a 1 m range, a 60% success probability and two simulated seconds of recovery."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "EscapeAndSearchAdjusted",
+                new { species = simulation.Config.Species.Select(s => new
+                {
+                    s.Name, s.Behavior.FleeAngleVariationDegrees, s.Behavior.MinSearchLegDistance,
+                    s.Behavior.MaxSearchLegDistance, s.Behavior.SearchAngleVariationDegrees
+                }).ToArray() },
+                "New flee directions vary by up to 30 degrees. Food and water searches use persistent directional Forage legs of 8 to 16 m with up to 30 degrees of variation."));
         }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;
