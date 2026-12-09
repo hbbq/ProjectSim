@@ -56,12 +56,14 @@ public sealed record EcosystemConfig
     public double RestDurationSeconds { get; init; } = 3;
     public double WaitDurationSeconds { get; init; } = 1;
     public DecisionTimingPolicy DecisionPolicy { get; init; } = DecisionTimingPolicy.Synchronous;
+    public bool RequireAsynchronousDecisions { get; init; }
     public double DecisionLatencySeconds { get; init; } = 1;
     public double DemoDecisionDelaySeconds { get; init; }
     public double DecisionTimeoutWallSeconds { get; init; } = 30;
     public double IndividualVariation { get; init; } = .08;
     public FoodSourceConfig[] Sources { get; init; } = [new()];
     public SpeciesDefinition[] Species { get; init; } = [new()];
+    public SpawnerConfig[] Spawners { get; init; } = [];
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -71,9 +73,10 @@ public sealed record EcosystemConfig
         Check(In(Width,1,10000)&&In(Height,1,10000)&&In(TickSeconds,.001,60),"Invalid world dimensions or tick duration.");
         Check(PopulationLimit is >=1 and <=10000 && HistoryCapacity is >=2 and <=10000 && In(HistoryIntervalSeconds,.001),"Invalid population or history limits.");
         Check(In(RestDurationSeconds,.001)&&In(WaitDurationSeconds,.001)&&In(IndividualVariation,0,.5)&&In(DemoDecisionDelaySeconds,0,120),"Invalid activity duration, variation or demo delay.");
-        ValidateSettings(new(DecisionPolicy,1,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
+        ValidateActorSettings(new(DecisionPolicy,1,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
         Check(Sources is not null && Sources.Length<=500 && Sources.All(s=>s is not null),"At most 500 sources are supported.");
         Check(Species is not null && Species.Length is >=1 and <=16 && Species.All(s=>s is not null),"Define 1..16 species.");
+        Check(Spawners is not null && Spawners.Length<=500 && Spawners.All(s=>s is not null),"At most 500 spawners are supported.");
         var bounds=new WorldBounds(Width,Height);
         foreach(var s in Sources!)
         {
@@ -94,9 +97,22 @@ public sealed record EcosystemConfig
             Check(In(s.MinimumReproductiveAgeSeconds,0)&&In(s.ReproductionCooldownSeconds,.001)&&In(s.ReproductionSatietyThreshold,0,s.MaxSatiety),"Invalid reproduction age, cooldown or threshold.");
             Check(In(s.ReproductionEnergyCost,0,s.MaxSatiety)&&In(s.OffspringInitialSatiety,.001,s.MaxSatiety)&&s.ReproductionEnergyCost>=s.OffspringInitialSatiety,"Reproduction cost must cover offspring satiety.");
             Check(In(s.MaximumLifespanSeconds,.001),"Lifespan must be positive.");
-            ValidateSettings(DecisionSettings(s));
+            ValidateActorSettings(DecisionSettings(s));
+        }
+        foreach(var spawner in Spawners!)
+        {
+            Check(definitions.Any(s=>s.Name==spawner.Species && s.InitialSatiety>0),"Spawner species must exist and start with positive satiety.");
+            Check(bounds.Contains(spawner.Position)&&In(spawner.SpawnRadius,0),"Invalid spawner position or radius.");
+            Check(spawner.MinimumPopulation>=0&&spawner.MinimumPopulation<=PopulationLimit,"Spawner minimum must fit the population limit.");
+            ValidateActorSettings(new(DecisionPolicy,spawner.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
         }
         return this;
+    }
+    public void ValidateActorSettings(DecisionSettings settings)
+    {
+        ValidateSettings(settings);
+        if(RequireAsynchronousDecisions && settings.Policy!=DecisionTimingPolicy.Asynchronous)
+            throw new ArgumentException("This world requires asynchronous decisions for every actor.");
     }
     public static void ValidateSettings(DecisionSettings settings)
     {

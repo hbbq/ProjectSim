@@ -7,16 +7,17 @@ public sealed class SimulationClock(double tickSeconds)
     public long Tick { get; private set; }
     public double SimulatedSeconds => Tick * TickSeconds;
     public void Advance() => Tick = checked(Tick + 1);
+    internal void Restore(long tick) => Tick = tick;
 }
 
 /// <summary>Specified SplitMix64 sequence; independent of System.Random runtime changes.</summary>
 public sealed class DeterministicRandom(int seed)
 {
-    private ulong state = unchecked((ulong)(long)seed);
+    internal ulong State { get; set; } = unchecked((ulong)(long)seed);
     public double NextDouble()
     {
-        state = unchecked(state + 0x9E3779B97F4A7C15UL);
-        var z = state;
+        State = unchecked(State + 0x9E3779B97F4A7C15UL);
+        var z = State;
         z = unchecked((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL);
         z = unchecked((z ^ (z >> 27)) * 0x94D049BB133111EBUL);
         return ((z ^ (z >> 31)) >> 11) * (1.0 / (1UL << 53));

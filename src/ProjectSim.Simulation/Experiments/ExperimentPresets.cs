@@ -6,8 +6,8 @@ namespace ProjectSim.Experiments;
 public sealed record ExperimentPreset(string Name,EcosystemConfig Config);
 public static class ExperimentPresets
 {
-    private static readonly SpeciesDefinition speciesA=new();
-    private static readonly SpeciesDefinition speciesB=new()
+    internal static readonly SpeciesDefinition SpeciesA=new();
+    internal static readonly SpeciesDefinition SpeciesB=new()
     {
         Name="Species B",MovementSpeed=1.8,BasalEnergyPerSecond=.35,MovementEnergyPerMeter=.08,
         MaxSatiety=140,InitialSatiety=110,HungerThreshold=115,CompatibleFoodTypes=[FoodType.Apple,FoodType.Berry],
@@ -22,7 +22,7 @@ public static class ExperimentPresets
         ProductionIntervalSeconds=interval,ProductionVariationSeconds=interval*.15,
         EnergyPerUnit=i<apples?24:18,ConsumptionDurationSeconds=i<apples?1:.7
     }).ToArray();
-    private static EcosystemConfig Population(FoodSourceConfig[] sources) => new() {Sources=sources,Species=[speciesA,speciesB]};
+    private static EcosystemConfig Population(FoodSourceConfig[] sources) => new() {Sources=sources,Species=[SpeciesA,SpeciesB]};
     public static IReadOnlyList<ExperimentPreset> All { get; } = Array.AsReadOnly(new[]
     {
         new ExperimentPreset("Abundant ecosystem",Population(Sources(10,5,1.5))),
@@ -31,18 +31,18 @@ public static class ExperimentPresets
         new ExperimentPreset("Mixed food sources",Population(Sources(4,5,6,4))),
         new ExperimentPreset("Seasonal preparation",Population(Sources(3,3,24,8)) with
         {
-            Species=[speciesA with {MaxSatiety=180,InitialSatiety=160,HungerThreshold=150,ReproductionSatietyThreshold=140},
-                speciesB with {MaxSatiety=240,InitialSatiety=210,HungerThreshold=200,ReproductionSatietyThreshold=190}]
+            Species=[SpeciesA with {MaxSatiety=180,InitialSatiety=160,HungerThreshold=150,ReproductionSatietyThreshold=140},
+                SpeciesB with {MaxSatiety=240,InitialSatiety=210,HungerThreshold=200,ReproductionSatietyThreshold=190}]
         }),
         new ExperimentPreset("Apple World",new EcosystemConfig
         {
             Experiment=ExperimentKind.AppleWorld,IndividualVariation=0,Sources=Sources(10,0,12,3),
-            Species=[speciesA with {Name="Forager",InitialPopulation=3,MovementSpeed=2,BasalEnergyPerSecond=.5,MovementEnergyPerMeter=.2,
+            Species=[SpeciesA with {Name="Forager",InitialPopulation=3,MovementSpeed=2,BasalEnergyPerSecond=.5,MovementEnergyPerMeter=.2,
                 MaxSatiety=100,InitialSatiety=70,HungerThreshold=75,ReproductionEnabled=false,MaximumLifespanSeconds=1000000,DecisionIntervalSeconds=2}]
         }),
-        new ExperimentPreset("Asynchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Asynchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[speciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
-        new ExperimentPreset("Scheduled demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Scheduled,DemoDecisionDelaySeconds=3,DecisionLatencySeconds=1,Sources=Sources(5,0,4),Species=[speciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
-        new ExperimentPreset("Synchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Synchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[speciesA with {InitialPopulation=3,ReproductionEnabled=false}]})
+        new ExperimentPreset("Asynchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Asynchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
+        new ExperimentPreset("Scheduled demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Scheduled,DemoDecisionDelaySeconds=3,DecisionLatencySeconds=1,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
+        new ExperimentPreset("Synchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Synchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]})
     });
     public static ExperimentPreset Default => All[3];
 }

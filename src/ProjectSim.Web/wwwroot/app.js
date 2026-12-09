@@ -3,9 +3,10 @@
 const $ = id => document.getElementById(id);
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
 const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e' };
+const spawnerColor = '#185d64';
 const form = $('configForm');
 let state = null;
-let presets = [];
+let presets = null;
 let selected = '';
 let busy = false;
 let view = null;
@@ -75,18 +76,21 @@ async function request(path, body) {
     headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
-  const result = await response.json();
-  if (!response.ok) throw Error(result.error || `Request failed (${response.status})`);
+  const result = await response.json().catch(() => null);
+  if (!response.ok || result === null) throw Error(result?.error || result?.detail || `Request failed (${response.status})`);
   return result;
 }
 async function refresh() {
   state = await request('/api/state');
   if (form.dataset.generation !== String(state.generation)) {
     selected = '';
-    draft = clone(state.config);
-    $('experimentSelect').value = draft.experiment;
-    populatePresets();
-    renderConfig();
+    if (state.mode !== 'ForeverWorld') {
+      presets ??= await request('/api/presets');
+      draft = clone(state.config);
+      $('experimentSelect').value = draft.experiment;
+      populatePresets();
+      renderConfig();
+    }
     form.dataset.generation = state.generation;
   }
   render();
@@ -107,7 +111,7 @@ async function action(path, body) {
   }
 }
 function setControls() {
-  for (const id of ['runButton', 'stepButton', 'resetButton', 'speedInput', 'experimentSelect', 'presetSelect', 'applyButton']) {
+  for (const id of ['runButton', 'stepButton', 'resetButton', 'saveButton', 'speedInput', 'experimentSelect', 'presetSelect', 'applyButton']) {
     const control = $(id);
     if (control) control.disabled = busy || !state;
   }
@@ -115,6 +119,7 @@ function setControls() {
 $('runButton').onclick = () => action('/api/control', { command: state.isRunning || state.stepPending ? 'pause' : 'start' });
 $('stepButton').onclick = () => action('/api/control', { command: 'step' });
 $('resetButton').onclick = () => action('/api/reset', state.config);
+$('saveButton').onclick = () => action('/api/save', {});
 $('speedInput').onchange = () => {
   const speed = Number($('speedInput').value);
   if (!Number.isFinite(speed) || speed < .1 || speed > 100) {
@@ -310,37 +315,106 @@ function legend(containerId, entries) {
     const span = document.createElement('span');
     const swatch = document.createElement('i');
     swatch.style.background = entry.color;
+    if (entry.className) swatch.className = entry.className;
     span.append(swatch, document.createTextNode(entry.label));
     container.append(span);
   }
 }
+function localDate(value) {
+  return value == null ? '—' : new Date(value).toLocaleString();
+}
+function renderWorldDetails(world) {
+  $('worldId').textContent = world.id;
+  $('worldTimelineId').textContent = world.historyTimelineId;
+  $('worldVersion').textContent = world.applicationVersion;
+  $('worldCreated').textContent = localDate(world.createdAtUtc);
+  $('worldLatestSave').textContent = localDate(world.latestSaveAtUtc);
+  const status = $('worldSaveStatus');
+  if (status.textContent !== world.saveStatus) status.textContent = world.saveStatus;
+  $('worldSaveInterval').textContent = `${world.saveIntervalSeconds} wall s`;
+  const error = $('worldSaveError');
+  if (error.textContent !== (world.saveError ?? '')) error.textContent = world.saveError ?? '';
+  error.hidden = !world.saveError;
+}
+function renderWorldHistory(world) {
+  $('worldHistoryNote').textContent = `Metrics recorded every ${world.metricsIntervalSeconds} simulated seconds.`;
+  const list = $('worldEventList');
+  const signature = JSON.stringify(world.history);
+  if (list.dataset.events === signature) return;
+  list.dataset.events = signature;
+  list.replaceChildren();
+  for (const event of [...world.history].reverse()) {
+    const item = document.createElement('li');
+    const title = document.createElement('strong');
+    title.className = 'world-event-title';
+    title.textContent = event.type.replace(/([a-z])([A-Z])/g, (_, left, right) => left + ' ' + right.toLowerCase());
+    const time = document.createElement('time');
+    time.dateTime = event.atUtc;
+    time.textContent = `${localDate(event.atUtc)} · ${format(event.simulatedSeconds)} sim s · Tick ${event.tick}`;
+    item.append(title, time);
+    if (event.description) {
+      const description = document.createElement('span');
+      description.className = 'world-event-description';
+      description.textContent = event.description;
+      item.append(description);
+    }
+    list.append(item);
+  }
+  if (!list.children.length) {
+    const item = document.createElement('li');
+    item.textContent = 'No significant events recorded yet.';
+    list.append(item);
+  }
+}
 function render() {
-  $('experimentTitle').textContent = experimentName(state.config.experiment);
-  $('experimentSubtitle').textContent = state.config.experiment === 'AppleWorld' ? 'ProjectSim · Experiment 001' : 'ProjectSim · Experiment 002';
-  document.title = experimentName(state.config.experiment) + ' · ProjectSim';
+  const forever = state.mode === 'ForeverWorld';
+  const world = state.world;
+  const spawners = state.spawners ?? [];
+  const title = forever ? world.name : experimentName(state.config.experiment);
+  const experimentNumber = state.config.experiment === 'AppleWorld' ? '001' : '002';
+  document.body.classList.toggle('forever-world', forever);
+  $('experimentTitle').textContent = title;
+  $('experimentSubtitle').textContent = forever ? 'ProjectSim · Persistent world' : `ProjectSim Lab · Experiment ${experimentNumber}`;
+  document.title = title + (forever ? ' · ProjectSim' : ' · ProjectSim Lab');
+  for (const id of ['stepButton', 'resetButton', 'experimentSetup']) $(id).hidden = forever;
+  for (const id of ['saveButton', 'worldDetails', 'worldHistory']) $(id).hidden = !forever;
+  $('recentEventsTitle').textContent = forever ? 'Recent simulation diagnostics' : 'Recent events';
+  if (forever) {
+    renderWorldDetails(world);
+    renderWorldHistory(world);
+  }
+  $('timeLabel').textContent = forever ? 'World age' : 'Simulated time';
   $('timeValue').textContent = `${format(state.simulatedSeconds)} s`;
   $('tickValue').textContent = `Tick ${state.tick}`;
   $('livingValue').textContent = state.livingAnimals;
-  $('speciesValue').textContent = state.config.species.map(species => `${species.name} ${state.animals.filter(animal => animal.isAlive && animal.species === species.name).length}`).join(' · ');
-  const deaths = state.deadAnimals;
-  $('vitalValue').textContent = `${state.births ?? 0} / ${deaths}`;
+  const populations = state.species ?? state.config.species.map(species => ({
+    name: species.name,
+    living: state.animals.filter(animal => animal.isAlive && animal.species === species.name).length
+  }));
+  $('speciesValue').textContent = populations.map(species => `${species.name} ${species.living}`).join(' · ');
+  const showSpawnCounts = forever || spawners.length > 0;
+  $('vitalLabel').textContent = showSpawnCounts ? 'Natural births / spawned / deaths' : 'Births / deaths';
+  $('vitalValue').textContent = [state.births ?? 0, ...(showSpawnCounts ? [state.spawned ?? 0] : []), state.deadAnimals].join(' / ');
   $('deadValue').textContent = `${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age`;
   $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0);
   $('foodTypesValue').textContent = ['Apple', 'Berry'].map(type => `${state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${type === 'Apple' ? 'apples' : 'berries'}`).join(' · ');
-  $('statusBadge').textContent = state.executionState === 'WaitingForDecisions' ? 'Waiting for decisions' : state.executionState;
-  $('runButton').textContent = state.isRunning || state.stepPending ? 'Pause' : 'Start';
+  $('statusBadge').textContent = state.executionState === 'WaitingForDecisions'
+    ? (forever ? 'Running · waiting for decisions' : 'Waiting for decisions')
+    : state.executionState;
+  $('runButton').textContent = state.isRunning || state.stepPending ? 'Pause' : (forever ? 'Resume' : 'Start');
   $('executionNote').textContent = state.isWaitingForDecisions
-    ? `Waiting at ${format(state.simulatedSeconds, 2)} simulated seconds for required decision results. Pause and reset remain available.`
+    ? `Playback ${format(state.speed)}× real time. Waiting at ${format(state.simulatedSeconds, 2)} simulated seconds for required decision results.`
     : `Playback ${format(state.speed)}× real time. One tick advances ${format(state.config.tickSeconds, 3)} simulated seconds.${state.stepPending ? ' Single step pending.' : ''}`;
   const reached = state.populationLimitReached;
   $('limitMessage').hidden = !reached;
-  $('limitMessage').textContent = `The artificial population safety limit of ${state.config.populationLimit} living animals has been reached. Reproduction is blocked while the limit is full.`;
+  $('limitMessage').textContent = `The population safety limit of ${state.config.populationLimit} living animals has been reached. New animals are blocked while the limit is full.`;
   if (document.activeElement !== $('speedInput')) $('speedInput').value = state.speed;
   const selector = $('entitySelect');
-  const signature = `${state.generation}|${state.sources.map(source => source.id).join(',')}|${state.animals.map(animal => animal.id).join(',')}`;
+  const signature = `${state.generation}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.map(animal => animal.id).join(',')}`;
   if (selector.dataset.entities !== signature) {
-    selector.replaceChildren(new Option('Select a food source or animal', ''));
+    selector.replaceChildren(new Option('Select an entity', ''));
     for (const source of state.sources) selector.add(new Option(`${source.kind === 'BerryBush' ? 'Berry bush' : 'Apple tree'} ${source.id}`, `source:${source.id}`));
+    for (const spawner of spawners) selector.add(new Option(`${spawner.species} · Spawner ${spawner.id}`, `spawner:${spawner.id}`));
     for (const animal of state.animals) selector.add(new Option(`${animal.species} · Animal ${animal.id}`, `animal:${animal.id}`));
     selector.dataset.entities = signature;
   }
@@ -359,6 +433,7 @@ function render() {
   legend('worldLegend', [
     { label: 'Apple tree', color: foodColors.Apple }, { label: 'Berry bush', color: foodColors.Berry },
     ...state.config.species.map(species => ({ label: species.name, color: speciesColor(species.name) })),
+    ...(spawners.length ? [{ label: 'Spawner', color: spawnerColor, className: 'spawner-swatch' }] : []),
     { label: 'Dead animal', color: '#969c92' }
   ]);
   renderInspector();
@@ -369,7 +444,8 @@ function render() {
 }
 function renderInspector() {
   const [kind, id] = selected.split(':');
-  const entity = state && (kind === 'source' ? state.sources : state.animals).find(item => String(item.id) === id);
+  const collection = kind === 'source' ? state?.sources : kind === 'spawner' ? state?.spawners : state?.animals;
+  const entity = collection?.find(item => String(item.id) === id);
   const panel = $('inspector');
   panel.replaceChildren();
   if (!entity) {
@@ -379,7 +455,7 @@ function renderInspector() {
   const title = document.createElement('h2');
   title.textContent = kind === 'source'
     ? `${entity.kind === 'BerryBush' ? 'Berry bush' : 'Apple tree'} ${entity.id}`
-    : `Animal ${entity.id} · ${entity.species}`;
+    : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
   let rows;
   if (kind === 'source') {
@@ -391,12 +467,26 @@ function renderInspector() {
       ['Consumption duration', `${format(entity.consumptionDurationSeconds)} sim s`],
       ['Interaction range', `${format(entity.interactionRange)} m`]
     ];
+  } else if (kind === 'spawner') {
+    rows = [
+      ['Status', entity.enabled ? 'Enabled' : 'Disabled'],
+      ['Species', entity.species], ['Global living population', entity.livingPopulation],
+      ['Minimum living population', entity.minimumPopulation],
+      ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
+      ['Spawn radius', `${format(entity.spawnRadius)} m`],
+      ['Decision interval', `${format(entity.decisionIntervalSeconds)} sim s`],
+      ['Next decision', entity.enabled ? `${format(entity.nextDecisionAt, 2)} sim s` : '—'],
+      ['Decision pending', entity.decisionPending ? 'Yes' : 'No'],
+      ['Activity', entity.activity ?? 'Idle'],
+      ['Successful spawns', entity.totalSpawned]
+    ];
   } else {
     const activity = entity.currentActivity;
     const species = state.config.species.find(item => item.name === entity.species);
     const reproduction = !entity.isAlive ? 'Dead' : !species.reproductionEnabled ? 'Disabled' : entity.reproductionEligible ? 'Eligible' : entity.reproductionCooldownRemaining > 0 ? `${format(entity.reproductionCooldownRemaining)} sim s until age / cooldown requirement` : 'Satiety requirement unmet';
     rows = [
       ['Species', entity.species], ['Status', entity.isAlive ? 'Alive' : 'Dead'],
+      ...(entity.origin ? [['Origin', { Initial: 'Initial population', NaturalBirth: 'Natural birth', Spawned: 'Spawned' }[entity.origin] ?? entity.origin]] : []),
       ['Cause of death', entity.deathCause === 'OldAge' ? 'Old age' : entity.deathCause || '—'],
       ['Age / maximum lifespan', `${format(entity.ageSeconds)} / ${format(entity.maximumLifespanSeconds)} sim s`],
       ['Satiety', `${format(entity.satiety)} / ${format(entity.maxSatiety)}`],
@@ -468,6 +558,23 @@ function drawWorld() {
   ctx.lineWidth = 1;
   ctx.strokeRect(ox, oy, state.config.width * scale, state.config.height * scale);
   const point = entity => ({ x: ox + entity.x * scale, y: oy + entity.y * scale });
+  const spawners = state.spawners ?? [];
+  const selectedSpawner = spawners.find(spawner => selected === `spawner:${spawner.id}`);
+  if (selectedSpawner?.spawnRadius > 0) {
+    const pos = point(selectedSpawner);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox, oy, state.config.width * scale, state.config.height * scale);
+    ctx.clip();
+    ctx.strokeStyle = spawnerColor;
+    ctx.fillStyle = '#185d641a';
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, selectedSpawner.spawnRadius * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
   const selectedAnimal = state.animals.find(animal => selected === `animal:${animal.id}`);
   const mapAnimals = selectedAnimal
     ? [...state.animals.filter(animal => animal !== selectedAnimal), selectedAnimal]
@@ -558,6 +665,22 @@ function drawWorld() {
       ctx.fillRect(pos.x - 9, pos.y + 10, 18 * ratio, 3);
     }
   }
+  for (const spawner of spawners) {
+    const pos = point(spawner);
+    ctx.beginPath();
+    ctx.moveTo(pos.x, pos.y - 10);
+    ctx.lineTo(pos.x + 10, pos.y);
+    ctx.lineTo(pos.x, pos.y + 10);
+    ctx.lineTo(pos.x - 10, pos.y);
+    ctx.closePath();
+    ctx.fillStyle = spawner.enabled ? spawnerColor : '#68776b';
+    ctx.fill();
+    ctx.strokeStyle = spawner === selectedSpawner ? '#175b9b' : '#fff';
+    ctx.lineWidth = spawner === selectedSpawner ? 3 : 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.fillText('S', pos.x, pos.y);
+  }
 }
 $('worldCanvas').onclick = event => {
   if (!view || !state) return;
@@ -566,7 +689,7 @@ $('worldCanvas').onclick = event => {
   const y = event.clientY - rect.top;
   let nearest = '';
   let distance = 23;
-  for (const [kind, entities] of [['source', state.sources], ['animal', state.animals]]) {
+  for (const [kind, entities] of [['spawner', state.spawners ?? []], ['source', state.sources], ['animal', state.animals]]) {
     for (const entity of entities) {
       const current = Math.hypot(view.ox + entity.x * view.scale - x, view.oy + entity.y * view.scale - y);
       if (current < distance) {
@@ -647,8 +770,11 @@ function drawCharts() {
     })
   }));
   chart('populationChart', 'populationLegend', speciesLines('living'));
+  const showSpawns = state.mode === 'ForeverWorld' || state.spawners?.length > 0;
+  $('birthsDeathsTitle').textContent = showSpawns ? 'Births, spawns and deaths' : 'Births and deaths';
   chart('birthsDeathsChart', 'birthsDeathsLegend', [
-    { label: 'Births', color: '#427c64', values: history.map(sample => sample.births) },
+    { label: showSpawns ? 'Natural births' : 'Births', color: '#427c64', values: history.map(sample => sample.births) },
+    ...(showSpawns ? [{ label: 'Spawned', color: spawnerColor, values: history.map(sample => sample.spawned ?? 0) }] : []),
     { label: 'Deaths', color: '#bb6657', values: history.map(sample => sample.deaths) }
   ]);
   chart('causesChart', 'causesLegend', [
@@ -660,7 +786,7 @@ function drawCharts() {
     values: history.map(sample => sample.food.find(item => item.foodType === type)?.available ?? 0)
   })));
   chart('satietyChart', 'satietyLegend', speciesLines('averageSatiety'));
-  $('historyNote').textContent = `Graphs use sampled simulated time. Sampling interval ${format(state.config.historyIntervalSeconds, 3)} s, keeping up to ${state.config.historyCapacity} samples. Hover over a graph to inspect a sample. Birth and death counts are cumulative.`;
+  $('historyNote').textContent = `Graphs use sampled simulated time. Sampling interval ${format(state.config.historyIntervalSeconds, 3)} s, keeping up to ${state.config.historyCapacity} samples. Hover over a graph to inspect a sample. Birth and death counts are cumulative.${showSpawns ? ' Spawn counts are cumulative.' : ''}`;
 }
 for (const id of ['populationChart', 'birthsDeathsChart', 'causesChart', 'foodChart', 'satietyChart']) {
   $(id).onmousemove = event => {
@@ -707,13 +833,5 @@ async function poll() {
     setTimeout(poll, 300);
   }
 }
-async function init() {
-  setControls();
-  try {
-    presets = await request('/api/presets');
-  } catch (error) {
-    showError(error);
-  }
-  poll();
-}
-init();
+setControls();
+poll();

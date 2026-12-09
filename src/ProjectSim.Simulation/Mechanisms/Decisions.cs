@@ -35,6 +35,7 @@ public sealed class DecisionAgent<TObservation, TContext>(int actorId, PlanExecu
     public double? LastComputationMilliseconds { get; internal set; }
     public string? LastDecisionError { get; internal set; }
     internal PendingDecision<TContext>? Pending { get; set; }
+    internal Task? OffloadedWork { get; set; }
     public bool DecisionPending => Pending is not null;
     public bool ResultReady => Pending?.IsReady ?? false;
     public double? ComputationMilliseconds => Pending is { } p ? p.ElapsedMilliseconds : LastComputationMilliseconds;
@@ -52,8 +53,11 @@ internal sealed class PendingDecision<TContext>(DecisionRequestInfo info, Cancel
 }
 
 /// <summary>No task continuation mutates agents or world state. Completed envelopes are read only at boundaries.</summary>
-public sealed class DecisionCoordinator<TObservation, TContext>(long generation, Action<string> log) : IDisposable
+public sealed class DecisionCoordinator<TObservation, TContext>(long generation, Action<string> log,
+    bool offloadAsynchronousControllers = false) : IDisposable
 {
+    public const int OffloadedComputationLimit = 128;
+    private readonly SemaphoreSlim? offloadSlots = offloadAsynchronousControllers ? new(OffloadedComputationLimit) : null;
     private bool disposed;
     public bool IsWaiting { get; private set; }
     public void PrepareBoundary(IReadOnlyList<DecisionAgent<TObservation,TContext>> agents, TObservation observation, double now, double tickSeconds)
@@ -62,7 +66,9 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
         foreach (var agent in agents)
         {
             if (!agent.IsEligible) { Cancel(agent); continue; }
-            if (agent.Pending is not null || (!agent.Execution.Reconsider && now + 1e-9 < agent.NextDecisionAt)) continue;
+            if (agent.Pending is not null || agent.OffloadedWork is { IsCompleted: false } ||
+                (!agent.Execution.Reconsider && now + 1e-9 < agent.NextDecisionAt)) continue;
+            agent.OffloadedWork = null;
             var settings = agent.Settings;
             var applyAt = settings.Policy == DecisionTimingPolicy.Asynchronous ? (double?)null :
                 settings.Policy == DecisionTimingPolicy.Synchronous ? now : now + Math.Ceiling(settings.LatencySeconds / tickSeconds - 1e-9) * tickSeconds;
@@ -72,14 +78,51 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
             DecisionOutcome<TContext>? immediate = null; Task<DecisionOutcome<TContext>>? work = null;
             try
             {
-                var computation = agent.Controller.DecideAsync(observation, info, cancellation.Token);
-                if (computation.IsCompletedSuccessfully) immediate = new(computation.Result, null, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds);
-                else { cancellation.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutWallSeconds)); work = Observe(computation.AsTask(), timestamp, settings.TimeoutWallSeconds, cancellation.Token); }
+                var controller = agent.Controller;
+                var token = cancellation.Token;
+                if (offloadSlots is { } slots && settings.Policy == DecisionTimingPolicy.Asynchronous)
+                {
+                    if (slots.Wait(0))
+                    {
+                        var computation = RunOffloaded(slots, controller, observation, info, timestamp, token);
+                        agent.OffloadedWork = computation;
+                        work = ObserveOffloaded(computation, timestamp, settings.TimeoutWallSeconds, token);
+                    }
+                    else immediate = new(null, $"Decision computation capacity of {OffloadedComputationLimit} is busy", 0);
+                }
+                else
+                {
+                    var computation = controller.DecideAsync(observation, info, token);
+                    if (computation.IsCompletedSuccessfully) immediate = new(computation.Result, null, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds);
+                    else { cancellation.CancelAfter(TimeSpan.FromSeconds(settings.TimeoutWallSeconds)); work = Observe(computation.AsTask(), timestamp, settings.TimeoutWallSeconds, token); }
+                }
             }
             catch (Exception ex) { immediate = new(null, ex.Message, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds); }
             agent.Pending = new(info, cancellation, timestamp, immediate, work);
             if (work is not null || settings.Policy == DecisionTimingPolicy.Scheduled && settings.LatencySeconds > 0)
                 log($"Actor {agent.ActorId} requested decision {info.RequestId} ({settings.Policy}, t={now:F2})");
+        }
+    }
+    private static Task<DecisionOutcome<TContext>> RunOffloaded(SemaphoreSlim slots, IController<TObservation, TContext> controller,
+        TObservation observation, DecisionRequestInfo info, long timestamp, CancellationToken token) => Task.Run(async () =>
+    {
+        // The slot remains occupied if a timed-out controller ignores cancellation.
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var decision = await controller.DecideAsync(observation, info, token).ConfigureAwait(false);
+            return new DecisionOutcome<TContext>(decision, null, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds);
+        }
+        catch (Exception ex) { return new(null, ex.Message, Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds); }
+        finally { slots.Release(); }
+    });
+    private static async Task<DecisionOutcome<TContext>> ObserveOffloaded(Task<DecisionOutcome<TContext>> work,
+        long timestamp, double timeout, CancellationToken token)
+    {
+        try { return await work.WaitAsync(TimeSpan.FromSeconds(timeout), token).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
+        {
+            return new(null, "Decision cancelled or timed out", Stopwatch.GetElapsedTime(timestamp).TotalMilliseconds);
         }
     }
     private static async Task<DecisionOutcome<TContext>> Observe(Task<Decision<TContext>> work, long timestamp, double timeout, CancellationToken token)
@@ -100,7 +143,9 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
         var ready = agents.Where(a => a.Pending is { } p && p.IsReady && Due(p, now)).ToArray();
         foreach (var agent in ready)
         {
-            var pending = agent.Pending!; agent.Pending = null; pending.Cancellation.Dispose();
+            var pending = agent.Pending!; agent.Pending = null;
+            if (agent.OffloadedWork is { IsCompleted: false }) _ = CancelOffloaded(pending.Cancellation);
+            else pending.Cancellation.Dispose();
             if (!agent.IsEligible || pending.Info.Generation != generation || pending.Info.RequestId != agent.LastRequest?.RequestId) continue;
             var outcome = pending.Outcome; agent.LastComputationMilliseconds = outcome.Milliseconds; agent.LastDecisionError = outcome.Error;
             if (outcome.Error is not null || outcome.Result is null)
@@ -130,8 +175,19 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
     {
         var pending = agent.Pending; agent.Pending = null;
         if (pending is null) return;
+        if (offloadSlots is not null && pending.Info.Policy == DecisionTimingPolicy.Asynchronous)
+        {
+            _ = CancelOffloaded(pending.Cancellation);
+            return;
+        }
         try { pending.Cancellation.Cancel(); } catch (AggregateException) { }
         pending.Cancellation.Dispose();
+    }
+    private static async Task CancelOffloaded(CancellationTokenSource cancellation)
+    {
+        try { await cancellation.CancelAsync().ConfigureAwait(false); }
+        catch (AggregateException) { }
+        finally { cancellation.Dispose(); }
     }
     public void Dispose() => disposed = true;
 }

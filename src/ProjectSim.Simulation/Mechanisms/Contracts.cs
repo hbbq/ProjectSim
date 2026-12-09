@@ -27,6 +27,13 @@ public abstract class Activity<TContext>(string name, double? durationSeconds = 
     protected abstract ActivityOutcome OnTick(TContext context, double seconds);
     protected virtual void OnComplete(TContext context) { }
     protected virtual void OnAbort(TContext context) { }
+    internal void Restore(ActivityStatus status, double elapsedSeconds, string? reason)
+    {
+        Status = status;
+        ElapsedSeconds = elapsedSeconds;
+        Reason = reason;
+    }
+
     public void Start(TContext context)
     {
         if (Status != ActivityStatus.Pending) return;
@@ -62,6 +69,19 @@ public sealed class PlanExecutor<TContext>(TContext context, Func<bool> eligible
     public bool HasPlan => Status == PlanStatus.Running;
     public bool Reconsider { get; set; } = true;
     public IReadOnlyList<string> Remaining => remaining.Select(r => r.Label).ToArray();
+    internal ActivityRequest<TContext>[] CaptureRemainingRequests() => remaining.ToArray();
+
+    internal void Restore(PlanStatus status, bool reconsider, Activity<TContext>? current,
+        ActivityRequest<TContext>? currentRequest, IEnumerable<ActivityRequest<TContext>> requests)
+    {
+        Status = status;
+        Reconsider = reconsider;
+        Current = current;
+        CurrentRequest = currentRequest;
+        remaining.Clear();
+        foreach (var request in requests) remaining.Enqueue(request);
+    }
+
     public void Replace(IReadOnlyList<ActivityRequest<TContext>> requests)
     {
         if (requests.Count > 32 || requests.Any(r => r is null)) throw new ArgumentException("A plan supports at most 32 non-null activities.");

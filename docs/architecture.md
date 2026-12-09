@@ -5,8 +5,8 @@
 | Core | Fixed-tick clock, seeded random sequence and playback sessions |
 | Mechanisms | Entity identity, activity lifecycle, sequential plans and decision coordination |
 | Domain | Continuous positions, inclusive world bounds and optional spatial and nutrition capabilities |
-| Ecosystem | Typed configuration, shared animals and food sources, foraging, reproduction and statistics |
-| Experiments | Presets for Apple World and Population Dynamics |
+| Ecosystem | Typed configuration, shared animals, food sources, spawners, foraging, reproduction, statistics and typed checkpoints |
+| Experiments | Presets for Apple World, Population Dynamics and Forever World |
 
 Core and Mechanisms are independent of experiment content. Controllers receive detached read-only observations. Activity contexts provide the authoritative world and actor to trusted simulation code. The web host serializes simulation steps, controls and snapshot creation under one lock. Background decisions return results to the coordinator for boundary application.
 
@@ -25,14 +25,14 @@ Consumption validates current actor eligibility, food compatibility, distance an
 Tick zero contains the configured initial animals and food. Each successful tick runs these steps:
 
 1. At the current simulated time, issue due requests from one detached snapshot of food sources and living animals. Request and result application order is ascending actor ID. If any due Scheduled or Synchronous work is pending, the boundary waits without advancing the clock, changing domain state or drawing from the execution random sequence.
-2. Apply eligible ready results. Shuffle the living actor list with a separate seeded random sequence. Start ready activities in that order. Starts validate against current world state, so this shuffle also sets reservation priority for the tick. Apple World uses ID order here.
-3. Advance the clock by one tick and produce due food. For each pre-existing actor in execution order, advance age and charge basal energy before progressing its activity. Starvation takes precedence if basal energy reaches zero at the same tick as maximum age. Otherwise an animal reaching its lifespan dies of old age. Movement can also cause starvation.
+2. Apply eligible ready results. Shuffle the pre-existing actor list with a separate seeded random sequence. Start ready activities in that order. Starts validate against current world state, so this shuffle also sets reservation priority for the tick. Apple World uses ID order here. A spawner starts an ordinary spawn activity and checks its species population and the global cap again before creating an animal. A spawned animal first ages, acts and requests decisions at the next tick.
+3. Advance the clock by one tick and produce due food. For each pre-existing animal in execution order, advance age and charge basal energy before progressing its activity. Spawners are spatial non-living actors and use only the activity mechanism. Starvation takes precedence if basal energy reaches zero at the same tick as maximum age. Otherwise an animal reaching its lifespan dies of old age. Movement can also cause starvation.
 4. Abort plans, compensate outstanding food reservations and cancel pending decisions on death. Remove the actor and its execution state from active processing. Collect survivors eligible for reproduction after their activity progresses.
 5. Commit births from that list in execution order. Eligibility requires maturity, elapsed cooldown, satiety strictly above the threshold and enough energy to pay the cost. The first birth can occur at maturity. A blocked birth at the living population limit charges nothing and leaves the parent eligible for a later tick.
 6. On success, charge the parent and reset its cooldown. Create a newborn of the same species at a seeded offset of up to one meter from the parent, clamped within bounds. The newborn receives a unique ID, zero age, configured offspring satiety, freshly sampled traits and a fresh controller and plan. The cost must cover offspring satiety. A parent spending its entire reserve dies of starvation after the birth is recorded. The newborn first ages, acts and requests decisions at the next tick.
 7. Record a statistics sample if due. The sample includes births and deaths from the completed tick.
 
-The population limit is a configurable ceiling on living animals. Reaching it is recorded for the remainder of the run and logged as an artificial constraint. Eligible attempts blocked while full are counted separately.
+The population limit is a configurable ceiling on living animals. Reaching it is recorded for the remainder of the run and logged as an artificial constraint. Eligible reproduction or spawn attempts blocked while full are counted separately. Natural births and spawns have separate cumulative totals and animal origins.
 
 ## Decision timing
 
@@ -44,10 +44,10 @@ The population limit is a configurable ceiling on living animals. Reaching it is
 
 Periodic decision intervals, Scheduled latency and activity durations use simulated time. Computation delay and timeout use wall time. Expensive controllers can defer computation through the existing asynchronous interface. Decision identity includes generation, actor and request ID. Death, removal, reset and explicit supersession invalidate outstanding requests, including results from controllers that continue after cancellation. A failed computation retains any valid plan and retries at the configured interval.
 
-The web worker polls without awaiting while holding the state lock. A blocked single step remains pending until it advances exactly once. Reset pauses at tick zero and disposes the previous world. Playback can fall behind its target speed when ticks or decisions require more work.
+In Forever World the configuration and actor registration enforce Asynchronous decisions, including after restore. The coordinator dispatches computation outside the simulation lock, and the worker continues existing plans while decisions are pending. The web worker polls without awaiting while holding the state lock. A blocked single step remains pending until it advances exactly once. Reset pauses at tick zero and disposes the previous world. Playback can fall behind its target speed when ticks or decisions require more work.
 
 ## History and limits
 
 Statistics begin at tick zero. Each subsequent sample uses the first tick boundary at or after the previous sample plus the configured interval. The history retains up to the configured capacity of samples. Births, deaths and death causes are cumulative for the run. Mean satiety uses living animals of that species and records zero when the population is empty. Inspection retains the last 1,000 dead animals and the event log retains the last 200 entries.
 
-The viewer serves one shared in-memory run. Foragers use global food knowledge and continuous motion within rectangular bounds. Large ticks change activity and lifespan timing. Asynchronous decision application can vary with wall-clock completion order. Deterministic modes reproduce semantic trajectories for a given seed, configuration and successful deterministic controllers.
+Each viewer serves one shared run. Lab runs in memory. Forever World captures a detached typed checkpoint under the state lock and performs serialized file I/O outside it. The web host tracks significant population transitions and schedules dimensional metrics in simulated time. It flushes the separate history journal through the captured cursor before replacing the checkpoint. Runtime diagnostics remain bounded and in memory. See the [operations guide](forever-world.md) for journal queries, timeline recovery and retention. Foragers use global food knowledge and continuous motion within rectangular bounds. Large ticks change activity and lifespan timing. Asynchronous decision application can vary with wall-clock completion order. Deterministic modes reproduce semantic trajectories for a given seed, configuration and successful deterministic controllers.

@@ -2,7 +2,11 @@
 
 ProjectSim is a small .NET simulation sandbox. The same viewer and command-line runner support **Experiment 001 · Apple World**, a foraging and decision-timing demonstration, and **Experiment 002 · Population Dynamics**, a two-species ecosystem with renewable food, reproduction, starvation and aging.
 
-## Start with BQ
+## Environments
+
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World advances continuously at 1× by default and uses Asynchronous decisions for every actor. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+
+## Start Lab with BQ
 
 Requires the .NET 10 SDK. From the shared workspace:
 
@@ -13,7 +17,7 @@ dotnet build .\ProjectSim\ProjectSim.sln
 .\bq.ps1 status projectsim -Json
 ~~~
 
-Open [ProjectSim](http://127.0.0.1:5271). It starts paused on **Population Dynamics → Mixed food sources**. If the running process locks build output, use BQ to stop ProjectSim, build, and restart it.
+Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population Dynamics → Mixed food sources**. If the running process locks build output, use BQ to stop ProjectSim, build, and restart it.
 
 ## Explore the experiments
 

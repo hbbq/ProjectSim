@@ -1,0 +1,318 @@
+using System.Text.Json.Serialization;
+using ProjectSim.Domain;
+using ProjectSim.Mechanisms;
+
+namespace ProjectSim.Ecosystem;
+
+public sealed record EcosystemCheckpoint(
+    EcosystemConfig Config, long Tick, double SimulatedSeconds, int LastAllocatedEntityId,
+    ulong WorldRandomState, ulong ExecutionRandomState, double NextHistoryAt,
+    FoodSourceCheckpoint[] Sources, AnimalCheckpoint[] Animals, SpawnerCheckpoint[] Spawners,
+    Dictionary<string, int> NaturalBirths, Dictionary<string, long> Spawned, Dictionary<string, int> Deaths,
+    int StarvationDeaths, int OldAgeDeaths, bool PopulationLimitReached, long PopulationLimitBlocks,
+    HistorySample[] History, SimulationEvent[] Events);
+
+public sealed record FoodSourceCheckpoint(int Id, int AvailableFood, double NextProductionAt);
+
+public sealed record AnimalCheckpoint(
+    int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
+    double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
+    ActorCheckpoint Actor);
+
+public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
+
+public sealed record ActorCheckpoint(
+    DecisionSettings Settings, double NextDecisionAt, long RequestsIssued, long ResultsApplied,
+    DecisionRequestCheckpoint? LastRequest, double? LastAppliedAt, double? LastComputationMilliseconds,
+    string? LastDecisionError, bool ReissueDecision, PlanCheckpoint Plan);
+
+public sealed record DecisionRequestCheckpoint(long Id, double RequestedAt, double? ApplyAt, DecisionTimingPolicy Policy);
+public sealed record PlanCheckpoint(
+    PlanStatus Status, bool Reconsider, ActivityCheckpoint? Current, ActivityRequestCheckpoint[] Remaining);
+
+public sealed record ActivityCheckpoint(
+    ActivityRequestCheckpoint Request, ActivityStatus Status, double ElapsedSeconds, string? Reason,
+    MovementCheckpoint? Movement, bool HoldsFoodReservation);
+
+public sealed record MovementCheckpoint(double InitialDistance, double RemainingDistance);
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
+[JsonDerivedType(typeof(MoveToCheckpoint), "moveTo")]
+[JsonDerivedType(typeof(ConsumeFoodCheckpoint), "consumeFood")]
+[JsonDerivedType(typeof(WaitCheckpoint), "wait")]
+[JsonDerivedType(typeof(SpawnAnimalCheckpoint), "spawnAnimal")]
+public abstract record ActivityRequestCheckpoint;
+
+public sealed record MoveToCheckpoint(Position Destination, double Range, int? SourceId) : ActivityRequestCheckpoint;
+public sealed record ConsumeFoodCheckpoint(int SourceId) : ActivityRequestCheckpoint;
+public sealed record WaitCheckpoint(double DurationSeconds, string Name) : ActivityRequestCheckpoint;
+public sealed record SpawnAnimalCheckpoint : ActivityRequestCheckpoint;
+
+public sealed partial class EcosystemSimulation
+{
+    // Call while holding the same execution lock used to advance or administer the simulation.
+    public EcosystemCheckpoint CaptureCheckpoint()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var config = Config with
+        {
+            Sources = Config.Sources.ToArray(),
+            Species = Config.Species.Select(s => s with { CompatibleFoodTypes = s.CompatibleFoodTypes.ToArray() }).ToArray(),
+            Spawners = Config.Spawners.ToArray()
+        };
+        return new(config, Clock.Tick, Clock.SimulatedSeconds, nextEntityId, random.State, executionRandom.State, nextHistoryAt,
+            sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
+            animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
+                a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)))).ToArray(),
+            spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
+            new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
+            history.ToArray(), events.ToArray());
+    }
+
+    private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
+    {
+        if (agent.Controller is not (ForagingController or SpawnerController or DelayedController { IsBuiltIn: true }))
+            throw new InvalidOperationException($"Actor {agent.ActorId} has a controller that cannot be saved.");
+        var execution = agent.Execution;
+        var lastRequest = agent.LastRequest;
+        ActivityCheckpoint? current = execution.Current is { } activity ? new(
+            CaptureRequest(execution.CurrentRequest!), activity.Status, activity.ElapsedSeconds, activity.Reason,
+            (activity as MoveToActivity)?.CaptureMovement(), activity is ConsumeFoodActivity { HasReservation: true }) : null;
+        return new(agent.Settings, agent.NextDecisionAt, agent.RequestsIssued, agent.ResultsApplied,
+            lastRequest is null ? null : new(lastRequest.RequestId, lastRequest.RequestedAt, lastRequest.ApplyAt, lastRequest.Policy),
+            agent.LastAppliedAt, agent.LastComputationMilliseconds, agent.LastDecisionError, agent.DecisionPending,
+            new(execution.Status, execution.Reconsider, current, execution.CaptureRemainingRequests().Select(CaptureRequest).ToArray()));
+    }
+
+    private static ActivityRequestCheckpoint CaptureRequest(ActivityRequest<EcosystemActorContext> request) => request switch
+    {
+        MoveToRequest move => new MoveToCheckpoint(move.Destination, move.Range, move.SourceId),
+        ConsumeFoodRequest meal => new ConsumeFoodCheckpoint(meal.SourceId),
+        WaitRequest wait => new WaitCheckpoint(wait.DurationSeconds, wait.Name),
+        SpawnAnimalRequest => new SpawnAnimalCheckpoint(),
+        _ => throw new InvalidOperationException($"Activity {request.Label} cannot be saved.")
+    };
+
+    public static EcosystemSimulation RestoreCheckpoint(EcosystemCheckpoint checkpoint)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        Require(checkpoint.Config is not null, "Missing configuration.");
+        var world = new EcosystemSimulation(checkpoint.Config!, initialize: false);
+        try
+        {
+            world.RestoreState(checkpoint);
+            return world;
+        }
+        catch
+        {
+            // No saved activity is executed during restoration.
+            world.Dispose();
+            throw;
+        }
+    }
+
+    private void RestoreState(EcosystemCheckpoint saved)
+    {
+        Require(saved.Tick >= 0 && double.IsFinite(saved.SimulatedSeconds) &&
+            saved.SimulatedSeconds == saved.Tick * Clock.TickSeconds, "Tick and simulated time disagree.");
+        Clock.Restore(saved.Tick);
+        Require(saved.LastAllocatedEntityId >= 0 && saved.LastAllocatedEntityId < int.MaxValue, "Invalid last allocated identity.");
+        nextEntityId = saved.LastAllocatedEntityId;
+        random.State = saved.WorldRandomState;
+        executionRandom.State = saved.ExecutionRandomState;
+        Require(AtOrAfterNow(saved.NextHistoryAt), "Invalid next history sample time.");
+        nextHistoryAt = saved.NextHistoryAt;
+        Require(saved.Sources is not null && saved.Sources.Length == Config.Sources.Length &&
+            saved.Sources.All(s => s is not null), "Source state must match configured sources.");
+        Require(saved.Animals is not null && saved.Animals.Length <= Config.PopulationLimit &&
+            saved.Animals.All(a => a is not null), "Invalid saved animal population.");
+        Require(saved.Spawners is not null && saved.Spawners.Length == Config.Spawners.Length &&
+            saved.Spawners.All(s => s is not null), "Spawner state must match configured spawners.");
+
+        var ids = new HashSet<int>();
+        void AddId(int id) => Require(id > 0 && id <= nextEntityId && ids.Add(id), $"Invalid or duplicate entity identity {id}.");
+        foreach (var (source, config) in saved.Sources!.Zip(Config.Sources))
+        {
+            AddId(source.Id);
+            Require(source.AvailableFood >= 0 && source.AvailableFood <= config.Capacity &&
+                AtOrAfterNow(source.NextProductionAt), $"Invalid food or schedule for source {source.Id}.");
+            sources.Add(new(source.Id, config, source.AvailableFood, source.NextProductionAt));
+        }
+
+        var definitions = Config.Species.ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var liveAnimals = new Dictionary<int, AnimalCheckpoint>();
+        foreach (var animal in saved.Animals!)
+        {
+            AddId(animal.Id);
+            if (animal.Species is null || !definitions.TryGetValue(animal.Species, out var species))
+                throw new InvalidDataException($"Unknown species for animal {animal.Id}.");
+            Require(Enum.IsDefined(animal.Origin) && Bounds.Contains(animal.Position) && double.IsFinite(animal.Satiety) &&
+                animal.Satiety > 0 && animal.Satiety <= species.MaxSatiety && InPast(animal.AgeSeconds) &&
+                Nonnegative(animal.Speed) && Nonnegative(animal.BasalEnergyPerSecond) &&
+                double.IsFinite(animal.MaximumLifespanSeconds) && animal.MaximumLifespanSeconds > animal.AgeSeconds &&
+                Nonnegative(animal.NextReproductionAgeSeconds), $"Invalid state for animal {animal.Id}.");
+            liveAnimals.Add(animal.Id, animal);
+        }
+
+        var configuredSpawners = new Dictionary<int, (SpawnerCheckpoint State, SpawnerConfig Config)>();
+        foreach (var (spawner, config) in saved.Spawners!.Zip(Config.Spawners))
+        {
+            AddId(spawner.Id);
+            Require(spawner.TotalSpawned >= 0 && spawner.TotalSpawned <= nextEntityId, $"Invalid spawn count for spawner {spawner.Id}.");
+            configuredSpawners.Add(spawner.Id, (spawner, config));
+        }
+
+        // Register all actors in identity order, including spawners interleaved with later births.
+        foreach (var id in liveAnimals.Keys.Concat(configuredSpawners.Keys).Order())
+        {
+            if (liveAnimals.TryGetValue(id, out var animal))
+            {
+                var restored = new Animal(animal, definitions[animal.Species]) { Origin = animal.Origin };
+                RegisterAnimal(restored);
+                RestoreActor(Actor(id), animal.Actor, restored);
+            }
+            else
+            {
+                var (state, config) = configuredSpawners[id];
+                RegisterSpawner(new Spawner(id, config) { TotalSpawned = state.TotalSpawned });
+                RestoreActor(Actor(id), state.Actor, animal: null);
+            }
+        }
+
+        RestoreCounters(saved.NaturalBirths, births, "natural birth");
+        Require(saved.Spawned is not null && saved.Spawned.Count == Config.Species.Length &&
+            Config.Species.All(s => saved.Spawned.TryGetValue(s.Name, out var value) && value >= 0 && value <= nextEntityId),
+            "Invalid spawn totals.");
+        spawned.Clear();
+        foreach (var (species, count) in saved.Spawned!) spawned.Add(species, count);
+        Require(Config.Species.All(s => spawners.Where(p => p.Config.Species == s.Name).Sum(p => p.TotalSpawned) <= spawned[s.Name]) &&
+            births.Values.Sum(value => (long)value) + spawned.Values.Sum() <= nextEntityId, "Inconsistent birth or spawn totals.");
+        RestoreCounters(saved.Deaths, deaths, "death");
+        Require(saved.StarvationDeaths >= 0 && saved.OldAgeDeaths >= 0 &&
+            (long)saved.StarvationDeaths + saved.OldAgeDeaths == deaths.Values.Sum(value => (long)value) &&
+            (long)saved.StarvationDeaths + saved.OldAgeDeaths <= nextEntityId &&
+            saved.PopulationLimitBlocks >= 0, "Invalid aggregate statistics.");
+        starvationDeaths = saved.StarvationDeaths;
+        oldAgeDeaths = saved.OldAgeDeaths;
+        PopulationLimitReached = saved.PopulationLimitReached;
+        PopulationLimitBlocks = saved.PopulationLimitBlocks;
+        Require(saved.History is not null && saved.History.Length <= Config.HistoryCapacity &&
+            saved.History.All(h => h is not null && h.Tick >= 0 && h.Tick <= saved.Tick &&
+                h.SimulatedSeconds == h.Tick * Clock.TickSeconds && h.Species is not null && h.Food is not null),
+            "Invalid history samples.");
+        Require(saved.Events is not null && saved.Events.Length <= 200 &&
+            saved.Events.All(e => e is not null && e.Tick >= 0 && e.Tick <= saved.Tick && e.Message is not null),
+            "Invalid recent events.");
+        history.AddRange(saved.History!);
+        events.AddRange(saved.Events!);
+    }
+
+    private void RestoreCounters(Dictionary<string, int>? saved, Dictionary<string, int> counters, string label)
+    {
+        Require(saved is not null && saved.Count == Config.Species.Length &&
+            Config.Species.All(s => saved.TryGetValue(s.Name, out var value) && value >= 0), $"Invalid {label} totals.");
+        counters.Clear();
+        foreach (var (name, value) in saved!) counters.Add(name, value);
+    }
+
+    private void RestoreActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent, ActorCheckpoint? saved, Animal? animal)
+    {
+        if (saved?.Settings is null || saved.Plan is null)
+            throw new InvalidDataException($"Missing actor state for entity {agent.ActorId}.");
+        Config.ValidateActorSettings(saved.Settings);
+        Require(Nonnegative(saved.NextDecisionAt) && saved.RequestsIssued >= 0 &&
+            saved.ResultsApplied >= 0 && saved.ResultsApplied <= saved.RequestsIssued &&
+            (saved.LastAppliedAt is null || InPast(saved.LastAppliedAt.Value)) &&
+            (saved.LastComputationMilliseconds is null || Nonnegative(saved.LastComputationMilliseconds.Value)),
+            $"Invalid scheduling state for actor {agent.ActorId}.");
+        var last = saved.LastRequest;
+        Require((last is null) == (saved.RequestsIssued == 0) && (!saved.ReissueDecision || last is not null),
+            $"Missing last request for actor {agent.ActorId}.");
+        if (last is not null)
+        {
+            Require(last.Id == saved.RequestsIssued && InPast(last.RequestedAt) && Enum.IsDefined(last.Policy) &&
+                (last.Policy == DecisionTimingPolicy.Asynchronous ? last.ApplyAt is null :
+                    last.ApplyAt is double at && double.IsFinite(at) && at >= last.RequestedAt),
+                $"Invalid last request for actor {agent.ActorId}.");
+            agent.LastRequest = new(Generation, agent.ActorId, last.Id, last.RequestedAt, last.ApplyAt, last.Policy);
+        }
+        agent.Settings = saved.Settings;
+        // Pending results have no authority after restore. Reissue against the restored observation.
+        agent.NextDecisionAt = saved.ReissueDecision ? Clock.SimulatedSeconds : saved.NextDecisionAt;
+        agent.RequestsIssued = saved.RequestsIssued;
+        agent.ResultsApplied = saved.ResultsApplied;
+        agent.LastAppliedAt = saved.LastAppliedAt;
+        agent.LastComputationMilliseconds = saved.LastComputationMilliseconds;
+        agent.LastDecisionError = saved.LastDecisionError;
+
+        var plan = saved.Plan;
+        var active = plan.Current;
+        var running = active?.Status == ActivityStatus.Running;
+        Require(Enum.IsDefined(plan.Status) && plan.Remaining is not null && plan.Remaining.Length <= 32 &&
+            (plan.Status == PlanStatus.Running ? running || plan.Remaining.Length > 0 : !running && plan.Remaining.Length == 0) &&
+            (plan.Status != PlanStatus.Idle || active is null), $"Invalid plan for actor {agent.ActorId}.");
+        var remaining = plan.Remaining!.Select(request => RestoreRequest(request, animal is not null)).ToArray();
+        if (active is null)
+        {
+            agent.Execution.Restore(plan.Status, plan.Reconsider || saved.ReissueDecision, null, null, remaining);
+            return;
+        }
+
+        Require(Enum.IsDefined(active.Status) && active.Status != ActivityStatus.Pending &&
+            InPast(active.ElapsedSeconds), $"Invalid activity for actor {agent.ActorId}.");
+        var currentRequest = RestoreRequest(active.Request, animal is not null);
+        var activity = currentRequest.Create();
+        Require(active.Movement is null || activity is MoveToActivity, "Unexpected movement state.");
+        Require(!active.HoldsFoodReservation || activity is ConsumeFoodActivity && running, "Unexpected food reservation.");
+        switch (activity)
+        {
+            case MoveToActivity move:
+                Require(!running || active.Movement is not null, "Incomplete running movement.");
+                if (active.Movement is { } distances)
+                {
+                    Require(Nonnegative(distances.InitialDistance) && Nonnegative(distances.RemainingDistance) &&
+                        distances.RemainingDistance <= distances.InitialDistance + 1e-8, "Invalid movement distances.");
+                    move.RestoreMovement(distances);
+                }
+                break;
+            case ConsumeFoodActivity consume:
+                var source = sources.Find(s => s.Id == consume.TargetId);
+                Require(!running || active.HoldsFoodReservation && source is not null &&
+                    animal!.Species.CompatibleFoodTypes.Contains(source.FoodType) &&
+                    animal.Position.DistanceTo(source.Position) <= source.Config.InteractionRange &&
+                    active.ElapsedSeconds + 1e-9 < source.Config.ConsumptionDurationSeconds,
+                    "Invalid running meal or missing food reservation.");
+                // AvailableFood already excludes the reserved unit. Restoring a meal must never call Start or TakeFood.
+                consume.RestoreSource(source, active.HoldsFoodReservation);
+                break;
+            case WaitActivity:
+                Require(!running || active.ElapsedSeconds + 1e-9 < activity.DurationSeconds, "Invalid running wait.");
+                break;
+            default:
+                Require(!running, "A spawn activity must finish at its start boundary.");
+                break;
+        }
+        activity.Restore(active.Status, active.ElapsedSeconds, active.Reason);
+        agent.Execution.Restore(plan.Status, plan.Reconsider || saved.ReissueDecision, activity, currentRequest, remaining);
+    }
+
+    private ActivityRequest<EcosystemActorContext> RestoreRequest(ActivityRequestCheckpoint? saved, bool isAnimal) => saved switch
+    {
+        MoveToCheckpoint move when isAnimal && Bounds.Contains(move.Destination) && Nonnegative(move.Range) &&
+            (move.SourceId is null || sources.Any(s => s.Id == move.SourceId)) => new MoveToRequest(move.Destination, move.Range, move.SourceId),
+        ConsumeFoodCheckpoint meal when isAnimal && sources.Any(s => s.Id == meal.SourceId) => new ConsumeFoodRequest(meal.SourceId),
+        WaitCheckpoint wait when isAnimal && Nonnegative(wait.DurationSeconds) && !string.IsNullOrWhiteSpace(wait.Name) =>
+            new WaitRequest(wait.DurationSeconds, wait.Name),
+        SpawnAnimalCheckpoint when !isAnimal => new SpawnAnimalRequest(),
+        _ => throw new InvalidDataException("Invalid or incompatible activity request.")
+    };
+
+    private bool InPast(double value) => Nonnegative(value) && value <= Clock.SimulatedSeconds + 1e-9 * Math.Max(1, Clock.SimulatedSeconds);
+    private bool AtOrAfterNow(double value) => Nonnegative(value) && value + 1e-9 >= Clock.SimulatedSeconds;
+    private static bool Nonnegative(double value) => double.IsFinite(value) && value >= 0;
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidDataException(message);
+    }
+}

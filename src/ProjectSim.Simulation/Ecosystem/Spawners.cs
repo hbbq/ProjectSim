@@ -1,0 +1,60 @@
+using ProjectSim.Domain;
+using ProjectSim.Mechanisms;
+
+namespace ProjectSim.Ecosystem;
+
+public sealed record SpawnerConfig
+{
+    public string Species { get; init; } = "Species A";
+    public Position Position { get; init; }
+    public double SpawnRadius { get; init; }
+    public int MinimumPopulation { get; init; } = 1;
+    public double DecisionIntervalSeconds { get; init; } = 8;
+    public bool Enabled { get; init; } = true;
+}
+
+public sealed class Spawner(int id, SpawnerConfig config) : Entity(id), ISpatial
+{
+    public SpawnerConfig Config { get; } = config;
+    public Position Position => Config.Position;
+    public long TotalSpawned { get; internal set; }
+}
+
+public sealed record SpawnerState(int Id, string Species, double X, double Y, double SpawnRadius, int MinimumPopulation,
+    double DecisionIntervalSeconds, bool Enabled, int LivingPopulation, long TotalSpawned, double NextDecisionAt,
+    bool DecisionPending, string Activity);
+
+public sealed class SpawnerController(string species, int minimumPopulation) : IController<WorldObservation, EcosystemActorContext>
+{
+    public ValueTask<Decision<EcosystemActorContext>> DecideAsync(WorldObservation observation, DecisionRequestInfo request,
+        CancellationToken cancellationToken)
+    {
+        var living = observation.Animals.Count(animal => animal.IsAlive && animal.Species == species);
+        return ValueTask.FromResult(living < minimumPopulation
+            ? Decision<EcosystemActorContext>.Replace(new SpawnAnimalRequest())
+            : Decision<EcosystemActorContext>.Keep());
+    }
+}
+
+public sealed record SpawnAnimalRequest : ActivityRequest<EcosystemActorContext>
+{
+    public override string Label => "Spawn animal";
+    public override Activity<EcosystemActorContext> Create() => new SpawnAnimalActivity();
+}
+
+public sealed class SpawnAnimalActivity() : Activity<EcosystemActorContext>("SpawnAnimal", 0)
+{
+    protected override ActivityOutcome OnStart(EcosystemActorContext context)
+    {
+        if (context.Actor is not Spawner spawner || !context.IsEligible)
+        {
+            Reason = "Invalid or disabled spawner";
+            return ActivityOutcome.Fail;
+        }
+
+        Reason = context.World.TrySpawnAnimal(spawner);
+        return Reason is null ? ActivityOutcome.Complete : ActivityOutcome.Fail;
+    }
+
+    protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds) => ActivityOutcome.Complete;
+}

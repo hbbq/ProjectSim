@@ -14,7 +14,7 @@ The depletion scenario starts two foragers toward one apple. One takes it while 
 
 `verify.ps1` builds, runs the harness and executes Abundant ecosystem, Limited ecosystem, Apple competition and Mixed food sources for 3,000 ticks each. It writes results to `artifacts/*-result.json`. Use `-Ticks` to change the run length.
 
-Use the BQ-managed instance for viewer checks:
+Use the BQ-managed Lab instance for experimental viewer checks.
 
 ~~~powershell
 # From D:/SC/BQ
@@ -28,6 +28,14 @@ npm run test:browser
 
 The Playwright check uses installed Microsoft Edge. It exercises both experiments, the map and historical graphs, source and animal inspection, births during accelerated playback, editable world/species/resource parameters, and pausing and resetting during a Scheduled decision wait. It writes `artifacts/viewer-population.png`. Both smoke scripts leave Mixed food sources paused at tick zero and 1×. Use `PROJECTSIM_URL` for the browser check or `-BaseUrl` for the API check to override the loopback address.
 
-The API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
+The Lab API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
 
 See the [experiment results](experiment-results.md) for the observed outcomes and verification record.
+
+## Forever World
+
+The C# harness also checks cadence and global minima for spatial spawners, revalidation after stale decisions, spawn identity and bounds, persistence of both RNGs, restored movement and remaining plans, active meal reservations, reproduction cooldowns, and ticks advancing when a controller blocks, faults or times out.
+
+Use a separately initialized disposable world with independent data, a separate port, and BQ `-ConfigPath` and `-StateDirectory` for destructive tests. Check that the BQ process directly executes the published DLL, and verify autosave rotation, manual save, shutdown, restart, and refusal to start with invalid or missing saves. Check that a Lab rebuild and restart leaves the world process running. Save and restart checks should compare the durable world ID, simulated tick, counters, playback state and history timeline. Restore an older checkpoint with its later journal intact and confirm a new timeline, inherited prefix and HTTP 409 for a cursor into abandoned history. Use the disposable world to verify structured extinction and reintroduction events and rehearse upgrade preparation on a copy.
+
+Run the shared browser check with `PROJECTSIM_URL` set to the Forever World viewer. It observes world metadata, map spawners, save status, hidden Lab controls and event and metric cursor retrieval. Set `PROJECTSIM_DISPOSABLE=1` on the disposable world to exercise pause, resume, speed and manual save. See the [Forever World operations guide](forever-world.md).

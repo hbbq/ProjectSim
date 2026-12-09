@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Population Dynamics · ProjectSim</title>
+  <title>ProjectSim</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
 <body>
   <header>
-    <div><h1 id="experimentTitle">Population Dynamics</h1><p id="experimentSubtitle">ProjectSim · Experiment 002</p></div>
+    <div><h1 id="experimentTitle">ProjectSim</h1><p id="experimentSubtitle"></p></div>
     <span class="badge" id="statusBadge">Connecting…</span>
   </header>
   <main>
@@ -18,26 +18,27 @@
       <div class="panel">
         <div class="toolbar">
           <button id="runButton" class="primary" type="button">Start</button>
-          <button id="stepButton" type="button">Single step</button>
-          <button id="resetButton" type="button">Reset world</button>
+          <button id="stepButton" type="button" hidden>Single step</button>
+          <button id="resetButton" type="button" hidden>Reset world</button>
+          <button id="saveButton" type="button" hidden>Save world</button>
           <label class="speed">Speed <input id="speedInput" type="number" min="0.1" max="100" step="0.1" value="1" aria-label="Simulation speed"><span>× real time</span></label>
         </div>
         <p id="errorMessage" role="alert"></p>
         <p id="executionNote" class="hint" aria-live="polite"></p>
         <p id="limitMessage" role="status" class="warning" hidden></p>
         <div class="stats">
-          <div class="stat"><span>Simulated time</span><strong id="timeValue">0 s</strong><small id="tickValue">Tick 0</small></div>
+          <div class="stat"><span id="timeLabel">Simulated time</span><strong id="timeValue">0 s</strong><small id="tickValue">Tick 0</small></div>
           <div class="stat"><span>Living animals</span><strong id="livingValue">0</strong><small id="speciesValue"></small></div>
-          <div class="stat"><span>Births / deaths</span><strong id="vitalValue">0 / 0</strong><small id="deadValue"></small></div>
+          <div class="stat"><span id="vitalLabel">Births / deaths</span><strong id="vitalValue">0 / 0</strong><small id="deadValue"></small></div>
           <div class="stat"><span>Available food</span><strong id="foodValue">0</strong><small id="foodTypesValue"></small></div>
         </div>
-        <div class="world-wrap"><canvas id="worldCanvas" tabindex="0" aria-label="Experiment map. Click an entity or use the entity selector to inspect it."></canvas></div>
+        <div class="world-wrap"><canvas id="worldCanvas" tabindex="0" aria-label="World map. Click an entity or use the entity selector to inspect it."></canvas></div>
         <div class="legend" id="worldLegend"></div>
         <div id="animalStatus" class="animal-status" aria-label="Selected animal activity"></div>
       </div>
       <div class="charts">
         <section class="panel chart"><h2>Living population</h2><canvas id="populationChart" role="img" aria-label="Living population per species over simulated time"></canvas><div class="chart-legend" id="populationLegend"></div></section>
-        <section class="panel chart"><h2>Births and deaths</h2><canvas id="birthsDeathsChart" role="img" aria-label="Cumulative births and deaths over simulated time"></canvas><div class="chart-legend" id="birthsDeathsLegend"></div></section>
+        <section class="panel chart"><h2 id="birthsDeathsTitle">Births and deaths</h2><canvas id="birthsDeathsChart" role="img" aria-labelledby="birthsDeathsTitle"></canvas><div class="chart-legend" id="birthsDeathsLegend"></div></section>
         <section class="panel chart"><h2>Deaths by cause</h2><canvas id="causesChart" role="img" aria-label="Cumulative deaths by cause over simulated time"></canvas><div class="chart-legend" id="causesLegend"></div></section>
         <section class="panel chart"><h2>Available food</h2><canvas id="foodChart" role="img" aria-label="Available apples and berries over simulated time"></canvas><div class="chart-legend" id="foodLegend"></div></section>
         <section class="panel chart"><h2>Average satiety</h2><canvas id="satietyChart" role="img" aria-label="Average satiety of living animals per species over simulated time"></canvas><div class="chart-legend" id="satietyLegend"></div></section>
@@ -45,12 +46,25 @@
       <p class="hint" id="historyNote"></p>
     </section>
     <aside class="side">
-      <section class="panel">
-        <h2>Inspect an entity</h2>
-        <select id="entitySelect" class="selection" aria-label="Select an entity"><option value="">Select a food source or animal</option></select>
-        <div id="inspector" aria-live="polite">Click an entity on the map or choose one above.</div>
+      <section class="panel" id="worldDetails" hidden>
+        <h2>World details</h2>
+        <div class="details">
+          <span>World ID</span><strong id="worldId"></strong>
+          <span>History timeline</span><strong id="worldTimelineId"></strong>
+          <span>Application version</span><strong id="worldVersion"></strong>
+          <span>Created</span><strong id="worldCreated"></strong>
+          <span>Latest successful save</span><strong id="worldLatestSave"></strong>
+          <span>Save status</span><strong id="worldSaveStatus" role="status"></strong>
+          <span>Automatic save interval</span><strong id="worldSaveInterval"></strong>
+        </div>
+        <p id="worldSaveError" role="alert" class="save-error" hidden></p>
       </section>
       <section class="panel">
+        <h2>Inspect an entity</h2>
+        <select id="entitySelect" class="selection" aria-label="Select an entity"><option value="">Select an entity</option></select>
+        <div id="inspector" aria-live="polite">Click an entity on the map or choose one above.</div>
+      </section>
+      <section class="panel" id="experimentSetup" hidden>
         <h2>Experiment setup</h2>
         <label class="selector-label" for="experimentSelect">Experiment</label>
         <select id="experimentSelect" class="selection"><option value="PopulationDynamics">002 · Population Dynamics</option><option value="AppleWorld">001 · Apple World</option></select>
@@ -59,7 +73,16 @@
         <p class="hint setup-note">Choose a preset or edit parameters, then apply to start a paused world.</p>
         <form id="configForm"></form>
       </section>
-      <section class="panel"><h2>Recent events</h2><ol id="eventList" class="events"><li>Waiting for the world…</li></ol></section>
+      <section class="panel" id="worldHistory" hidden>
+        <h2>Recent world history</h2>
+        <ol id="worldEventList" class="events"></ol>
+        <p id="worldHistoryNote" class="hint"></p>
+        <nav class="history-links" aria-label="World history records">
+          <a id="worldEventHistoryLink" href="/api/history?category=event">World events (JSON)</a>
+          <a id="worldMetricHistoryLink" href="/api/history?category=metric">Metrics (JSON)</a>
+        </nav>
+      </section>
+      <section class="panel"><h2 id="recentEventsTitle">Recent events</h2><ol id="eventList" class="events"><li>Waiting for the world…</li></ol></section>
     </aside>
   </main>
 </body>

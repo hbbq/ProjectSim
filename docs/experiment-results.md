@@ -24,3 +24,14 @@ To reproduce the table, run each preset for 3,000 ticks with the CLI. For the pa
 - Five preset runs, the paired diet run and the example JSON configuration ran successfully.
 - Playwright in Microsoft Edge passed against the BQ-managed instance. The HTTP smoke check passed playback, pause, single-step, reset replay and invalid config handling.
 - BQ reported ProjectSim managed and ready. The viewer was left on Mixed food sources at tick zero, paused at 1×.
+
+## Forever World foundation verification
+
+A disposable BQ-managed instance of release `1.0.0-forever.2` ran at 75×. At 3,210.4 simulated seconds it had recorded 352 natural births, four spawns, 202 starvation deaths and 145 old-age deaths. Sixteen living animals remained. Species A triggered replenishment during this run. A separate disposable population drop verified that the Species B spawner reintroduced its species and that both transitions appeared as structured journal events.
+
+- The solution built with zero warnings and errors. The C# harness passed all 29 checks, including active movement and meal restoration, both RNGs, spawn revalidation and nonblocking controller timeouts.
+- Browser checks passed against Lab and the disposable Forever viewer. The Forever check exercised map spawners, save controls, timeline identity and event and metric cursor retrieval.
+- BQ checks confirmed independent process ownership during the Lab rebuild, controlled-stop saves, paused and running restore, autosave rotation and refusal to recreate missing or invalid saves. The deployed binary hash stayed unchanged across lifecycle operations.
+- The history-enabled build retained explicit metrics by simulated-time range and cursor across a normal restart. Restoring an older checkpoint forked the timeline, kept the inherited prefix and returned HTTP 409 for an abandoned cursor. Upgrade preparation on a disposable copy preserved prior journal records, added upgrade and migration events and saved a paused checkpoint.
+
+See the [Forever World operations guide](forever-world.md) for the initial world configuration and procedures.

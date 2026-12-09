@@ -4,9 +4,8 @@ import { mkdir } from 'node:fs/promises';
 
 const origin = process.env.PROJECTSIM_URL || 'http://127.0.0.1:5271';
 const api = await request.newContext({ baseURL: origin });
-const presets = await (await api.get('/api/presets')).json();
-const mixed = presets.find(preset => preset.name === 'Mixed food sources').config;
 let browser;
+let mixed;
 const errors = [];
 
 async function state() {
@@ -26,12 +25,11 @@ async function until(predicate, label) {
   throw Error('Timed out: ' + label);
 }
 
-try {
+async function testLab(page) {
+  const presets = await (await api.get('/api/presets')).json();
+  mixed = presets.find(preset => preset.name === 'Mixed food sources').config;
   await post('reset', mixed);
   await post('control', { command: 'speed', speed: 1 });
-  browser = await chromium.launch({ channel: 'msedge', headless: true });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
-  page.on('pageerror', error => errors.push(error.message));
   const select = page.locator('#entitySelect');
   const inspector = page.locator('#inspector');
   await page.goto(origin);
@@ -57,7 +55,10 @@ try {
   await page.locator('#speedInput').dispatchEvent('change');
   await until(async () => (await state()).speed === 40, 'speed multiplier');
   await page.locator('#runButton').click();
-  await until(async () => (await state()).simulatedSeconds >= 80, 'accelerated playback');
+  await until(async () => {
+    const running = await state();
+    return running.simulatedSeconds >= 80 && running.births > 0 && running.deadAnimals > 0;
+  }, 'accelerated playback with births and deaths');
   await page.locator('#runButton').click();
   await until(async () => !(await state()).isRunning, 'pause');
   const paused = await state();
@@ -111,12 +112,139 @@ try {
   await until(async () => (await state()).generation !== waiting.generation, 'reset during decision work');
   assert.ok((await state()).animals.every(item => !item.decisionPending));
   console.log('PASS Apple World, scheduled waiting, pause and reset');
+}
+
+async function history(path, params) {
+  const response = await api.get(path, { params });
+  assert.equal(response.status(), 200, await response.text());
+  return response.json();
+}
+
+async function testWorldHistory(page, world) {
+  assert.equal(await page.locator('#worldTimelineId').innerText(), world.historyTimelineId);
+  assert.match(await page.locator('#recentEventsTitle').innerText(), /diagnostics/i);
+  assert.ok(await page.locator('#worldEventList .world-event-title').count() > 0);
+  assert.match(await page.locator('#worldHistoryNote').innerText(), /simulated seconds/);
+
+  const eventsPath = await page.locator('#worldEventHistoryLink').getAttribute('href');
+  const events = await history(eventsPath, { limit: 1 });
+  assert.equal(events.timelineId, world.historyTimelineId);
+  assert.equal(events.records.length, 1);
+  const event = events.records[0];
+  assert.equal(event.category.toLowerCase(), 'event');
+  assert.equal(event.worldId, world.id);
+  const cursor = events.nextCursor;
+  assert.equal(cursor.timelineId, event.timelineId);
+  assert.equal(cursor.sequence, event.sequence);
+  const next = await history(eventsPath, { after: `${cursor.timelineId}:${cursor.sequence}`, limit: 1 });
+  assert.equal(next.timelineId, events.timelineId);
+  assert.equal(next.records.length, 1);
+  assert.ok(next.records[0].sequence > event.sequence);
+  assert.equal(next.records[0].worldId, world.id);
+
+  const metricsPath = await page.locator('#worldMetricHistoryLink').getAttribute('href');
+  const metrics = await history(metricsPath, { limit: 1 });
+  assert.equal(metrics.timelineId, events.timelineId);
+  assert.equal(metrics.records.length, 1);
+  assert.equal(metrics.records[0].category.toLowerCase(), 'metric');
+  assert.equal(metrics.records[0].worldId, world.id);
+  assert.ok(metrics.records[0].payload);
+}
+
+async function testForever(page, initial) {
+  const presetRequests = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/presets') presetRequests.push(request.url());
+  });
+  await page.goto(origin);
+  const title = page.locator('#experimentTitle');
+  await until(async () => await title.innerText() === initial.world.name, 'Forever World viewer');
+  assert.match(await page.locator('#experimentSubtitle').innerText(), /Persistent world/);
+  assert.equal(await page.locator('#worldId').innerText(), initial.world.id);
+  assert.equal(await page.locator('#worldVersion').innerText(), initial.world.applicationVersion);
+  assert.ok(Number.isFinite(Date.parse(initial.world.latestSaveAtUtc)));
+  assert.notEqual(await page.locator('#worldLatestSave').innerText(), '—');
+  assert.equal(await page.locator('#worldHistory').isVisible(), true);
+  await testWorldHistory(page, initial.world);
+  assert.equal(await page.locator('#stepButton').isVisible(), false);
+  assert.equal(await page.locator('#resetButton').isVisible(), false);
+  assert.equal(await page.locator('#experimentSetup').isVisible(), false);
+  assert.equal(await page.locator('#saveButton').isVisible(), true);
+  assert.deepEqual(presetRequests, []);
+  assert.match(await page.locator('#vitalLabel').innerText(), /Natural births \/ spawned \/ deaths/);
+
+  const spawner = initial.spawners[0];
+  assert.ok(spawner);
+  const canvas = page.locator('#worldCanvas');
+  const box = await canvas.boundingBox();
+  const scale = Math.min((box.width - 50) / initial.config.width, (box.height - 50) / initial.config.height);
+  await canvas.click({ position: {
+    x: (box.width - initial.config.width * scale) / 2 + spawner.x * scale,
+    y: (box.height - initial.config.height * scale) / 2 + spawner.y * scale
+  } });
+  const select = page.locator('#entitySelect');
+  const inspector = page.locator('#inspector');
+  assert.equal(await select.inputValue(), 'spawner:' + spawner.id);
+  assert.match(await inspector.innerText(), /Minimum living population/);
+  assert.match(await inspector.innerText(), /Spawn radius/);
+  assert.match(await inspector.innerText(), /Successful spawns/);
+  const other = initial.spawners[1];
+  await select.selectOption('spawner:' + other.id);
+  assert.match(await inspector.innerText(), new RegExp(`Spawner ${other.id}`));
+  console.log('PASS Forever World identity, event and metric history, save status, spawner map and inspector, hidden Lab controls');
+
+  if (process.env.PROJECTSIM_DISPOSABLE !== '1') return;
+  const run = page.locator('#runButton');
+  try {
+    if (!(await state()).isRunning) {
+      await run.click();
+      await until(async () => (await state()).isRunning, 'resume disposable world');
+    }
+    await run.click();
+    await until(async () => !(await state()).isRunning, 'pause disposable world');
+    const paused = await state();
+    await page.waitForTimeout(200);
+    assert.equal((await state()).tick, paused.tick);
+
+    const speed = initial.speed === 5 ? 2 : 5;
+    await page.locator('#speedInput').fill(String(speed));
+    await page.locator('#speedInput').dispatchEvent('change');
+    await until(async () => (await state()).speed === speed, 'adjust Forever World playback');
+    const [response] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/save'),
+      page.locator('#saveButton').click()
+    ]);
+    assert.equal(response.status(), 200, await response.text());
+    const saved = await response.json();
+    assert.equal(saved.world.saveStatus, 'Saved');
+    assert.ok(Date.parse(saved.world.latestSaveAtUtc) >= Date.parse(paused.world.latestSaveAtUtc));
+    const checkpoint = await state();
+    assert.equal(checkpoint.tick, paused.tick);
+
+    await run.click();
+    await until(async () => (await state()).tick > paused.tick, 'advance after resume');
+    console.log('PASS Forever World pause, playback speed, manual save and resume');
+  } finally {
+    await post('control', { command: 'speed', speed: initial.speed });
+    await post('control', { command: initial.isRunning ? 'start' : 'pause' });
+  }
+}
+
+try {
+  const initial = await state();
+  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  if (initial.mode === 'ForeverWorld') await testForever(page, initial);
+  else await testLab(page);
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
   try {
-    await post('control', { command: 'speed', speed: 1 });
-    await post('reset', mixed);
+    if (mixed) {
+      await post('control', { command: 'speed', speed: 1 });
+      await post('reset', mixed);
+    }
   } finally {
     await api.dispose();
   }
