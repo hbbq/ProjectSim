@@ -103,15 +103,32 @@ public sealed class ForagingController : IController<WorldObservation,AnimalCont
     public ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation observation,DecisionRequestInfo request,CancellationToken cancellationToken)
     {
         var animal=observation.Animals.Single(a=>a.Id==request.ActorId);
-        var hungry=animal.Satiety<animal.HungerThreshold;
-        if(animal.HasPlan && (animal.Activity!="Rest" || !hungry)) return ValueTask.FromResult(Decision<AnimalContext>.Keep());
-        if(!hungry) return ValueTask.FromResult(Decision<AnimalContext>.Replace(new WaitRequest(observation.RestDurationSeconds,"Rest")));
-        var source=observation.Sources.Where(s=>s.Food>0&&animal.CompatibleFoodTypes.Contains(s.FoodType))
-            .OrderBy(s=>animal.Position.DistanceTo(s.Position)).ThenBy(s=>s.Id).FirstOrDefault();
-        if(source is null) return ValueTask.FromResult(Decision<AnimalContext>.Replace(new WaitRequest(observation.WaitDurationSeconds)));
-        return ValueTask.FromResult(animal.Position.DistanceTo(source.Position)<=source.InteractionRange
-            ? Decision<AnimalContext>.Replace(new ConsumeFoodRequest(source.Id))
-            : Decision<AnimalContext>.Replace(new MoveToRequest(source.Position,source.InteractionRange,source.Id),new ConsumeFoodRequest(source.Id)));
+        var activity = animal.HasPlan ? animal.Activity : null;
+        if (activity == ConsumeFoodActivity.ActivityName)
+            return ValueTask.FromResult(Decision<AnimalContext>.Keep());
+
+        var hungry = animal.Satiety < animal.HungerThreshold;
+        if (!hungry && activity != "MoveTo")
+            return activity == "Rest"
+                ? ValueTask.FromResult(Decision<AnimalContext>.Keep())
+                : ReplacePlan(new WaitRequest(observation.RestDurationSeconds, "Rest"));
+
+        var position = animal.Position;
+        var source = observation.Sources.Where(s => s.Food > 0 && animal.CompatibleFoodTypes.Contains(s.FoodType))
+            .OrderBy(s => position.DistanceTo(s.Position)).ThenBy(s => s.Id).FirstOrDefault();
+        if (source is null)
+            return activity == "Wait"
+                ? ValueTask.FromResult(Decision<AnimalContext>.Keep())
+                : ReplacePlan(new WaitRequest(observation.WaitDurationSeconds));
+        if (activity == "MoveTo" && animal.TargetSourceId == source.Id)
+            return ValueTask.FromResult(Decision<AnimalContext>.Keep());
+
+        return position.DistanceTo(source.Position) <= source.InteractionRange
+            ? ReplacePlan(new ConsumeFoodRequest(source.Id))
+            : ReplacePlan(new MoveToRequest(source.Position, source.InteractionRange, source.Id), new ConsumeFoodRequest(source.Id));
+
+        static ValueTask<Decision<AnimalContext>> ReplacePlan(params ActivityRequest<AnimalContext>[] plan) =>
+            ValueTask.FromResult(Decision<AnimalContext>.Replace(plan) with { PreserveRunningActivity = ConsumeFoodActivity.ActivityName });
     }
 }
 public sealed class DelayedController(IController<WorldObservation,AnimalContext> inner,double delaySeconds) : IController<WorldObservation,AnimalContext>

@@ -8,7 +8,9 @@ dotnet run --project tests/ProjectSim.Tests
 ./scripts/verify.ps1
 ~~~
 
-The dependency-free executable test harness covers timed activities and plans, compatible food selection, reservation and abort, starvation and natural death, pending-decision cleanup, newborn timing and identity, reproduction cost, the population limit, seeded contention, all three decision timing policies, seeded variation and sampled history.
+The dependency-free executable test harness covers timed activities and plans, compatible food selection, periodic foraging decisions, reservation and abort, starvation and natural death, pending-decision cleanup, newborn timing and identity, reproduction cost, the population limit, seeded contention, all three decision timing policies, seeded variation and sampled history.
+
+The depletion scenario starts two foragers toward one apple. One takes it while the other is still moving. At the next decision the second forager stops and waits, then resumes foraging when the source replenishes. The harness also checks movement, wait and rest progress across retained decisions, retargeting to a newly available closer source, and a Scheduled replacement arriving during a meal.
 
 `verify.ps1` builds, runs the harness and executes Abundant ecosystem, Limited ecosystem, Apple competition and Mixed food sources for 3,000 ticks each. It writes results to `artifacts/*-result.json`. Use `-Ticks` to change the run length.
 

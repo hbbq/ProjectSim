@@ -34,6 +34,8 @@ Species A moves faster and reaches reproductive age sooner. It has higher energy
 
 Apple World includes Asynchronous, Scheduled and Synchronous demonstration presets. Try them at 1× to see how artificial wall-clock computation delays affect decision application, pausing and single-stepping. Ordinary foraging controllers respond immediately.
 
+Foragers reconsider food at their configured decision interval. When two animals approach the same source and one takes the last unit, the other can switch to the nearest available compatible source or wait for food to return.
+
 ## Run headlessly
 
 From `D:/SC/BQ/ProjectSim`:

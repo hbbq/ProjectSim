@@ -8,6 +8,9 @@ public sealed record DecisionSettings(DecisionTimingPolicy Policy, double Interv
 public sealed record DecisionRequestInfo(long Generation, int ActorId, long RequestId, double RequestedAt, double? ApplyAt, DecisionTimingPolicy Policy);
 public sealed record Decision<TContext>(IReadOnlyList<ActivityRequest<TContext>>? Plan)
 {
+    // Keep this activity if it is running when the result reaches its application boundary.
+    public string? PreserveRunningActivity { get; init; }
+
     public static Decision<TContext> Keep() => new((IReadOnlyList<ActivityRequest<TContext>>?)null);
     public static Decision<TContext> Replace(params ActivityRequest<TContext>[] activities) => new(Array.AsReadOnly(activities));
 }
@@ -108,7 +111,8 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
                 log($"Actor {agent.ActorId} decision failed: {agent.LastDecisionError}; retry at interval"); continue;
             }
             agent.ResultsApplied++; agent.LastAppliedAt = now;
-            if (outcome.Result.Plan is not null)
+            if (outcome.Result.Plan is not null &&
+                !(agent.Execution.Current is { Status: ActivityStatus.Running } activity && activity.Name == outcome.Result.PreserveRunningActivity))
             {
                 try { agent.Execution.Replace(outcome.Result.Plan); }
                 catch (ArgumentException ex) { agent.LastDecisionError = ex.Message; agent.Execution.Reconsider = false; log($"Actor {agent.ActorId} invalid plan: {ex.Message}"); }

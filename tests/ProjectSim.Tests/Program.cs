@@ -8,6 +8,10 @@ var tests = new (string Name, Func<Task> Run)[] {
     ("Activity terminal effects happen once", Lifecycle),
     ("Movement persists and charges actual distance", Movement),
     ("Food compatibility and nearest compatible foraging", Compatibility),
+    ("Foragers keep moving until a closer source becomes available", ForagingRetargets),
+    ("Foragers abandon a depleted target, then leave their wait when food returns", ForagingDepletion),
+    ("Foragers keep resting until hungry", ForagingRest),
+    ("A delayed foraging replacement preserves a meal started in the meantime", ForagingDelayedReplacement),
     ("Consumption reserves once and feeds on completion", Consumption),
     ("Abort refunds food within capacity", AbortConsumption),
     ("Plans advance automatically and discard failed tails", Plans),
@@ -101,6 +105,98 @@ static async Task Compatibility()
     using var omnivore = World(Config() with { Sources = [berry], Species = [Species() with { CompatibleFoodTypes = [FoodType.Apple, FoodType.Berry] }] });
     omnivore.AssignPlan(omnivore.Animals.Single().Id, new ConsumeFoodRequest(omnivore.Sources[0].Id)); await Steps(omnivore, 4);
     Near(70, omnivore.Animals.Single().Satiety); Equal(0, omnivore.Sources[0].Food);
+}
+static async Task ForagingRetargets()
+{
+    using var world = World(Config() with {
+        Sources = [Food() with { Position = new(9, 1) }, Food() with { Position = new(2, 1), InitialFood = 0, ProductionIntervalSeconds = 1.5 }],
+        Species = [Species() with { DecisionIntervalSeconds = 1 }]
+    }, automate: true);
+    var id = world.Animals.Single().Id;
+    await Steps(world, 3);
+    var state = Actor(world, id);
+    Equal(world.Sources[0].Id, state.TargetSourceId);
+    Near(1.5, state.CurrentActivity!.ElapsedSeconds);
+    Equal(2L, state.DecisionRequests);
+    await world.StepAsync();
+    state = Actor(world, id);
+    Equal(world.Sources[0].Id, state.TargetSourceId);
+    Equal(2L, state.DecisionRequests);
+    Near(5, state.X);
+    await world.StepAsync();
+    state = Actor(world, id);
+    Equal(world.Sources[1].Id, state.TargetSourceId);
+    Near(4, state.X);
+}
+static async Task ForagingDepletion()
+{
+    using var world = new EcosystemSimulation(Config() with {
+        Sources = [Food() with { Position = new(5, 1), ProductionIntervalSeconds = 4 }],
+        Species = [Species() with { InitialPopulation = 2, InitialSatiety = 60, DecisionIntervalSeconds = 1 }],
+        WaitDurationSeconds = 10
+    }, [new(3, 1), new(1, 1)]);
+    var (eater, walker) = (world.Animals[0].Id, world.Animals[1].Id);
+    await Steps(world, 2);
+    Equal(0, world.Sources[0].Food);
+    Equal("ConsumeFood", Actor(world, eater).Activity);
+    Equal(world.Sources[0].Id, Actor(world, walker).TargetSourceId);
+    Equal("MoveTo", Actor(world, walker).Activity);
+
+    await world.StepAsync();
+    var waiting = Actor(world, walker);
+    Equal("Wait", waiting.Activity);
+    Equal<int?>(null, waiting.TargetSourceId);
+    Near(3, waiting.X);
+    Near(1, Actor(world, eater).CurrentActivity!.ElapsedSeconds);
+
+    await Steps(world, 5);
+    waiting = Actor(world, walker);
+    Near(80, Actor(world, eater).Satiety);
+    Near(3, waiting.CurrentActivity!.ElapsedSeconds);
+    Near(3, waiting.X);
+    Equal(1, world.Sources[0].Food);
+    await world.StepAsync();
+    var moving = Actor(world, walker);
+    Equal("MoveTo", moving.Activity);
+    Equal(world.Sources[0].Id, moving.TargetSourceId);
+    Near(4, moving.X);
+}
+static async Task ForagingRest()
+{
+    using var world = World(Config() with {
+        Sources = [Food()], RestDurationSeconds = 10,
+        Species = [Species() with { InitialSatiety = 77, BasalEnergyPerSecond = 2, DecisionIntervalSeconds = 1 }]
+    }, automate: true);
+    var id = world.Animals.Single().Id;
+    await Steps(world, 4);
+    var state = Actor(world, id);
+    Equal("Rest", state.Activity);
+    Near(2, state.CurrentActivity!.ElapsedSeconds);
+    await world.StepAsync();
+    Equal("ConsumeFood", Actor(world, id).Activity);
+}
+static async Task ForagingDelayedReplacement()
+{
+    using var world = World(Config() with {
+        DecisionPolicy = DecisionTimingPolicy.Scheduled, DecisionLatencySeconds = 1.5,
+        Sources = [Food() with { Position = new(5, 1) }, Food() with { Position = new(2, 1), InitialFood = 0, ProductionIntervalSeconds = 2 }],
+        Species = [Species() with { DecisionIntervalSeconds = 1 }]
+    }, automate: true);
+    var id = world.Animals.Single().Id;
+    await Steps(world, 7);
+    var state = Actor(world, id);
+    Equal("ConsumeFood", state.Activity);
+    Near(2, state.DecisionRequestedAt!.Value);
+    Near(3.5, state.DecisionApplyAt!.Value);
+    await world.StepAsync();
+    state = Actor(world, id);
+    Near(3.5, state.LastDecisionAppliedAt!.Value);
+    Equal("ConsumeFood", state.Activity);
+    Equal(world.Sources[0].Id, state.TargetSourceId);
+    Near(1, state.CurrentActivity!.ElapsedSeconds);
+    Equal(0, world.Sources[0].Food);
+    await Steps(world, 2);
+    Near(70, Actor(world, id).Satiety);
 }
 static async Task Consumption()
 {

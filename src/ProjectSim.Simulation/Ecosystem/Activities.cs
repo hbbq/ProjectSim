@@ -37,8 +37,9 @@ public sealed record ConsumeFoodRequest(int SourceId) : ActivityRequest<AnimalCo
     public override string Label => $"Consume food from {SourceId}";
     public override Activity<AnimalContext> Create() => new ConsumeFoodActivity(SourceId);
 }
-public sealed class ConsumeFoodActivity(int sourceId) : Activity<AnimalContext>("ConsumeFood")
+public sealed class ConsumeFoodActivity(int sourceId) : Activity<AnimalContext>(ConsumeFoodActivity.ActivityName)
 {
+    internal const string ActivityName = "ConsumeFood";
     private FoodSource? source;
     private bool reserved;
     public override int? TargetId => sourceId;
