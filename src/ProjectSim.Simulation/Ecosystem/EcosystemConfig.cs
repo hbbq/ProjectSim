@@ -6,9 +6,9 @@ namespace ProjectSim.Ecosystem;
 [JsonConverter(typeof(JsonStringEnumConverter<ExperimentKind>))]
 public enum ExperimentKind { AppleWorld, PopulationDynamics }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodType>))]
-public enum FoodType { Apple, Berry }
+public enum FoodType { Apple, Berry, Meat }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodSourceKind>))]
-public enum FoodSourceKind { AppleTree, BerryBush }
+public enum FoodSourceKind { AppleTree, BerryBush, Carcass }
 
 public sealed record FoodSourceConfig
 {
@@ -44,6 +44,8 @@ public sealed record SpeciesDefinition
     public bool ReproductionEnabled { get; init; } = true;
     public AnimalBehaviorConfig Behavior { get; init; } = new();
     public MovementModeConfig MovementModes { get; init; } = new();
+    public PerceptionConfig Perception { get; init; } = new();
+    public PredatorConfig? Predator { get; init; }
 }
 public sealed record EcosystemConfig
 {
@@ -65,6 +67,7 @@ public sealed record EcosystemConfig
     public FoodSourceConfig[] Sources { get; init; } = [new()];
     public SpeciesDefinition[] Species { get; init; } = [new()];
     public SpawnerConfig[] Spawners { get; init; } = [];
+    public CarcassConfig? Carcass { get; init; }
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -79,9 +82,10 @@ public sealed record EcosystemConfig
         Check(Species is not null && Species.Length is >=1 and <=16 && Species.All(s=>s is not null),"Define 1..16 species.");
         Check(Spawners is not null && Spawners.Length<=500 && Spawners.All(s=>s is not null),"At most 500 spawners are supported.");
         var bounds=new WorldBounds(Width,Height);
+        Carcass?.Validate();
         foreach(var s in Sources!)
         {
-            Check(Enum.IsDefined(s.Kind)&&Enum.IsDefined(s.FoodType)&&bounds.Contains(s.Position),"Invalid food source type or position.");
+            Check(s.Kind is FoodSourceKind.AppleTree or FoodSourceKind.BerryBush && s.FoodType is FoodType.Apple or FoodType.Berry && bounds.Contains(s.Position),"Invalid plant source type or position.");
             Check(s.Capacity is >=1 and <=100000 && s.InitialFood>=0 && s.InitialFood<=s.Capacity,"Food must fit source capacity.");
             Check(In(s.ProductionIntervalSeconds,.001)&&In(s.ProductionVariationSeconds,0)&&s.ProductionVariationSeconds<s.ProductionIntervalSeconds,"Production variation must be smaller than the positive interval.");
             Check(In(s.EnergyPerUnit,0)&&In(s.ConsumptionDurationSeconds,0)&&In(s.InteractionRange,0,10000),"Invalid food energy, duration or interaction range.");
@@ -102,6 +106,13 @@ public sealed record EcosystemConfig
             s.Behavior!.Validate();
             Check(s.MovementModes is not null,"Missing movement mode settings.");
             s.MovementModes!.Validate();
+            Check(s.Perception is not null,"Missing perception settings.");
+            s.Perception!.Validate();
+            if(s.Predator is { } predator)
+            {
+                predator.Validate(s,definitions);
+                Check(Carcass is not null,"Predators require carcass settings.");
+            }
             ValidateActorSettings(DecisionSettings(s));
         }
         foreach(var spawner in Spawners!)

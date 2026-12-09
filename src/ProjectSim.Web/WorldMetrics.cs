@@ -20,6 +20,10 @@ internal static class WorldMetrics
         Add("population.deaths", statistics.Deaths);
         Add("population.deaths", statistics.StarvationDeaths, Dimension("cause", nameof(DeathCause.Starvation)));
         Add("population.deaths", statistics.OldAgeDeaths, Dimension("cause", nameof(DeathCause.OldAge)));
+        Add("population.deaths", statistics.PredationDeaths, Dimension("cause", nameof(DeathCause.Predation)));
+        Add("hunting.attacks_succeeded", statistics.SuccessfulAttacks);
+        Add("hunting.attacks_failed", statistics.FailedAttacks);
+        Add("carcass.count", statistics.CarcassCount);
         if (animals.Count > 0)
         {
             Add("animal.average_satiety", (decimal)animals.Average(animal => animal.Satiety));
@@ -40,6 +44,10 @@ internal static class WorldMetrics
                 Add("animal.behavior.socializing", behavior.Socializing, dimensions);
                 Add("animal.behavior.foraging", behavior.Foraging, dimensions);
                 Add("animal.activity.eating", behavior.Eating, dimensions);
+                Add("animal.behavior.searching", behavior.Searching, dimensions);
+                Add("animal.behavior.scavenging", behavior.Scavenging, dimensions);
+                Add("animal.behavior.hunting", behavior.Hunting, dimensions);
+                Add("animal.behavior.fleeing", behavior.Fleeing, dimensions);
             }
             if (species.Living > 0)
             {
@@ -51,8 +59,8 @@ internal static class WorldMetrics
         foreach (var food in statistics.Food)
             Add("food.available", food.Available, Dimension("foodType", food.FoodType.ToString()));
 
-        var sources = world.Sources;
-        Add("entity.count", animals.Count + sources.Count + world.Spawners.Count);
+        var sources = world.Sources.Concat(world.Carcasses).ToArray();
+        Add("entity.count", animals.Count + sources.Length + world.Spawners.Count);
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));

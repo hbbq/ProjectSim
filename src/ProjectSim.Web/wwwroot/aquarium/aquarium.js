@@ -67,7 +67,7 @@ function render(snapshot) {
   countItems(element('foodCounts'), snapshot.food.map(food => ({
     name: food.foodType === 'Apple' ? 'Apples' : food.foodType === 'Berry' ? 'Berries' : food.foodType,
     count: food.available,
-    image: `/sprites/${food.foodType === 'Berry' ? 'berry' : 'apple'}.svg`
+    image: `/sprites/${food.foodType === 'Meat' ? 'carcass' : food.foodType === 'Berry' ? 'berry' : 'apple'}.svg`
   })), foods);
   map.update(snapshot);
   hasSnapshot = true;

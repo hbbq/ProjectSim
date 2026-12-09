@@ -9,7 +9,25 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
-## Aquarium and current production
+## Predator introduction
+
+Release `1.0.0-forever.6` migrated Forever World from save format 4 to 5 on 2026-12-09. The paused cutover preserved tick 336,499 (33,649.9 simulated seconds), world ID `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. The checkpoint carried forward 17 living animals, 28 plants, both herbivore spawners, 65 apples and 53 berries. The journal prefix matched byte for byte. The pre-upgrade application and data are paired under `artifacts/forever/upgrade-predators-20261209T142157456Z/before/`.
+
+| Detection distance | Species A | Species B | Species C |
+| --- | ---: | ---: | ---: |
+| Compatible plant food | 10 m | 12 m | Disabled |
+| Same species | 8 m | 12 m | 8 m |
+| Predators | 9 m | 7 m | Disabled |
+| Living prey | Disabled | Disabled | 10 m |
+| Carcasses | Disabled | Disabled | 15 m |
+
+Species C eats meat and hunts Species A and B. It moves at a nominal 0.55 m/s, or 1.65 m/s in Run mode. Nominal basal cost is 0.025 energy/s and base movement cost is 0.04 energy/m. Run multiplies movement cost by 1.8. The existing ±8% variation applies to movement speed, basal cost and lifespan. Spawn satiety is 250 out of 300. Active food seeking starts below 150, and spontaneous wandering has four times its base relative weight below 230. Base selection weights are 90 rest and 10 wander. Rests last 120–300 simulated seconds and wander legs span 2–8 m. The decision interval is one simulated second.
+
+Species C reaches reproductive age at three simulated days, has a five-day cooldown and a nominal ten-day lifespan. Reproduction requires satiety above 260, costs 150 and gives the offspring 140. Attacks require detection and range of 1 m at the start and end of a one-second activity. An eligible completion rolls a 60% chance of success. Range loss before completion counts as a failed attack. A fresh carcass has six 90-energy meat units, decays after 3,600 simulated seconds and uses a five-second consumption activity within 1 m. All animal deaths leave carcasses in this world.
+
+Playback resumed at 5× and the population cap stayed at 60. The new spawner was entity 596. It spawned the first predator, animal 597, at tick 336,501. Upgrade events are sequences 506–508 and `FirstSpeciesSpawned` is sequence 510. The first upgraded metrics sample used the preserved deadline at tick 339,638 and recorded 66 series, including predator population, births and spawns, meat, carcasses, predation, attacks, hunting and fleeing. The sampling interval stays at 600 simulated seconds.
+
+## Aquarium and plant production
 
 Release `1.0.0-forever.5` adds [Aquarium Mode](http://127.0.0.1:5272/aquarium/). It is designed for passive fullscreen observation. The [detailed viewer](http://127.0.0.1:5272/) remains available for inspection and administration.
 
@@ -187,4 +205,18 @@ dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDi
 
 The explicit food adjustment accepts the expanded world's existing plant counts and production settings. Save format stays at 4. Preparation records `ApplicationUpgraded`, `FoodProductionChanged` and `ConfigurationChanged` on the existing timeline and writes a paused checkpoint.
 
+## Predator upgrade
+
+The predator release uses save format 5. Prepare a separate copy of the stopped, backed-up format 4 data with the published candidate. Follow the controlled upgrade sequence above, including the matched application and data backup and paused validation.
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.5 --World:IntroducePredators=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation preserves world identity, timeline, tick, simulated time, playback speed, the metrics interval and next sampling deadline. Existing animal physiology, individual variation, identities, positions, intentions, active and queued activities, reserved meals, plant placement, food stock, production deadlines, statistics and history carry across. Existing social parameters carry across. Each existing animal gains its species perception settings. Species A detects plant food at 10 m, same-species individuals at 8 m and predators at 9 m. Species B uses 12 m, 12 m and 7 m respectively.
+
+The migration appends Species C and one enabled spawner at (56, 40), radius 4 m, minimum living population one, decision interval 30 simulated seconds. The new spawner receives a new entity identity and asynchronous scheduling. Preparation adds zero living predators. Its first ordinary spawn is recorded as `FirstSpeciesSpawned` with the animal and spawner identities. The persisted spawn counter keeps that first-spawn event unique across save and restore. Ordinary attacks and individual deaths contribute to metrics and runtime diagnostics.
+
+Preparation records `ApplicationUpgraded`, `ContentIntroduced` and `SaveMigrated` at the preserved boundary and writes a paused format 5 primary save. Validate world identity, tick, existing entities, activities, resources and statistics against the pre-upgrade checkpoint. Confirm the new spawner has zero spawns and no living Species C before resuming at the prior speed. Normal startup requires the candidate application version and format 5. The archived prior binary remains paired with its format 4 backup for rollback.
 For rollback, pause and stop the upgraded instance with authorization. Preserve its app and data as a pair for diagnosis. Restore the previous application and its matched pre-upgrade checkpoint together. Preserve journal files from before and after the upgrade, and keep the latest complete copy of each compatible append-only segment. If a future upgrade changes the journal schema, use its designated rollback copy and retain the other history separately. Validate with the restored binary and start through BQ. Inspect the restored world while paused and resume after approval. Keep the only copy of each world save away from any incompatible binary.

@@ -50,6 +50,8 @@ async function testLab(page) {
   assert.match(await inspector.innerText(), /Behavior time remaining/);
   assert.match(await inspector.innerText(), /Social neighbors/);
   assert.match(await inspector.innerText(), /Social center/);
+  assert.match(await inspector.innerText(), /Plant food detection/);
+  assert.match(await inspector.innerText(), /Detected entities/);
   assert.match(await page.locator('#animalStatus').innerText(), /Behavior.*Activity/s);
 
   await page.locator('#stepButton').click();
@@ -273,13 +275,97 @@ async function testForever(page, initial) {
   }
 }
 
+async function testPredatorPresentation(browser, initial) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const prototype = initial.animals.find(animal => animal.isAlive);
+  assert.ok(prototype);
+  const preyId = 900001;
+  const predatorId = 900002;
+  const carcassId = 900003;
+  const perception = { plantFood: 0, sameSpecies: 8, predators: 0, prey: 10, carcasses: 15 };
+  const predator = { ...prototype, id: predatorId, species: 'Species C', x: 20, y: 15,
+    satiety: 100, maxSatiety: 300, hungerThreshold: 150, compatibleFoodTypes: ['Meat'],
+    behavior: 'Hunt', behaviorTargetId: preyId, behaviorDestination: { x: 23, y: 15 },
+    activity: 'MoveTo', hasPlan: true, targetSourceId: preyId, socialNeighbors: [], socialCenter: null,
+    perception, detectedEntities: [{ id: preyId, kind: 'Prey' }, { id: carcassId, kind: 'Carcass' }],
+    currentActivity: { name: 'MoveTo', status: 'Running', elapsedSeconds: 2, durationSeconds: null,
+      progress: .2, targetId: preyId, destination: { x: 23, y: 15 }, movementMode: 'Run', effectiveMovementSpeed: 1.65 }
+  };
+  const prey = { ...prototype, id: preyId, x: 23, y: 15, behavior: 'Flee', behaviorDestination: { x: 27, y: 15 } };
+  const carcass = { ...initial.sources[0], id: carcassId, kind: 'Carcass', foodType: 'Meat', x: 13, y: 9,
+    food: 6, capacity: 8, nextProductionAt: null, expiresAt: initial.simulatedSeconds + 300 };
+  const snapshot = { ...initial, isRunning: false, executionState: 'Paused',
+    config: { ...initial.config, species: [...initial.config.species.filter(species => species.name !== 'Species C'),
+      { ...initial.config.species[0], name: 'Species C', perception,
+        predator: { preySpecies: ['Species A', 'Species B'], increasedWanderingThreshold: 230, attackRange: 1, attackDurationSeconds: .5, attackSuccessProbability: .6 } }],
+      carcass: { meatUnits: 8, decaySeconds: 86400, energyPerUnit: 60, consumptionDurationSeconds: 8, interactionRange: 1 } },
+    sources: [...initial.sources, carcass], animals: [predator, prey] };
+  await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
+  await page.goto(origin);
+  await page.locator('#entitySelect option[value="animal:900002"]').waitFor({ state: 'attached' });
+  if (initial.mode !== 'ForeverWorld') {
+    const index = snapshot.config.species.findIndex(species => species.name === 'Species C');
+    assert.equal(await page.locator(`[name="species.${index}.perception.prey"]`).inputValue(), '10');
+    assert.equal(await page.locator(`[name="species.${index}.predator.attackSuccessProbability"]`).inputValue(), '0.6');
+    assert.equal(await page.locator('[name="carcass.meatUnits"]').inputValue(), '8');
+  }
+  await page.locator('#entitySelect').selectOption('animal:' + predatorId);
+  const inspector = page.locator('#inspector');
+  assert.match(await inspector.innerText(), /Prey target\s+900001/);
+  assert.match(await inspector.innerText(), /Living prey detection\s+10.0 m/);
+  assert.match(await inspector.innerText(), /Detected entities\s+Prey 900001, Carcass 900003/);
+  assert.match(await inspector.innerText(), /Movement mode\s+Run/);
+  await page.locator('#entitySelect').selectOption('source:' + carcassId);
+  assert.match(await inspector.innerText(), /Carcass 900003/);
+  assert.match(await inspector.innerText(), /Available meat\s+6 \/ 8/);
+  assert.match(await inspector.innerText(), /Decay remaining/);
+  assert.doesNotMatch(await inspector.innerText(), /Next production/);
+  const rendered = await page.evaluate(async snapshot => {
+    const { WorldMap, sourceSprite, speciesSprite } = await import('/world-map.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:900px;height:600px';
+    document.body.append(canvas);
+    const map = new WorldMap(canvas, { aquarium: true });
+    const sprites = [];
+    const labels = [];
+    let thoughts = [];
+    map.sprite = key => sprites.push(key);
+    map.drawThoughts = candidates => { thoughts = candidates.map(candidate => candidate.kind); };
+    const fillText = map.ctx.fillText.bind(map.ctx);
+    map.ctx.fillText = (text, ...args) => { labels.push(text); fillText(text, ...args); };
+    const animals = [...snapshot.animals,
+      { ...snapshot.animals[0], id: 900004, x: 6, y: 6, behavior: 'SearchForFood' },
+      { ...snapshot.animals[0], id: 900005, x: 10, y: 10, behavior: 'Scavenge', targetSourceId: 900003 },
+      { ...snapshot.animals[0], id: 900006, x: 15, y: 4, behavior: 'Wander' },
+      { ...snapshot.animals[0], id: 900007, x: 18, y: 4, behavior: 'Socialize' }];
+    map.update({ ...snapshot, animals });
+    map.draw(performance.now());
+    map.disconnect();
+    canvas.remove();
+    return { predatorSprite: speciesSprite('Species C'), carcassSprite: sourceSprite('Carcass'),
+      sprites, thoughts, labels };
+  }, snapshot);
+  assert.equal(rendered.predatorSprite, 'c');
+  assert.equal(rendered.carcassSprite, 'carcass');
+  assert.ok(rendered.sprites.includes('c') && rendered.sprites.includes('carcass'));
+  assert.ok(rendered.labels.includes('6'));
+  assert.deepEqual(rendered.thoughts, ['Hunt', 'Flee', 'Hungry', 'Meat']);
+  await page.locator('#entitySelect').selectOption('animal:' + predatorId);
+  await page.evaluate(() => document.fonts.ready);
+  await mkdir('artifacts', { recursive: true });
+  await page.screenshot({ path: 'artifacts/viewer-predators.png', fullPage: true });
+  await page.close();
+  console.log('PASS predator and carcass sprites, meat quantity, hunting/fleeing/search thoughts and perception inspection');
+}
+
 async function testAquarium(browser, initial) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   page.on('pageerror', error => errors.push(error.message));
   const aquarium = await (await api.get('/api/aquarium')).json();
   assert.equal(aquarium.name, initial.world?.name ?? (initial.config.experiment === 'AppleWorld' ? 'Apple World' : 'Population Dynamics'));
   assert.equal(aquarium.config.width, initial.config.width);
-  assert.ok(aquarium.animals.every(animal => !('currentActivity' in animal)));
+  assert.ok(aquarium.animals.every(animal => !('currentActivity' in animal) && !('perception' in animal) && !('detectedEntities' in animal) && !('behaviorTargetId' in animal)));
   assert.equal(aquarium.history, undefined);
   const apiMethods = [];
   page.on('request', request => {
@@ -376,6 +462,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   page.on('pageerror', error => errors.push(error.message));
   await testAquarium(browser, initial);
+  await testPredatorPresentation(browser, initial);
   if (initial.mode === 'ForeverWorld') await testForever(page, initial);
   else await testLab(page);
   assert.deepEqual(errors, []);

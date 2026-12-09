@@ -10,6 +10,7 @@ public static class ExperimentPresets
     internal static readonly SpeciesDefinition SpeciesB=new()
     {
         Name="Species B",MovementSpeed=1.8,BasalEnergyPerSecond=.35,MovementEnergyPerMeter=.08,
+        Perception=new() { PlantFood=12,SameSpecies=12,Predators=7 },
         MaxSatiety=140,InitialSatiety=110,HungerThreshold=115,CompatibleFoodTypes=[FoodType.Apple,FoodType.Berry],
         MinimumReproductiveAgeSeconds=45,ReproductionCooldownSeconds=55,ReproductionSatietyThreshold=100,
         ReproductionEnergyCost=45,OffspringInitialSatiety=40,MaximumLifespanSeconds=300,DecisionIntervalSeconds=1.5
@@ -42,7 +43,17 @@ public static class ExperimentPresets
         }),
         new ExperimentPreset("Asynchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Asynchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
         new ExperimentPreset("Scheduled demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Scheduled,DemoDecisionDelaySeconds=3,DecisionLatencySeconds=1,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
-        new ExperimentPreset("Synchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Synchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]})
+        new ExperimentPreset("Synchronous demonstration",new EcosystemConfig {Experiment=ExperimentKind.AppleWorld,DecisionPolicy=DecisionTimingPolicy.Synchronous,DemoDecisionDelaySeconds=2,Sources=Sources(5,0,4),Species=[SpeciesA with {InitialPopulation=3,ReproductionEnabled=false}]}),
+        new ExperimentPreset("Predators and perception",Population(Sources(6,4,30,4)) with
+        {
+            Width=64,Height=48,Carcass=new(),
+            Species=[SpeciesA with { MovementSpeed=.62,BasalEnergyPerSecond=.105,MaximumLifespanSeconds=172800,
+                MinimumReproductiveAgeSeconds=64800,ReproductionCooldownSeconds=115200,Behavior=ForeverWorldPreset.BehaviorFor("Species A") },
+                SpeciesB with { MovementSpeed=.4,BasalEnergyPerSecond=.075,MaximumLifespanSeconds=259200,
+                    MinimumReproductiveAgeSeconds=97200,ReproductionCooldownSeconds=172800,Behavior=ForeverWorldPreset.BehaviorFor("Species B") },
+                PredatorSettings.SpeciesC with { InitialPopulation=1,InitialSatiety=140 }],
+            Spawners=[new() { Species="Species C",Position=new(56,40),SpawnRadius=4,MinimumPopulation=1,DecisionIntervalSeconds=30 }]
+        })
     });
     public static ExperimentPreset Default => All[3];
 }

@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## Predators and perception
+
+The seed 42 Lab preset ran for 6,000 Synchronous ticks, or 600 simulated seconds. It finished with 3 Species A, 5 Species B and 1 Species C. Four animals starved, leaving four carcasses with 23 of their initial 24 meat units available. The run counted 137 failed attacks and zero predation deaths. The focused attack tests separately exercised successful attacks, misses and prey leaving attack range. A second run on the Lab service used Asynchronous decisions. At 139.9 simulated seconds the predator was hunting, three herbivores were fleeing and three were searching for food. These runs exercise the mechanics over short windows.
+
+The build completed with zero warnings and errors, and all 44 semantic checks passed. The Lab API and browser checks passed. The Forever World browser check verified the deployed viewers, paused upgrade records and history retrieval. A disposable migration preserved all existing checkpoint fields and journal records through its cutover, then saved and restored after the first ordinary predator spawn. Live deployment preserved its original ID, tick and timeline and resumed at 5×. See the [Forever World operations log](forever-world.md#predator-introduction).
+
+## Earlier ecosystem runs
+
 All runs below started with six animals of each species. They used seed 42, Synchronous decisions and 3,000 ticks of 0.1 simulated seconds. Peaks are from samples taken every simulated second. The living population limit of 300 was never reached in these runs.
 
 | Preset | Peak living | Final living A / B | Births A / B | Deaths A / B | Starvation / old age | Final apples / berries |

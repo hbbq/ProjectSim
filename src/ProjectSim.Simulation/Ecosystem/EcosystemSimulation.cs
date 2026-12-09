@@ -9,6 +9,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     private readonly DeterministicRandom random;
     private readonly DeterministicRandom executionRandom;
     private readonly List<FoodSource> sources=[];
+    private readonly List<FoodSource> carcasses=[];
     private readonly List<Animal> animals=[];
     private readonly Dictionary<int,Animal> animalById=[];
     private readonly List<Spawner> spawners=[];
@@ -22,7 +23,8 @@ public sealed partial class EcosystemSimulation : ISimulation
     private readonly Dictionary<string,long> spawned=[];
     private readonly DecisionCoordinator<WorldObservation,EcosystemActorContext> decisions;
     private readonly IReadOnlyDictionary<string, AnimalBehaviorConfig> behaviorBySpecies;
-    private int nextEntityId,starvationDeaths,oldAgeDeaths;
+    private int nextEntityId,starvationDeaths,oldAgeDeaths,predationDeaths;
+    private long successfulAttacks,failedAttacks;
     private double nextHistoryAt;
     private bool disposed;
     public long Generation { get; } = Interlocked.Increment(ref nextGeneration);
@@ -30,15 +32,16 @@ public sealed partial class EcosystemSimulation : ISimulation
     public SimulationClock Clock { get; }
     public WorldBounds Bounds { get; }
     public IReadOnlyList<FoodSource> Sources => sources.AsReadOnly();
+    public IReadOnlyList<FoodSource> Carcasses => carcasses.AsReadOnly();
     public IReadOnlyList<Animal> Animals => animals.AsReadOnly();
     public IReadOnlyList<Spawner> Spawners => spawners.AsReadOnly();
     public IReadOnlyList<HistorySample> History => history.AsReadOnly();
     public IReadOnlyList<SimulationEvent> Events => events.AsReadOnly();
     public int LivingAnimals => animals.Count;
-    public int DeadAnimals => starvationDeaths+oldAgeDeaths;
+    public int DeadAnimals => starvationDeaths+oldAgeDeaths+predationDeaths;
     public int TotalBirths => births.Values.Sum();
     public long TotalSpawned => spawned.Values.Sum();
-    public int TotalFood => sources.Sum(s=>s.Food);
+    public int TotalFood => VisibleSources().Sum(s=>s.Food);
     public bool PopulationLimitReached { get; private set; }
     public long PopulationLimitBlocks { get; private set; }
     public bool IsWaitingForDecisions => decisions.IsWaiting;
@@ -50,17 +53,22 @@ public sealed partial class EcosystemSimulation : ISimulation
                 living.Count(a => a.Behavior.Kind == AnimalBehavior.Wander),
                 living.Count(a => a.Behavior.Kind == AnimalBehavior.Socialize),
                 living.Count(a => a.Behavior.Kind == AnimalBehavior.Forage),
-                living.Count(a => Eating(Actor(a.Id).Execution)));
+                living.Count(a => Eating(Actor(a.Id).Execution)),
+                living.Count(a => a.Behavior.Kind == AnimalBehavior.SearchForFood),
+                living.Count(a => a.Behavior.Kind == AnimalBehavior.Scavenge),
+                living.Count(a => a.Behavior.Kind == AnimalBehavior.Hunt),
+                living.Count(a => a.Behavior.Kind == AnimalBehavior.Flee));
             return new SpeciesStatistics(s.Name,living.Length,births[s.Name],deaths[s.Name],living.Length==0?0:living.Average(a=>a.Satiety),spawned[s.Name],behavior);
         }).ToArray()),
-        Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,sources.Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned);
+        Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
+        predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks);
 
     public EcosystemSimulation(EcosystemConfig config,IReadOnlyList<Position>? animalPositions=null) : this(config,true,animalPositions) { }
 
     private EcosystemSimulation(EcosystemConfig config,bool initialize,IReadOnlyList<Position>? animalPositions=null)
     {
         config.Validate();
-        Config=config with { Sources=config.Sources.ToArray(),Species=config.Species.Select(s=>s with {CompatibleFoodTypes=s.CompatibleFoodTypes.ToArray()}).ToArray(),Spawners=config.Spawners.ToArray() };
+        Config=config with { Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray() };
         behaviorBySpecies = new System.Collections.ObjectModel.ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             Config.Species.ToDictionary(s => s.Name, s => s.Behavior, StringComparer.Ordinal));
         Clock=new(config.TickSeconds); Bounds=new(config.Width,config.Height);
@@ -141,19 +149,21 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort(reason); actor.Execution.Reconsider=true;
         if (animalById.TryGetValue(actorId, out var animal)) animal.Behavior = AnimalBehaviorState.None;
+        RemoveSpentCarcasses();
     }
     public void RemoveAnimal(int actorId)
     {
         if(!animalById.TryGetValue(actorId,out var animal)) throw new ArgumentException($"No active animal {actorId}.");
         var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort("Actor removed");
         agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animal); animalById.Remove(actorId);
+        RemoveSpentCarcasses();
     }
-    private AnimalState AnimalSnapshot(Animal a)
+    private AnimalState AnimalSnapshot(Animal a, IReadOnlyList<DetectedEntity>? detected = null)
     {
         var agent=Actor(a.Id); var activity=agent.Execution.Current; var request=agent.LastRequest;
         var behavior = a.Behavior;
         var behaviorDestination = behavior.Kind == AnimalBehavior.Forage
-            ? (activity is MoveToActivity { Status: ActivityStatus.Running } move ? (Position)move.Destination : null)
+            ? (activity is MoveToActivity { Status: ActivityStatus.Running } move ? move.Destination as Position? : null)
             : behavior.Destination;
         var current=activity is null?null:new ActivityState(activity.Name,activity.Status.ToString(),activity.ElapsedSeconds,activity.DurationSeconds,activity.Progress,activity.TargetId,activity.Destination is Position destination?destination:null,activity.Reason,
             activity is MoveToActivity { Status: ActivityStatus.Running } moving ? moving.Mode : null,
@@ -164,7 +174,8 @@ public sealed partial class EcosystemSimulation : ISimulation
             agent.Execution.Status.ToString(),agent.Execution.HasPlan,Array.AsReadOnly(agent.Execution.Remaining.ToArray()),agent.DecisionPending,agent.ResultReady,agent.Settings.Policy,
             request?.RequestId,request?.RequestedAt,request?.ApplyAt,agent.LastAppliedAt,agent.ComputationMilliseconds,agent.RequestsIssued,agent.ResultsApplied,agent.LastDecisionError,a.Origin,
             behavior.Kind, behavior.ExpiresAt is double expires ? Math.Max(0, expires - Clock.SimulatedSeconds) : null,
-            behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt);
+            behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt,
+            a.Species.Perception, detected, behavior.TargetId);
     }
     public WorldObservation Observe() => Observe(includeDead: true);
     public WorldObservation ObserveLiving() => Observe(includeDead: false);
@@ -209,15 +220,18 @@ public sealed partial class EcosystemSimulation : ISimulation
     }
 
     private WorldObservation Observe(bool includeDead) => new(
-        Array.AsReadOnly(sources.Select(s=>new FoodSourceState(s.Id,s.Config.Kind,s.FoodType,s.Position.X,s.Position.Y,s.Food,s.Capacity,s.NextProductionAt,s.Config.EnergyPerUnit,s.Config.ConsumptionDurationSeconds,s.Config.InteractionRange)).ToArray()),
+        Array.AsReadOnly(VisibleSources().Select(SourceSnapshot).ToArray()),
         Array.AsReadOnly(includeDead
-            ? deadHistory.Concat(animals.Select(AnimalSnapshot)).OrderBy(a=>a.Id).ToArray()
-            : animals.Select(AnimalSnapshot).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed);
+            ? deadHistory.Concat(animals.Select(InspectAnimal)).OrderBy(a=>a.Id).ToArray()
+            : animals.Select(a => AnimalSnapshot(a)).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed);
 
     public bool TryStep()
     {
         ObjectDisposedException.ThrowIf(disposed,this);
-        decisions.PrepareBoundary(agents,Observe(includeDead: false),Clock.SimulatedSeconds,Clock.TickSeconds);
+        WorldObservation? spawnerObservation = null;
+        decisions.PrepareBoundary(agents, id => animalById.TryGetValue(id, out var animal)
+            ? ObserveForAnimal(animal.Id)
+            : spawnerObservation ??= Observe(includeDead: false), Clock.SimulatedSeconds, Clock.TickSeconds);
         if(!decisions.ApplyBoundary(agents,Clock.SimulatedSeconds)) return false;
         // Draw only after a boundary is ready, so wall-clock waiting cannot change the permutation.
         var order=agents.ToArray();
@@ -229,6 +243,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         var parents=new List<Animal>();
         foreach(var actor in order)
         {
+            if (!actorById.ContainsKey(actor.ActorId)) continue;
             if(!animalById.TryGetValue(actor.ActorId,out var animal))
             {
                 actor.Execution.Tick(Clock.TickSeconds);
@@ -248,6 +263,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         // Births are committed after every pre-existing actor's update. Newborns first execute next tick.
         foreach(var parent in parents)
         {
+            if (!parent.IsAlive) continue;
             if(LivingAnimals>=Config.PopulationLimit)
             {
                 PopulationLimitBlocks++; continue;
@@ -261,6 +277,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             if(!parent.IsAlive) HandleDeath(parent);
             NotePopulationLimit();
         }
+        RemoveSpentCarcasses();
         if(Clock.SimulatedSeconds+1e-9>=nextHistoryAt) RecordHistory();
         return true;
     }
@@ -272,7 +289,13 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         var actor=Actor(animal.Id); actor.Execution.Abort($"Actor died of {animal.DeathCause}"); decisions.Cancel(actor);
         deaths[animal.Species.Name]++;
-        if(animal.DeathCause==DeathCause.Starvation) starvationDeaths++; else oldAgeDeaths++;
+        switch (animal.DeathCause)
+        {
+            case DeathCause.Starvation: starvationDeaths++; break;
+            case DeathCause.OldAge: oldAgeDeaths++; break;
+            case DeathCause.Predation: predationDeaths++; break;
+        }
+        if (Config.Carcass is not null) AddCarcass(animal.Position);
         animal.Behavior = AnimalBehaviorState.None;
         deadHistory.Add(AnimalSnapshot(animal)); if(deadHistory.Count>1000) deadHistory.RemoveAt(0);
         Log($"Animal {animal.Id} ({animal.Species.Name}) died of {animal.DeathCause} at age {animal.AgeSeconds:F1}s.");

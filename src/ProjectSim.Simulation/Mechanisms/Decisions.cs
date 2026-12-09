@@ -62,7 +62,7 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
     private readonly SemaphoreSlim? offloadSlots = offloadAsynchronousControllers ? new(OffloadedComputationLimit) : null;
     private bool disposed;
     public bool IsWaiting { get; private set; }
-    public void PrepareBoundary(IReadOnlyList<DecisionAgent<TObservation,TContext>> agents, TObservation observation, double now, double tickSeconds)
+    public void PrepareBoundary(IReadOnlyList<DecisionAgent<TObservation,TContext>> agents, Func<int,TObservation> observe, double now, double tickSeconds)
     {
         if (disposed) return;
         foreach (var agent in agents)
@@ -82,6 +82,7 @@ public sealed class DecisionCoordinator<TObservation, TContext>(long generation,
             {
                 var controller = agent.Controller;
                 var token = cancellation.Token;
+                var observation = observe(agent.ActorId);
                 if (offloadSlots is { } slots && settings.Policy == DecisionTimingPolicy.Asynchronous)
                 {
                     if (slots.Wait(0))

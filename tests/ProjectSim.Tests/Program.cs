@@ -5,6 +5,14 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Animal observations respect perception and hungry animals search", PredatorTests.PerceptionAndSearch),
+    ("Predator hunger gates hunting and carcasses take priority", PredatorTests.HungerAndScavengingPriority),
+    ("Pursuit follows moving prey and stops after detection loss", PredatorTests.PursuitAndLoss),
+    ("Attack boundaries and outcomes survive restore", PredatorTests.AttackOutcomesAndRestore),
+    ("Fleeing interrupts meals and compensates reservations", PredatorTests.FleeInterruptsMeal),
+    ("Carcass meals, compensation and decay survive restore", PredatorTests.CarcassReservationsAndDecay),
+    ("Predator spawner introduces an asynchronous animal", PredatorTests.PredatorSpawner),
+    ("Predator migration preserves existing entities, physiology and plans", PredatorTests.IntroductionPreservesExistingState),
     ("Activity terminal effects happen once", Lifecycle),
     ("Movement persists and charges actual distance", Movement),
     ("Movement modes apply speed and actual-distance energy multipliers", MovementModeTests.DistanceAndEnergy),
@@ -12,7 +20,7 @@ var tests = new (string Name, Func<Task> Run)[] {
     ("Movement modes and activity progress survive checkpoints", MovementModeTests.Checkpoint),
     ("Food compatibility and nearest compatible foraging", Compatibility),
     ("Foragers keep moving until a closer source becomes available", ForagingRetargets),
-    ("Foragers abandon a depleted target, then leave their wait when food returns", ForagingDepletion),
+    ("Foragers search after depletion and retarget detected food when it returns", ForagingDepletion),
     ("Foragers keep resting until hungry", ForagingRest),
     ("A delayed foraging replacement preserves a meal started in the meantime", ForagingDelayedReplacement),
     ("Seeded weighted selections and bounded wander destinations", BehaviorTests.SelectionAndWander),
@@ -144,7 +152,7 @@ static async Task ForagingDepletion()
 {
     using var world = new EcosystemSimulation(Config() with {
         Sources = [Food() with { Position = new(5, 1), ProductionIntervalSeconds = 4 }],
-        Species = [Species() with { InitialPopulation = 2, InitialSatiety = 60, DecisionIntervalSeconds = 1 }],
+        Species = [Species() with { InitialPopulation = 2, InitialSatiety = 60, DecisionIntervalSeconds = 1, Perception = new() { PlantFood = 40 } }],
         WaitDurationSeconds = 10
     }, [new(3, 1), new(1, 1)]);
     var (eater, walker) = (world.Animals[0].Id, world.Animals[1].Id);
@@ -155,23 +163,21 @@ static async Task ForagingDepletion()
     Equal("MoveTo", Actor(world, walker).Activity);
 
     await world.StepAsync();
-    var waiting = Actor(world, walker);
-    Equal("Wait", waiting.Activity);
-    Equal<int?>(null, waiting.TargetSourceId);
-    Near(3, waiting.X);
+    var searching = Actor(world, walker);
+    Equal("MoveTo", searching.Activity);
+    Equal(AnimalBehavior.SearchForFood, searching.Behavior);
+    Equal<int?>(null, searching.TargetSourceId);
+    Check(searching.Position != new Position(3, 1), "Depleted-food search should move");
     Near(1, Actor(world, eater).CurrentActivity!.ElapsedSeconds);
 
     await Steps(world, 5);
-    waiting = Actor(world, walker);
     Near(80, Actor(world, eater).Satiety);
-    Near(3, waiting.CurrentActivity!.ElapsedSeconds);
-    Near(3, waiting.X);
     Equal(1, world.Sources[0].Food);
-    await world.StepAsync();
+    for (var step = 0; step < 4 && Actor(world, walker).Behavior == AnimalBehavior.SearchForFood; step++) await world.StepAsync();
     var moving = Actor(world, walker);
-    Equal("MoveTo", moving.Activity);
+    Equal(AnimalBehavior.Forage, moving.Behavior);
     Equal(world.Sources[0].Id, moving.TargetSourceId);
-    Near(4, moving.X);
+    Check(moving.Activity is "MoveTo" or "ConsumeFood", "Detected replenished food should replace search");
 }
 static async Task ForagingRest()
 {

@@ -37,7 +37,8 @@ try
                     builder.Configuration["World:PreviousVersion"] ?? throw new ArgumentException("Specify --World:PreviousVersion."),
                     builder.Configuration["World:Migration"],
                     builder.Configuration.GetValue("World:ExpandWorld", false),
-                    builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval);
+                    builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval,
+                    builder.Configuration.GetValue("World:IntroducePredators", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -78,7 +79,7 @@ try
                 from is double fromValue && (!double.IsFinite(fromValue) || fromValue < 0) ||
                 to is double toValue && (!double.IsFinite(toValue) || toValue < 0) ||
                 from > to || limit is < 1 or > 1000)
-                return Results.BadRequest(new { error = "Use category event or metric, nonnegative simulated times, and a limit of 1–1000." });
+                return Results.BadRequest(new { error = "Use category event or metric, nonnegative simulated times, and a limit of 1ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ1000." });
             HistoryCursor? cursor = null;
             if (after is not null)
             {
@@ -145,6 +146,7 @@ internal sealed class ExperimentHost : IDisposable
     private long droppedHistory;
     private IReadOnlyDictionary<string, int>? previousPopulations;
     private long populationChanges;
+    private long predatorSpawns;
     private DateTimeOffset? latestSaveAtUtc;
     private string? saveError;
     private bool saving;
@@ -177,6 +179,7 @@ internal sealed class ExperimentHost : IDisposable
         recentHistory.AddRange(timeline.RecentEvents(100));
         previousPopulations = WorldMetrics.LivingPopulations(session.Simulation);
         populationChanges = PopulationChanges(session.Simulation);
+        predatorSpawns = PredatorSpawns(session.Simulation);
         if (timeline.TimelineId != restored.HistoryCursor.TimelineId)
             RecordHistory("event", "TimelineForked", new { parent = restored.HistoryCursor },
                 "Continued from an older saved boundary.");
@@ -217,7 +220,8 @@ internal sealed class ExperimentHost : IDisposable
                 spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
                 animals = observation.Animals.Select(a => new
                 {
-                    a.Id, a.Species, a.X, a.Y, a.Behavior, a.TargetSourceId,
+                    a.Id, a.Species, a.X, a.Y, a.Behavior,
+                    targetSourceId = a.Behavior == AnimalBehavior.Hunt ? null : a.TargetSourceId,
                     hungry = a.Satiety < a.HungerThreshold,
                     eating = a.CurrentActivity is { Name: "ConsumeFood", Status: "Running" }
                 }).ToArray()
@@ -246,6 +250,7 @@ internal sealed class ExperimentHost : IDisposable
             world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.Animals,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
+            statistics.PredationDeaths, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,
             world.PopulationLimitReached, world.PopulationLimitBlocks, History = world.History.Count == 0 ? new[] { statistics } : world.History.ToArray(), Events = world.Events.ToArray()
         };
     }
@@ -298,8 +303,21 @@ internal sealed class ExperimentHost : IDisposable
 
     private static long PopulationChanges(EcosystemSimulation world) => (long)world.TotalBirths + world.DeadAnimals + world.TotalSpawned;
 
+    private static long PredatorSpawns(EcosystemSimulation world) =>
+        world.Spawners.Where(s => s.Config.Species == "Species C").Sum(s => s.TotalSpawned);
+
     private void RecordTickHistory(EcosystemSimulation world)
     {
+        var currentPredatorSpawns = PredatorSpawns(world);
+        if (predatorSpawns == 0 && currentPredatorSpawns > 0)
+        {
+            var predator = world.Animals.FirstOrDefault(a => a.Species.Name == "Species C" && a.Origin == AnimalOrigin.Spawned);
+            var spawner = world.Spawners.First(s => s.Config.Species == "Species C" && s.TotalSpawned > 0);
+            RecordHistory("event", "FirstSpeciesSpawned",
+                new { species = "Species C", animalId = predator?.Id, spawnerId = spawner.Id, spawned = currentPredatorSpawns },
+                "The first Species C animal appeared through its ordinary population spawner.", force: true);
+        }
+        predatorSpawns = currentPredatorSpawns;
         var currentChanges = PopulationChanges(world);
         if (currentChanges != populationChanges)
         {

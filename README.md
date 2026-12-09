@@ -1,14 +1,14 @@
 # ProjectSim
 
-ProjectSim is a small .NET simulation sandbox. The same viewer and command-line runner support **Experiment 001 · Apple World**, a foraging and decision-timing demonstration, and **Experiment 002 · Population Dynamics**, a two-species ecosystem with renewable food, reproduction, starvation and aging. Both share the animal controller for foraging, rest, wandering and same-species social attraction.
+ProjectSim is a small .NET simulation sandbox. The same viewer and command-line runner support **Experiment 001 · Apple World**, a foraging and decision-timing demonstration, and **Experiment 002 · Population Dynamics**, an ecosystem with renewable food, reproduction, limited perception and predation. Both share the animal controller for searching for food, resting, wandering, socializing, hunting, scavenging and fleeing.
 
 ## Environments
 
-[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 64 × 48 m world has 16 apple trees and 12 berry bushes. The deployed ecology spaces meals by minutes and lifespans by days. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 64 × 48 m world has 16 apple trees, 12 berry bushes and three species with population spawners. The deployed ecology spaces meals by minutes and lifespans by days. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
 ## Aquarium Mode
 
-Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows living animals, spawners and the exact available count on each plant, including zero. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles show targeted food or generic hunger during foraging and a subtle Zz during rest. They can be turned off from the top bar.
+Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows living animals, spawners and the exact available count on each plant and carcass, including zero. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, scavenging, hunting, fleeing and resting. They can be turned off from the top bar.
 
 Both viewers share original local sprites and client-side position interpolation. Use the detailed viewer to inspect entities, activities, charts and history. Forever World's 16 apple trees produce at intervals of 256 ± 43 simulated seconds and its 12 berry bushes at 245 ± 37 simulated seconds. Persistent metrics are sampled every 600 simulated seconds.
 
@@ -39,12 +39,13 @@ Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population D
 | Apple competition | Two species seeking the same apples |
 | Mixed food sources | Berry access for Species B |
 | Seasonal preparation | Slow production with larger energy reserves |
+| Predators and perception | Local search, pursuit, escape and scavenging |
 
 Species A moves faster and reaches reproductive age sooner. It has higher energy costs, lower reserves and a shorter lifespan. Species B lives longer, can consume berries as well as apples, and reproduces more slowly. **Individual variation** varies speed, basal consumption and lifespan by the configured fraction. Set it to zero to disable variation.
 
 Apple World includes Asynchronous, Scheduled and Synchronous demonstration presets. Try them at 1× to see how artificial wall-clock computation delays affect decision application, pausing and single-stepping. Ordinary foraging controllers respond immediately.
 
-Foragers reconsider food at their configured decision interval and finish meals already underway. Satiated animals choose a weighted Rest, Wander or Socialize intention and retain it across decisions. Hunger interrupts spontaneous behavior at a decision boundary. Expand a species’ **Spontaneous behavior** settings in Lab to edit weights, time and distance ranges, and social limits. The species summary reports the current intentions and the count of active meals. Expand **Movement modes** for a species to adjust the speed and energy cost per meter for Socialize, Wander, Forage, Run and Flee. The standard controller uses the first three modes.
+Hungry herbivores seek detectable food and keep searching when nothing compatible is available. Detected predators trigger fleeing, including during meals. Hungry Species C predators seek carcasses before pursuing living prey. Satiated animals choose weighted spontaneous behavior and retain it across decisions. Expand a species’ **Spontaneous behavior** settings in Lab to edit weights, time and distance ranges, and social limits. The species summary reports the current intentions and the count of active meals. Expand **Movement modes** for a species to adjust the speed and energy cost per meter for Socialize, Wander, Forage, Run and Flee. The **Perception**, **Hunting** and **Carcasses** settings expose detection distances, attack parameters and meat availability in Lab.
 
 ## Run headlessly
 

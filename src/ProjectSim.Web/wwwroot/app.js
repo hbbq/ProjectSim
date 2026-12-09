@@ -4,7 +4,10 @@ import { WorldMap, sourceSprite, speciesSprite } from './world-map.js';
 
 const $ = id => document.getElementById(id);
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
-const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e' };
+const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e', Meat: '#ad6654' };
+const foodNames = { Apple: 'Apples', Berry: 'Berries', Meat: 'Meat' };
+const sourceNames = { AppleTree: 'Apple tree', BerryBush: 'Berry bush', Carcass: 'Carcass' };
+const perceptionFields = [['plantFood', 'Plant food'], ['sameSpecies', 'Same species'], ['predators', 'Predators'], ['prey', 'Living prey'], ['carcasses', 'Carcasses']];
 const spawnerColor = '#185d64';
 const form = $('configForm');
 let state = null;
@@ -246,6 +249,23 @@ function renderConfig() {
     for (const field of behaviorFields) numberField(behavior.grid, species.behavior, prefix + 'behavior.', field);
     behavior.details.classList.add('full');
     section.grid.append(behavior.details);
+    if (species.perception) {
+      const perception = group('Perception distances', false, `perception-${index}`);
+      for (const [key, label] of perceptionFields) numberField(perception.grid, species.perception, prefix + 'perception.', [key, `${label} detection (m)`, 0, 10000]);
+      perception.details.classList.add('full');
+      section.grid.append(perception.details);
+    }
+    if (species.predator) {
+      const hunting = group('Hunting', false, `predator-${index}`);
+      for (const field of [
+        ['increasedWanderingThreshold', 'Increased wandering satiety threshold', 0, 1000000],
+        ['attackRange', 'Attack range (m)', 0, 10000],
+        ['attackDurationSeconds', 'Attack duration (sim s)', 0, 1000000],
+        ['attackSuccessProbability', 'Attack success probability', 0, 1]
+      ]) numberField(hunting.grid, species.predator, prefix + 'predator.', field);
+      hunting.details.classList.add('full');
+      section.grid.append(hunting.details);
+    }
     const movement = group('Movement modes', false, `movement-${index}`);
     for (const mode of movementModes) {
       const key = mode.toLowerCase();
@@ -265,7 +285,7 @@ function renderConfig() {
     enabled.onchange = () => { species.reproductionEnabled = enabled.checked; };
     reproduction.append(enabled, document.createTextNode('Reproduction enabled'));
     section.grid.append(reproduction);
-    for (const type of ['Apple', 'Berry']) {
+    for (const type of ['Apple', 'Berry', 'Meat']) {
       const label = document.createElement('label');
       label.className = 'checkbox-label';
       const compatible = document.createElement('input');
@@ -273,17 +293,28 @@ function renderConfig() {
       compatible.name = prefix + 'compatibleFoodTypes.' + type;
       compatible.checked = species.compatibleFoodTypes.includes(type);
       compatible.onchange = () => {
-        species.compatibleFoodTypes = ['Apple', 'Berry'].filter(value => value === type ? compatible.checked : species.compatibleFoodTypes.includes(value));
+        species.compatibleFoodTypes = ['Apple', 'Berry', 'Meat'].filter(value => value === type ? compatible.checked : species.compatibleFoodTypes.includes(value));
       };
-      label.append(compatible, document.createTextNode(type === 'Apple' ? 'Can eat apples' : 'Can eat berries'));
+      label.append(compatible, document.createTextNode(`Can eat ${foodNames[type].toLowerCase()}`));
       section.grid.append(label);
     }
     form.append(section.details);
   }
+  if (draft.carcass) {
+    const carcass = group('Carcasses', false, 'carcass');
+    for (const field of [
+      ['meatUnits', 'Meat units per carcass', 1, 100000, true],
+      ['decaySeconds', 'Decay lifetime (sim s)', .001, 1000000],
+      ['energyPerUnit', 'Energy per meat unit', 0, 1000000],
+      ['consumptionDurationSeconds', 'Consumption duration (sim s)', 0, 1000000],
+      ['interactionRange', 'Interaction range (m)', 0, 10000]
+    ]) numberField(carcass.grid, draft.carcass, 'carcass.', field);
+    form.append(carcass.details);
+  }
   const resources = group(`Food sources (${draft.sources.length})`, false, 'sources');
   resources.grid.className = '';
   for (const [index, source] of draft.sources.entries()) {
-    const sourceSection = group(`${index + 1} · ${source.kind === 'BerryBush' ? 'Berry bush' : 'Apple tree'} at ${format(source.position.x)}, ${format(source.position.y)}`, false, `source-${index}`);
+    const sourceSection = group(`${index + 1} · ${sourceNames[source.kind] ?? source.kind} at ${format(source.position.x)}, ${format(source.position.y)}`, false, `source-${index}`);
     const prefix = `sources.${index}.`;
     selectField(sourceSection.grid, source, prefix, 'kind', 'Source kind', ['AppleTree', 'BerryBush']);
     selectField(sourceSection.grid, source, prefix, 'foodType', 'Food type', ['Apple', 'Berry']);
@@ -430,9 +461,9 @@ function render() {
   const showSpawnCounts = forever || spawners.length > 0;
   $('vitalLabel').textContent = showSpawnCounts ? 'Natural births / spawned / deaths' : 'Births / deaths';
   $('vitalValue').textContent = [state.births ?? 0, ...(showSpawnCounts ? [state.spawned ?? 0] : []), state.deadAnimals].join(' / ');
-  $('deadValue').textContent = `${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age`;
+  $('deadValue').textContent = `${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age \u00b7 ${state.predationDeaths ?? 0} predation`;
   $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0);
-  $('foodTypesValue').textContent = ['Apple', 'Berry'].map(type => `${state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${type === 'Apple' ? 'apples' : 'berries'}`).join(' · ');
+  $('foodTypesValue').textContent = ['Apple', 'Berry', 'Meat'].map(type => `${state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${foodNames[type].toLowerCase()}`).join(' · ');
   $('statusBadge').textContent = state.executionState === 'WaitingForDecisions'
     ? (forever ? 'Running · waiting for decisions' : 'Waiting for decisions')
     : state.executionState;
@@ -448,7 +479,7 @@ function render() {
   const signature = `${state.generation}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.map(animal => animal.id).join(',')}`;
   if (selector.dataset.entities !== signature) {
     selector.replaceChildren(new Option('Select an entity', ''));
-    for (const source of state.sources) selector.add(new Option(`${source.kind === 'BerryBush' ? 'Berry bush' : 'Apple tree'} ${source.id}`, `source:${source.id}`));
+    for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
     for (const spawner of spawners) selector.add(new Option(`${spawner.species} · Spawner ${spawner.id}`, `spawner:${spawner.id}`));
     for (const animal of state.animals) selector.add(new Option(`${animal.species} · Animal ${animal.id}`, `animal:${animal.id}`));
     selector.dataset.entities = signature;
@@ -473,6 +504,7 @@ function render() {
   $('animalStatus').replaceChildren(behaviorSummary, activitySummary);
   legend('worldLegend', [
     { label: 'Apple tree', sprite: sourceSprite('AppleTree') }, { label: 'Berry bush', sprite: sourceSprite('BerryBush') },
+    { label: 'Carcass', sprite: sourceSprite('Carcass') },
     ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
     ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
     { label: 'Dead animal', sprite: 'a', className: 'dimmed' }
@@ -496,15 +528,17 @@ function renderInspector() {
   }
   const title = document.createElement('h2');
   title.textContent = kind === 'source'
-    ? `${entity.kind === 'BerryBush' ? 'Berry bush' : 'Apple tree'} ${entity.id}`
+    ? `${sourceNames[entity.kind] ?? entity.kind} ${entity.id}`
     : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
   let rows;
   if (kind === 'source') {
     rows = [
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
-      ['Food type', entity.foodType], ['Available food', `${entity.food} / ${entity.capacity}`],
-      ['Next production', `${format(entity.nextProductionAt, 2)} sim s`],
+      ['Food type', entity.foodType], [entity.kind === 'Carcass' ? 'Available meat' : 'Available food', `${entity.food} / ${entity.capacity}`],
+      ...(entity.kind === 'Carcass'
+        ? [['Decay remaining', `${format(Math.max(0, entity.expiresAt - state.simulatedSeconds), 2)} sim s`]]
+        : [['Next production', `${format(entity.nextProductionAt, 2)} sim s`]]),
       ['Energy per unit', format(entity.energyPerUnit)],
       ['Consumption duration', `${format(entity.consumptionDurationSeconds)} sim s`],
       ['Interaction range', `${format(entity.interactionRange)} m`]
@@ -545,6 +579,9 @@ function renderInspector() {
       ['Behavior', entity.behavior ?? 'None'],
       ['Behavior time remaining', entity.behaviorRemainingSeconds == null ? '—' : `${format(entity.behaviorRemainingSeconds, 2)} sim s`],
       ['Behavior destination', entity.behaviorDestination ? `${format(entity.behaviorDestination.x)}, ${format(entity.behaviorDestination.y)} m` : 'None'],
+      ['Prey target', entity.behavior === 'Hunt' ? entity.behaviorTargetId ?? activity?.targetId ?? 'None' : 'None'],
+      ...perceptionFields.map(([key, label]) => [`${label} detection`, `${format(entity.perception?.[key] ?? species.perception?.[key])} m`]),
+      ['Detected entities', entity.detectedEntities?.map(detected => `${detected.kind} ${detected.id}`).join(', ') || 'None'],
       ['Social neighbors', entity.socialNeighbors?.join(', ') || 'None'],
       ['Social center', entity.socialCenter ? `${format(entity.socialCenter.x)}, ${format(entity.socialCenter.y)} m` : 'None'],
       ['Activity', activity?.name || 'None'], ['Activity status', activity?.status || 'None'],
@@ -556,7 +593,7 @@ function renderInspector() {
       ['Elapsed', activity ? `${format(activity.elapsedSeconds, 2)} sim s` : '—'],
       ['Duration', activity?.durationSeconds == null ? (activity ? 'Until condition' : '—') : `${format(activity.durationSeconds, 2)} sim s`],
       ['Progress', activity?.progress == null ? '—' : `${format(activity.progress * 100)}%`],
-      ['Target source', activity?.targetId ?? 'None'],
+      ['Activity target', activity?.targetId ?? 'None'],
       ['Destination', activity?.destination ? `${format(activity.destination.x)}, ${format(activity.destination.y)}` : 'None'],
       ['Plan status', entity.planStatus], ['Remaining plan', entity.remainingPlan.join(' → ') || 'None'],
       ['Decision policy', entity.decisionPolicy],
@@ -712,10 +749,13 @@ function drawWorldOverlays(ctx, map, layer) {
     ctx.restore();
   }
   if (selectedAnimal?.isAlive && selectedAnimal.hasPlan && selectedAnimal.currentActivity?.status === 'Running') {
-    const target = selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId);
+    const targetId = selectedAnimal.currentActivity?.targetId;
+    const prey = selectedAnimal.behavior === 'Hunt'
+      ? state.animals.find(animal => animal.id === targetId && selectedAnimal.detectedEntities?.some(detected => detected.id === targetId)) : null;
+    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId);
     if (target) {
       const animalPoint = point(selectedAnimal, true);
-      const targetPoint = point(target);
+      const targetPoint = point(target, Boolean(prey));
       ctx.strokeStyle = speciesColor(selectedAnimal.species);
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -824,10 +864,11 @@ function drawCharts() {
   ]);
   chart('causesChart', 'causesLegend', [
     { label: 'Starvation', color: '#bf7838', values: history.map(sample => sample.starvationDeaths) },
-    { label: 'Old age', color: '#7d6a9c', values: history.map(sample => sample.oldAgeDeaths) }
+    { label: 'Old age', color: '#7d6a9c', values: history.map(sample => sample.oldAgeDeaths) },
+    { label: 'Predation', color: '#a44f47', values: history.map(sample => sample.predationDeaths ?? 0) }
   ]);
-  chart('foodChart', 'foodLegend', ['Apple', 'Berry'].map(type => ({
-    label: type === 'Apple' ? 'Apples' : 'Berries', color: foodColors[type],
+  chart('foodChart', 'foodLegend', ['Apple', 'Berry', 'Meat'].map(type => ({
+    label: foodNames[type], color: foodColors[type],
     values: history.map(sample => sample.food.find(item => item.foodType === type)?.available ?? 0)
   })));
   chart('satietyChart', 'satietyLegend', speciesLines('averageSatiety'));

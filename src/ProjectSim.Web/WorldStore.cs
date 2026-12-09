@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 4;
+    internal const int SaveFormatVersion = 5;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -71,9 +71,9 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,8 +93,8 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            if (version != SaveFormatVersion)
-                throw new InvalidDataException($"Unsupported world save format. This application requires format {SaveFormatVersion}.");
+            if (version != (introducePredators ? 4 : SaveFormatVersion))
+                throw new InvalidDataException($"Unsupported world save format. Expected format {(introducePredators ? 4 : SaveFormatVersion)} for this operation.");
             save = document.Deserialize<WorldSave>(JsonOptions);
         }
         if (save is null) throw new InvalidDataException("Empty world save.");
@@ -119,10 +119,12 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false)
     {
         using var store = Open(directory);
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld);
+        if (introducePredators && (expandWorld || reduceFoodProduction))
+            throw new ArgumentException("Predator introduction must be prepared as its own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -138,6 +140,13 @@ internal sealed class WorldStore : IDisposable
             var result = ForeverWorldFoodProduction.Reduce(previous.Simulation);
             previous = previous with { Simulation = result.Checkpoint };
             foodAdjustment = result.Food;
+        }
+        PredatorIntroductionReport? predators = null;
+        if (introducePredators)
+        {
+            var result = ForeverWorldPredators.Introduce(previous.Simulation);
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
+            predators = result.Report;
         }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
@@ -173,6 +182,12 @@ internal sealed class WorldStore : IDisposable
             records.Add(history.Record(++sequence, tick, seconds, "event", "FoodProductionChanged",
                 new { sources = foodAdjustment, existingProductionDeadlinesPreserved = true },
                 "Reduced nominal food production by approximately 25%. Apple intervals are 256 +/- 43 simulated seconds and berry intervals are 245 +/- 37 simulated seconds."));
+        if (predators is not null)
+        {
+            migration ??= "Migrated format 4 to 5, assigned animal perception ranges, and introduced Species C, its spawner, hunting, fleeing and carcasses while preserving existing world state.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "ContentIntroduced", predators,
+                "Introduced Species C and its population spawner, limited animal perception, hunting, fleeing and carcasses. No living predators were added during migration."));
+        }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;
         if (metricsIntervalSeconds != previous.MetricsIntervalSeconds)

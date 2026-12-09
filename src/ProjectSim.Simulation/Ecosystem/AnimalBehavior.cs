@@ -6,10 +6,10 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
-    IReadOnlyList<int> SocialNeighbors,Position? SocialCenter)
+    IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null)
 {
     public static AnimalBehaviorState None { get; } = new(AnimalBehavior.None,null,null,Array.Empty<int>(),null);
 }
@@ -57,17 +57,19 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
         cancellationToken.ThrowIfCancellationRequested();
         var animal=observation.Animals.Single(a=>a.Id==request.ActorId);
         var activity=animal.HasPlan?animal.Activity:null;
+        var threats=DetectedAnimals(observation,animal,DetectionKind.Predator);
+        if(threats.Length>0)
+            return ValueTask.FromResult<Decision<EcosystemActorContext>>(Flee(observation,animal,threats,activity));
         if(activity==ConsumeFoodActivity.ActivityName)
             return ValueTask.FromResult(Decision<EcosystemActorContext>.Keep());
-        if(animal.Satiety<animal.HungerThreshold)
-            return ValueTask.FromResult<Decision<EcosystemActorContext>>(Forage(observation,animal,activity));
-
         var settings=observation.BehaviorBySpecies[animal.Species];
         // Request identity is persisted. Each calculation owns its generator and touches no world RNG.
         var seed=unchecked(observation.Seed*397 ^ animal.Id*7919 ^ (int)request.RequestId ^ (int)(request.RequestId>>32));
         var random=new DeterministicRandom(seed);
+        if(animal.Satiety<animal.HungerThreshold)
+            return ValueTask.FromResult<Decision<EcosystemActorContext>>(Forage(observation,animal,activity,settings,random));
         var current=new AnimalBehaviorState(animal.Behavior,animal.BehaviorExpiresAt,animal.BehaviorDestination,
-            animal.SocialNeighbors,animal.SocialCenter);
+            animal.SocialNeighbors,animal.SocialCenter,animal.BehaviorTargetId);
         var unexpired=current.ExpiresAt is double deadline && request.RequestedAt+1e-9<deadline;
         if(current.Kind==AnimalBehavior.Rest && unexpired && activity=="Rest")
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(new AnimalDecision(null,current));
@@ -81,6 +83,8 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
 
         var restWeight=settings.RestWeight;
         var wanderWeight=CanWander(observation.Bounds,animal.Position,settings)?settings.WanderWeight:0;
+        if(observation.Predator is { } predator && animal.Satiety<predator.IncreasedWanderingThreshold)
+            wanderWeight*=4;
         var socialWeight=neighbors.Length>0?settings.SocializeWeight:0;
         var total=restWeight+wanderWeight+socialWeight;
         if(total==0)
@@ -104,13 +108,31 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             Socialize(observation,animal,settings,neighbors,social,random,request.RequestedAt,socialDuration));
     }
 
-    private static AnimalDecision Forage(WorldObservation observation,AnimalState animal,string? activity)
+    private static AnimalDecision Forage(WorldObservation observation,AnimalState animal,string? activity,
+        AnimalBehaviorConfig settings,DeterministicRandom random)
     {
         var source=observation.Sources.Where(s=>s.Food>0 && animal.CompatibleFoodTypes.Contains(s.FoodType))
             .OrderBy(s=>animal.Position.DistanceTo(s.Position)).ThenBy(s=>s.Id).FirstOrDefault();
-        var state=new AnimalBehaviorState(AnimalBehavior.Forage,null,source?.Position,Array.Empty<int>(),null);
         if(source is null)
-            return activity=="Wait"?new(null,state):Decision(state,new WaitRequest(observation.WaitDurationSeconds));
+        {
+            if(observation.Predator is { } predator)
+            {
+                var prey=DetectedAnimals(observation,animal,DetectionKind.Prey)
+                    .OrderBy(other=>animal.Position.DistanceTo(other.Position)).ThenBy(other=>other.Id).FirstOrDefault();
+                if(prey is not null)
+                {
+                    var hunt=new AnimalBehaviorState(AnimalBehavior.Hunt,null,prey.Position,Array.Empty<int>(),null,prey.Id);
+                    if(animal.Behavior==AnimalBehavior.Hunt && animal.BehaviorTargetId==prey.Id && activity is "MoveTo" or "Attack")
+                        return new(null,hunt);
+                    return animal.Position.DistanceTo(prey.Position)<=predator.AttackRange
+                        ? Decision(hunt,new AttackRequest(prey.Id))
+                        : Decision(hunt,new MoveToRequest(prey.Position,MovementMode.Run,predator.AttackRange,PreyId:prey.Id),new AttackRequest(prey.Id));
+                }
+            }
+            return Search(observation,animal,activity,settings,random);
+        }
+        var state=new AnimalBehaviorState(source.Kind==FoodSourceKind.Carcass?AnimalBehavior.Scavenge:AnimalBehavior.Forage,
+            null,source.Position,Array.Empty<int>(),null,source.Id);
         if(activity=="MoveTo" && animal.TargetSourceId==source.Id)
             return new(null,state);
         return animal.Position.DistanceTo(source.Position)<=source.InteractionRange
@@ -118,9 +140,56 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             : Decision(state,new MoveToRequest(source.Position,MovementMode.Forage,source.InteractionRange,source.Id),new ConsumeFoodRequest(source.Id));
     }
 
+    private static AnimalState[] DetectedAnimals(WorldObservation observation,AnimalState animal,DetectionKind kind)
+    {
+        var ids=(animal.DetectedEntities??Array.Empty<DetectedEntity>()).Where(entity=>entity.Kind==kind).Select(entity=>entity.Id).ToHashSet();
+        return observation.Animals.Where(other=>other.Id!=animal.Id && other.IsAlive && ids.Contains(other.Id)).ToArray();
+    }
+
+    private static AnimalDecision Search(WorldObservation observation,AnimalState animal,string? activity,
+        AnimalBehaviorConfig settings,DeterministicRandom random)
+    {
+        if(animal.Behavior==AnimalBehavior.SearchForFood && activity=="MoveTo" && animal.BehaviorDestination is Position existing &&
+            animal.Position.DistanceTo(existing)>1e-9)
+            return new(null,new(AnimalBehavior.SearchForFood,null,existing,Array.Empty<int>(),null));
+        var searchSettings = CanWander(observation.Bounds,animal.Position,settings)
+            ? settings : settings with { MinWanderDistance = 0 };
+        var target=WanderDestination(observation.Bounds,animal.Position,searchSettings,random);
+        return Decision(new(AnimalBehavior.SearchForFood,null,target,Array.Empty<int>(),null),new MoveToRequest(target,MovementMode.Forage));
+    }
+
+    private static AnimalDecision Flee(WorldObservation observation,AnimalState animal,AnimalState[] threats,string? activity)
+    {
+        double Clearance(Position position) => threats.Min(threat=>position.DistanceTo(threat.Position));
+        var currentClearance=Clearance(animal.Position);
+        if(animal.Behavior==AnimalBehavior.Flee && activity=="MoveTo" && animal.BehaviorDestination is Position existing &&
+            animal.Position.DistanceTo(existing)>.1 && Clearance(existing)>currentClearance+.05)
+            return new(null,new(AnimalBehavior.Flee,null,existing,Array.Empty<int>(),null));
+
+        // Comparing bounded destinations also permits a tangential escape along a world edge.
+        var center=new Position(threats.Average(threat=>threat.X),threats.Average(threat=>threat.Y));
+        var away=Math.Atan2(animal.Y-center.Y,animal.X-center.X);
+        var destination=animal.Position;
+        var bestClearance=double.NegativeInfinity;
+        for(var direction=0;direction<32;direction++)
+        {
+            var angle=away+direction*Math.Tau/32;
+            var candidate=observation.Bounds.Clamp(new(animal.X+Math.Cos(angle)*8,animal.Y+Math.Sin(angle)*8));
+            var clearance=Clearance(candidate);
+            if(clearance>bestClearance+1e-9 && candidate.DistanceTo(animal.Position)>.1)
+            {
+                bestClearance=clearance;
+                destination=candidate;
+            }
+        }
+        return new AnimalDecision(Array.AsReadOnly<ActivityRequest<EcosystemActorContext>>([new MoveToRequest(destination,MovementMode.Flee)]),
+            new(AnimalBehavior.Flee,null,destination,Array.Empty<int>(),null));
+    }
+
     private static AnimalState[] SocialNeighbors(WorldObservation observation,AnimalState animal,AnimalBehaviorConfig settings) =>
         observation.Animals.Where(other=>other.IsAlive && other.Id!=animal.Id && other.Species==animal.Species &&
-            animal.Position.DistanceTo(other.Position)<=settings.MaxSocialDistance)
+            animal.Perception is { SameSpecies: > 0 } perception &&
+            animal.Position.DistanceTo(other.Position)<=Math.Min(settings.MaxSocialDistance,perception.SameSpecies))
         .OrderBy(other=>animal.Position.DistanceTo(other.Position)).ThenBy(other=>other.Id).Take(settings.MaxSocialNeighbors).ToArray();
 
     private static AnimalDecision Socialize(WorldObservation observation,AnimalState animal,AnimalBehaviorConfig settings,

@@ -10,9 +10,11 @@ public sealed record EcosystemCheckpoint(
     FoodSourceCheckpoint[] Sources, AnimalCheckpoint[] Animals, SpawnerCheckpoint[] Spawners,
     Dictionary<string, int> NaturalBirths, Dictionary<string, long> Spawned, Dictionary<string, int> Deaths,
     int StarvationDeaths, int OldAgeDeaths, bool PopulationLimitReached, long PopulationLimitBlocks,
-    HistorySample[] History, SimulationEvent[] Events);
+    HistorySample[] History, SimulationEvent[] Events, CarcassCheckpoint[]? Carcasses = null,
+    int PredationDeaths = 0, long SuccessfulAttacks = 0, long FailedAttacks = 0);
 
 public sealed record FoodSourceCheckpoint(int Id, int AvailableFood, double NextProductionAt);
+public sealed record CarcassCheckpoint(int Id, Position Position, int AvailableFood, double ExpiresAt);
 
 public sealed record AnimalCheckpoint(
     int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
@@ -34,16 +36,18 @@ public sealed record ActivityCheckpoint(
     ActivityRequestCheckpoint Request, ActivityStatus Status, double ElapsedSeconds, string? Reason,
     MovementCheckpoint? Movement, bool HoldsFoodReservation);
 
-public sealed record MovementCheckpoint(double InitialDistance, double RemainingDistance);
+public sealed record MovementCheckpoint(double InitialDistance, double RemainingDistance, Position? TrackedDestination = null);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(MoveToCheckpoint), "moveTo")]
 [JsonDerivedType(typeof(ConsumeFoodCheckpoint), "consumeFood")]
 [JsonDerivedType(typeof(WaitCheckpoint), "wait")]
 [JsonDerivedType(typeof(SpawnAnimalCheckpoint), "spawnAnimal")]
+[JsonDerivedType(typeof(AttackCheckpoint), "attack")]
 public abstract record ActivityRequestCheckpoint;
 
-public sealed record MoveToCheckpoint(Position Destination, MovementMode Mode, double Range, int? SourceId) : ActivityRequestCheckpoint;
+public sealed record MoveToCheckpoint(Position Destination, MovementMode Mode, double Range, int? SourceId, int? PreyId = null) : ActivityRequestCheckpoint;
+public sealed record AttackCheckpoint(int PreyId) : ActivityRequestCheckpoint;
 public sealed record ConsumeFoodCheckpoint(int SourceId) : ActivityRequestCheckpoint;
 public sealed record WaitCheckpoint(double DurationSeconds, string Name) : ActivityRequestCheckpoint;
 public sealed record SpawnAnimalCheckpoint : ActivityRequestCheckpoint;
@@ -57,7 +61,7 @@ public sealed partial class EcosystemSimulation
         var config = Config with
         {
             Sources = Config.Sources.ToArray(),
-            Species = Config.Species.Select(s => s with { CompatibleFoodTypes = s.CompatibleFoodTypes.ToArray() }).ToArray(),
+            Species = Config.Species.Select(DetachSpecies).ToArray(),
             Spawners = Config.Spawners.ToArray()
         };
         return new(config, Clock.Tick, Clock.SimulatedSeconds, nextEntityId, random.State, executionRandom.State, nextHistoryAt,
@@ -66,7 +70,9 @@ public sealed partial class EcosystemSimulation
                 a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior)).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
-            history.ToArray(), events.ToArray());
+            history.ToArray(), events.ToArray(),
+            carcasses.Select(c => new CarcassCheckpoint(c.Id, c.Position, c.Food, c.ExpiresAt!.Value)).ToArray(),
+            predationDeaths, successfulAttacks, failedAttacks);
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -86,7 +92,8 @@ public sealed partial class EcosystemSimulation
 
     private static ActivityRequestCheckpoint CaptureRequest(ActivityRequest<EcosystemActorContext> request) => request switch
     {
-        MoveToRequest move => new MoveToCheckpoint(move.Destination, move.Mode, move.Range, move.SourceId),
+        MoveToRequest move => new MoveToCheckpoint(move.Destination, move.Mode, move.Range, move.SourceId, move.PreyId),
+        AttackRequest attack => new AttackCheckpoint(attack.PreyId),
         ConsumeFoodRequest meal => new ConsumeFoodCheckpoint(meal.SourceId),
         WaitRequest wait => new WaitCheckpoint(wait.DurationSeconds, wait.Name),
         SpawnAnimalRequest => new SpawnAnimalCheckpoint(),
@@ -139,6 +146,17 @@ public sealed partial class EcosystemSimulation
             sources.Add(new(source.Id, config, source.AvailableFood, source.NextProductionAt));
         }
 
+        foreach (var carcass in saved.Carcasses ?? [])
+        {
+            Require(carcass is not null && Config.Carcass is not null, "Missing carcass state or configuration.");
+            AddId(carcass!.Id);
+            Require(Bounds.Contains(carcass.Position) && carcass.AvailableFood >= 0 &&
+                carcass.AvailableFood <= Config.Carcass!.MeatUnits &&
+                Nonnegative(carcass.ExpiresAt) && carcass.ExpiresAt <= Clock.SimulatedSeconds + Config.Carcass.DecaySeconds + 1e-9,
+                $"Invalid carcass {carcass.Id}.");
+            carcasses.Add(CreateCarcass(carcass.Id, carcass.Position, carcass.AvailableFood, carcass.ExpiresAt));
+        }
+
         var definitions = Config.Species.ToDictionary(s => s.Name, StringComparer.Ordinal);
         var liveAnimals = new Dictionary<int, AnimalCheckpoint>();
         foreach (var animal in saved.Animals!)
@@ -183,6 +201,9 @@ public sealed partial class EcosystemSimulation
             }
         }
 
+        Require(carcasses.All(c => c.Food + c.Reservations <= c.Capacity &&
+            (c.Reservations > 0 || c.Food > 0 && !c.IsExpired(Clock.SimulatedSeconds))), "Invalid carcass food reservations or expiration.");
+
         RestoreCounters(saved.NaturalBirths, births, "natural birth");
         Require(saved.Spawned is not null && saved.Spawned.Count == Config.Species.Length &&
             Config.Species.All(s => saved.Spawned.TryGetValue(s.Name, out var value) && value >= 0 && value <= nextEntityId),
@@ -192,12 +213,16 @@ public sealed partial class EcosystemSimulation
         Require(Config.Species.All(s => spawners.Where(p => p.Config.Species == s.Name).Sum(p => p.TotalSpawned) <= spawned[s.Name]) &&
             births.Values.Sum(value => (long)value) + spawned.Values.Sum() <= nextEntityId, "Inconsistent birth or spawn totals.");
         RestoreCounters(saved.Deaths, deaths, "death");
-        Require(saved.StarvationDeaths >= 0 && saved.OldAgeDeaths >= 0 &&
-            (long)saved.StarvationDeaths + saved.OldAgeDeaths == deaths.Values.Sum(value => (long)value) &&
-            (long)saved.StarvationDeaths + saved.OldAgeDeaths <= nextEntityId &&
+        var totalDeaths = (long)saved.StarvationDeaths + saved.OldAgeDeaths + saved.PredationDeaths;
+        Require(saved.StarvationDeaths >= 0 && saved.OldAgeDeaths >= 0 && saved.PredationDeaths >= 0 &&
+            totalDeaths == deaths.Values.Sum(value => (long)value) && totalDeaths <= nextEntityId &&
+            saved.SuccessfulAttacks == saved.PredationDeaths && saved.FailedAttacks >= 0 &&
             saved.PopulationLimitBlocks >= 0, "Invalid aggregate statistics.");
         starvationDeaths = saved.StarvationDeaths;
         oldAgeDeaths = saved.OldAgeDeaths;
+        predationDeaths = saved.PredationDeaths;
+        successfulAttacks = saved.SuccessfulAttacks;
+        failedAttacks = saved.FailedAttacks;
         PopulationLimitReached = saved.PopulationLimitReached;
         PopulationLimitBlocks = saved.PopulationLimitBlocks;
         Require(saved.History is not null && saved.History.Length <= Config.HistoryCapacity &&
@@ -220,8 +245,11 @@ public sealed partial class EcosystemSimulation
                 ? behavior.ExpiresAt is double deadline && AtOrAfterNow(deadline)
                 : behavior.ExpiresAt is null) &&
             (behavior.Destination is not Position destination
-                ? behavior.Kind != AnimalBehavior.Wander
-                : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize) &&
+                ? behavior.Kind is not (AnimalBehavior.Wander or AnimalBehavior.SearchForFood or AnimalBehavior.Flee)
+                : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize
+                    or AnimalBehavior.SearchForFood or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.Flee) &&
+            (behavior.TargetId is int target ? ValidTargetId(target) && target != animal.Id &&
+                behavior.Kind is AnimalBehavior.Hunt or AnimalBehavior.Forage or AnimalBehavior.Scavenge : behavior.Kind != AnimalBehavior.Hunt) &&
             (social ? behavior.SocialCenter is Position center && Bounds.Contains(center) : behavior.SocialCenter is null),
             $"Invalid behavior for animal {animal.Id}.");
         var neighbors = behavior.SocialNeighbors?.ToArray();
@@ -294,13 +322,16 @@ public sealed partial class EcosystemSimulation
                 Require(!running || active.Movement is not null, "Incomplete running movement.");
                 if (active.Movement is { } distances)
                 {
+                    var pursuit = currentRequest is MoveToRequest { PreyId: not null };
                     Require(Nonnegative(distances.InitialDistance) && Nonnegative(distances.RemainingDistance) &&
-                        distances.RemainingDistance <= distances.InitialDistance + 1e-8, "Invalid movement distances.");
+                        (pursuit || distances.RemainingDistance <= distances.InitialDistance + 1e-8) &&
+                        (distances.TrackedDestination is Position tracked ? pursuit && Bounds.Contains(tracked) : !pursuit || !running),
+                        "Invalid movement distances or tracked destination.");
                     move.RestoreMovement(distances);
                 }
                 break;
             case ConsumeFoodActivity consume:
-                var source = sources.Find(s => s.Id == consume.TargetId);
+                var source = FindFood(consume.TargetId!.Value);
                 Require(!running || active.HoldsFoodReservation && source is not null &&
                     animal!.Species.CompatibleFoodTypes.Contains(source.FoodType) &&
                     animal.Position.DistanceTo(source.Position) <= source.Config.InteractionRange &&
@@ -308,6 +339,11 @@ public sealed partial class EcosystemSimulation
                     "Invalid running meal or missing food reservation.");
                 // AvailableFood already excludes the reserved unit. Restoring a meal must never call Start or TakeFood.
                 consume.RestoreSource(source, active.HoldsFoodReservation);
+                break;
+            case AttackActivity attack:
+                var duration = animal!.Species.Predator?.AttackDurationSeconds;
+                Require(duration is not null && (!running || active.ElapsedSeconds + 1e-9 < duration), "Invalid running attack.");
+                attack.RestoreDuration(duration);
                 break;
             case WaitActivity:
                 Require(!running || active.ElapsedSeconds + 1e-9 < activity.DurationSeconds, "Invalid running wait.");
@@ -323,14 +359,18 @@ public sealed partial class EcosystemSimulation
     private ActivityRequest<EcosystemActorContext> RestoreRequest(ActivityRequestCheckpoint? saved, bool isAnimal) => saved switch
     {
         MoveToCheckpoint move when isAnimal && Enum.IsDefined(move.Mode) && Bounds.Contains(move.Destination) && Nonnegative(move.Range) &&
-            (move.SourceId is null || sources.Any(s => s.Id == move.SourceId)) => new MoveToRequest(move.Destination, move.Mode, move.Range, move.SourceId),
-        ConsumeFoodCheckpoint meal when isAnimal && sources.Any(s => s.Id == meal.SourceId) => new ConsumeFoodRequest(meal.SourceId),
+            (move.SourceId is null || ValidTargetId(move.SourceId.Value)) &&
+            (move.PreyId is null || ValidTargetId(move.PreyId.Value) && move.SourceId is null && move.Mode == MovementMode.Run) =>
+            new MoveToRequest(move.Destination, move.Mode, move.Range, move.SourceId, move.PreyId),
+        ConsumeFoodCheckpoint meal when isAnimal && ValidTargetId(meal.SourceId) => new ConsumeFoodRequest(meal.SourceId),
+        AttackCheckpoint attack when isAnimal && ValidTargetId(attack.PreyId) => new AttackRequest(attack.PreyId),
         WaitCheckpoint wait when isAnimal && Nonnegative(wait.DurationSeconds) && !string.IsNullOrWhiteSpace(wait.Name) =>
             new WaitRequest(wait.DurationSeconds, wait.Name),
         SpawnAnimalCheckpoint when !isAnimal => new SpawnAnimalRequest(),
         _ => throw new InvalidDataException("Invalid or incompatible activity request.")
     };
 
+    private bool ValidTargetId(int id) => id > 0 && id <= nextEntityId;
     private bool InPast(double value) => Nonnegative(value) && value <= Clock.SimulatedSeconds + 1e-9 * Math.Max(1, Clock.SimulatedSeconds);
     private bool AtOrAfterNow(double value) => Nonnegative(value) && value + 1e-9 >= Clock.SimulatedSeconds;
     private static bool Nonnegative(double value) => double.IsFinite(value) && value >= 0;

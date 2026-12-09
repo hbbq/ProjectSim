@@ -39,7 +39,9 @@ try
     Console.WriteLine(FormattableString.Invariant($"{statistics.SimulatedSeconds:F1} simulated seconds ({statistics.Tick} ticks)"));
     foreach (var species in statistics.Species)
         Console.WriteLine(FormattableString.Invariant($"{species.Name}: {species.Living} living, {species.Births} births, {species.Deaths} deaths, mean satiety {species.AverageSatiety:F1}"));
-    Console.WriteLine($"Deaths: {statistics.StarvationDeaths} starvation, {statistics.OldAgeDeaths} old age");
+    Console.WriteLine($"Deaths: {statistics.StarvationDeaths} starvation, {statistics.OldAgeDeaths} old age, {statistics.PredationDeaths} predation");
+    if (config.Carcass is not null)
+        Console.WriteLine($"Carcasses: {statistics.CarcassCount}; attacks: {statistics.SuccessfulAttacks} successful, {statistics.FailedAttacks} failed");
     Console.WriteLine($"Available food: {string.Join(", ", statistics.Food.Select(food => $"{food.Available} {food.FoodType}"))}");
     if (statistics.PopulationLimitReached) Console.WriteLine($"Population safety limit {config.PopulationLimit} reached. Blocked reproduction attempts: {world.PopulationLimitBlocks}.");
     return 0;
