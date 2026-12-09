@@ -41,7 +41,8 @@ try
                     builder.Configuration.GetValue("World:IntroducePredators", false),
                     builder.Configuration.GetValue("World:UpdateBehavior", false),
                     builder.Configuration.GetValue("World:IntroduceWater", false),
-                    builder.Configuration.GetValue("World:RefineBehavior", false));
+                    builder.Configuration.GetValue("World:RefineBehavior", false),
+                    builder.Configuration.GetValue("World:IntroduceHumans", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -150,6 +151,7 @@ internal sealed class ExperimentHost : IDisposable
     private IReadOnlyDictionary<string, int>? previousPopulations;
     private long populationChanges;
     private long predatorSpawns;
+    private long humanSpawns;
     private DateTimeOffset? latestSaveAtUtc;
     private string? saveError;
     private bool saving;
@@ -183,6 +185,7 @@ internal sealed class ExperimentHost : IDisposable
         previousPopulations = WorldMetrics.LivingPopulations(session.Simulation);
         populationChanges = PopulationChanges(session.Simulation);
         predatorSpawns = PredatorSpawns(session.Simulation);
+        humanSpawns = HumanSpawns(session.Simulation);
         if (timeline.TimelineId != restored.HistoryCursor.TimelineId)
             RecordHistory("event", "TimelineForked", new { parent = restored.HistoryCursor },
                 "Continued from an older saved boundary.");
@@ -219,15 +222,18 @@ internal sealed class ExperimentHost : IDisposable
                 config = new { config.Width, config.Height, species = config.Species.Select(s => new { s.Name }).ToArray() },
                 species = statistics.Species.Select(s => new { s.Name, s.Living }).ToArray(),
                 statistics.Food,
+                containers = world.ObserveContainers(),
                 sources = observation.Sources.Select(s => new { s.Id, s.Kind, s.FoodType, s.X, s.Y, s.Food, s.Capacity }).ToArray(),
                 waterSources = observation.WaterSources.Select(s => new { s.Id, s.X, s.Y }).ToArray(),
                 spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
                 animals = observation.Animals.Select(a => new
                 {
-                    a.Id, a.Species, a.X, a.Y, a.Behavior,
+                    a.Id, a.Species, a.X, a.Y, a.Behavior, a.CurrentActivity,
                     targetSourceId = a.Behavior == AnimalBehavior.Hunt ? null : a.TargetSourceId,
                     hungry = a.Satiety < a.HungerThreshold,
-                    eating = a.CurrentActivity is { Name: "ConsumeFood", Status: "Running" }
+                    thirsty = a.Hydration < a.HydrationSettings.ThirstThreshold,
+                    drinking = a.CurrentActivity is { Name: "Drink", Status: "Running" },
+                    eating = a.CurrentActivity is { Name: "ConsumeFood" or "ConsumeFromInventory", Status: "Running" }
                 }).ToArray()
             };
         }
@@ -252,6 +258,7 @@ internal sealed class ExperimentHost : IDisposable
             mode = store is null ? "Lab" : "ForeverWorld", id = observationInstance, world = metadata, config,
             session.IsRunning, session.StepPending, session.Speed, executionState, isWaitingForDecisions = waiting,
             world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.WaterSources, observation.Animals,
+            Containers = world.ObserveContainers(), world.ResourceTotals,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
             statistics.PredationDeaths, statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,
@@ -311,8 +318,24 @@ internal sealed class ExperimentHost : IDisposable
     private static long PredatorSpawns(EcosystemSimulation world) =>
         world.Spawners.Where(s => s.Config.Species == "Species C").Sum(s => s.TotalSpawned);
 
+    private static long HumanSpawns(EcosystemSimulation world) =>
+        world.Spawners.Where(s => world.Config.Species.Single(definition => definition.Name == s.Config.Species).Human is not null)
+            .Sum(s => s.TotalSpawned);
+
     private void RecordTickHistory(EcosystemSimulation world)
     {
+        var currentHumanSpawns = HumanSpawns(world);
+        if (humanSpawns == 0 && currentHumanSpawns > 0)
+        {
+            var human = world.Animals.FirstOrDefault(a => a.Species.Human is not null && a.Origin == AnimalOrigin.Spawned);
+            var spawner = world.Spawners.First(s => s.TotalSpawned > 0 &&
+                world.Config.Species.Single(definition => definition.Name == s.Config.Species).Human is not null);
+            RecordHistory("event", "FirstHumanSpawned",
+                new { species = human?.Species.Name ?? spawner.Config.Species, animalId = human?.Id,
+                    spawnerId = spawner.Id, spawned = currentHumanSpawns },
+                "The first human appeared through the ordinary asynchronous population spawner.", force: true);
+        }
+        humanSpawns = currentHumanSpawns;
         var currentPredatorSpawns = PredatorSpawns(world);
         if (predatorSpawns == 0 && currentPredatorSpawns > 0)
         {

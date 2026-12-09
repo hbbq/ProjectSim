@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,
@@ -68,7 +68,7 @@ public sealed record AnimalBehaviorConfig
     }
 }
 
-public sealed class ForagingController : IController<WorldObservation,EcosystemActorContext>
+public sealed partial class ForagingController : IController<WorldObservation,EcosystemActorContext>
 {
     public ValueTask<Decision<EcosystemActorContext>> DecideAsync(WorldObservation observation,DecisionRequestInfo request,
         CancellationToken cancellationToken)
@@ -90,12 +90,18 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             var flee=Flee(observation,animal,settings,current,threats,activity,request.RequestedAt,random);
             if(flee is not null) return ValueTask.FromResult<Decision<EcosystemActorContext>>(flee);
         }
-        if(activity is ConsumeFoodActivity.ActivityName or DrinkActivity.ActivityName)
+        if(activity is ConsumeFoodActivity.ActivityName or DrinkActivity.ActivityName or "ConsumeFromInventory")
             return ValueTask.FromResult(Decision<EcosystemActorContext>.Keep());
 
         if(PreferWater(animal.Satiety,animal.HungerThreshold,animal.Hydration,animal.HydrationSettings.ThirstThreshold))
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(SeekWater(observation,animal,activity,settings,random));
 
+        if(animal.Human is not null)
+        {
+            var humanDecision=ChooseHumanResources(observation,animal,activity,settings,current,random);
+            if(humanDecision is not null)
+                return ValueTask.FromResult<Decision<EcosystemActorContext>>(humanDecision);
+        }
         if(observation.Predator is { } scavenger && animal.Satiety<scavenger.ScavengingThreshold(animal.HungerThreshold))
         {
             var carcass=observation.Sources.Where(s=>s.Kind==FoodSourceKind.Carcass && s.Food>0 &&

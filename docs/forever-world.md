@@ -9,6 +9,31 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## The first humans
+
+Release `1.0.0-forever.10` migrates save format 8 to 9. Forever World expands from 64 × 48 m to 96 × 72 m with 28 apple trees, 20 berry bushes and seven water sources. The migration appends twelve apple trees and eight berry bushes using seed `worldSeed XOR 0x31C82A57`, sampled independently in the eastern and southern extensions. Existing source definitions, available food, production deadlines, entities, plans, activity reservations, random state and cumulative statistics carry forward. New plants begin with four units of food and inherit their existing food type's production and nutrition settings. The population limit carries forward.
+
+Shared food storage at (82, 55) holds 50 apple or berry units and has a 1.5 m interaction range. A new water source at (78, 53) serves the same area. Other new water sources are at (75, 18) and (29, 61). The enabled Human spawner at (80, 56) has a 4 m radius, a minimum population of three, a 30 simulated-second decision interval and one spawn per successful activity. Migration creates zero living humans. The first human arrives through an ordinary asynchronous decision and records `FirstHumanSpawned` in persistent history.
+
+Humans reuse animal metabolism, hydration, aging, reproduction, movement, limited perception and the unified carcass lifecycle. Their configured lifespan is four simulated weeks, with individual variation, and reproductive maturity and cooldown are each one week. Speed is 0.65 m/s, maximum satiety is 200, initial satiety is 160, hunger begins below 120, basal energy consumption is 0.035 per simulated second and movement energy is 0.08 per meter. Hydration uses a maximum of 100, a thirst threshold of 45, basal water consumption of 0.02 per second and 0.04 per meter. Food detection reaches 18 m, water 20 m, other humans 14 m and threats 15 m. Human reproduction requires satiety above 135, costs 70 energy and creates offspring with 60 energy. Species C remains configured to hunt Species A and Species B, while humans perceive Species C as a threat. Human carcasses remain compatible meat sources.
+
+Each human carries up to ten apple or berry units, aims to retain three food units and contributes toward a designated shared storage target of twenty. Gathering takes three simulated seconds, reserves source food and inventory capacity, and supplies nutrition only after later consumption. Consumption retains the original food definition's energy, hydration and duration. Deposit and withdrawal validate range, resource quantities, compatibility and capacity and commit atomically at the serialized simulation boundary. On death, activity compensation completes before remaining carried resources enter a spatial dropped-resource container. Empty dropped containers are removed.
+
+The designated storage identity and position are known to its humans. Current contents are observed within ordinary limited perception. Humans prioritize danger and urgent needs, maintain personal reserves, sometimes contribute to storage and otherwise reuse resting, wandering and socializing. Storage targets and personal reserves bound collection and withdrawal. Transfer units accumulate in periodic metrics, while significant history records introduction and the first spawn. The existing 600 simulated-second metrics deadline and interval carry forward.
+
+Prepare a copy of the stopped, backed-up format 8 world using the controlled upgrade sequence below.
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.9 --World:IntroduceHumans=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation records `ApplicationUpgraded`, `WorldExpanded`, `HumansIntroduced`, `InventoriesIntroduced`, `SharedStorageIntroduced` and `SaveMigrated` at the preserved boundary. It leaves the prepared world paused with the previous playback speed. The Lab preset **The First Humans** supplies a disposable asynchronous scenario for representative verification.
+
+The 2026-12-09 cutover kept world `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644` at tick 585,646 (58,564.6 simulated seconds). It preserved 14 living animals and their active activities, 28 plants with 73 apples and 58 berries, four water sources, three animal spawners, both RNGs and 552 cumulative deaths. The live boundary contained zero reserved meals and zero extant carcasses. Focused tests restored and compensated reservations, and the migration rehearsal preserved an extant carcass. The population ceiling remains 60. The prior journal matched byte for byte and upgrade events used sequences 576 through 581.
+
+Playback resumed at 5× after the paused API and browser checks. Human 631 spawned through spawner 630 at tick 585,648, recorded as event 583. The first upgraded metric at tick 591,638 used the preserved deadline and recorded three humans, 13 units gathered, nine carried and four in storage. A copied running save validated at tick 597,192 with three human inventories and four apples in storage. The world advanced while asynchronous decisions were pending. The matched backup is under `artifacts/forever/upgrade-humans-20261209T154946570Z/before/`. BQ reported that the snapshot's original PID had been replaced and left the new process in place. The deployed service reported ready and its DLL matched the published candidate.
+
 ## Targeted behavior refinements
 
 Release `1.0.0-forever.9` migrates save format 7 to 8. Each existing animal keeps its current hydration. Maximum hydration stays at 100 and thirst starts below 45.

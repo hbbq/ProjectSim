@@ -6,6 +6,7 @@ export function speciesSprite(name, index) {
   if (name === 'Species A') return 'a';
   if (name === 'Species B') return 'b';
   if (name === 'Species C') return 'c';
+  if (name === 'Human') return 'human';
   return index % 2 === 1 ? 'b' : 'a';
 }
 
@@ -31,9 +32,11 @@ function thought(animal, sourceTypes) {
   if (animal.behavior === 'Flee') return 'Flee';
   if (animal.behavior === 'Hunt') return 'Hunt';
   if (['SeekWater', 'SearchForWater'].includes(animal.behavior)) return 'Water';
+  if (['Deposit', 'Withdraw'].includes(animal.activity) || ['Deposit', 'Withdraw'].includes(animal.behavior)) return 'Transport';
+  if (animal.activity === 'Gather' || ['Gather', 'GatherForStorage'].includes(animal.behavior)) return 'Gather';
   if (animal.behavior === 'Rest') return 'Rest';
   const hungry = animal.hungry ?? animal.satiety < animal.hungerThreshold;
-  const eating = animal.eating ?? (animal.activity === 'ConsumeFood' && animal.currentActivity?.status === 'Running');
+  const eating = animal.eating ?? (['ConsumeFood', 'ConsumeFromInventory'].includes(animal.activity) && animal.currentActivity?.status === 'Running');
   if (['Forage', 'SearchForFood', 'Scavenge'].includes(animal.behavior) && hungry && !eating) {
     return sourceTypes.get(animal.targetSourceId) ?? 'Hungry';
   }
@@ -70,6 +73,27 @@ function drawThought(ctx, kind, x, y) {
     ctx.moveTo(x, y - 6);
     ctx.lineTo(x, y + 6);
     ctx.stroke();
+  } else if (kind === 'Gather' || kind === 'Transport') {
+    ctx.strokeStyle = '#805c36';
+    ctx.fillStyle = '#c99b62';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(x - 4.5, y - 1, 9, 6, 1.5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, y - 1, 3, Math.PI, fullCircle);
+    ctx.stroke();
+    if (kind === 'Gather') fruit(ctx, 'Apple', x, y - 3, 2);
+    else {
+      ctx.beginPath();
+      ctx.moveTo(x - 3, y - 4);
+      ctx.lineTo(x + 4, y - 4);
+      ctx.lineTo(x + 1, y - 6);
+      ctx.moveTo(x + 4, y - 4);
+      ctx.lineTo(x + 1, y - 2);
+      ctx.stroke();
+    }
   } else if (kind === 'Water') {
     ctx.fillStyle = '#6aaebc';
     ctx.strokeStyle = '#3e788b';
@@ -133,7 +157,7 @@ export class WorldMap {
     this.showThoughts = true;
     this.tracks = new Map();
     this.images = {};
-    for (const key of ['a', 'b', 'c', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground']) {
+    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground']) {
       const img = new Image();
       img.onload = () => {
         if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
@@ -229,7 +253,7 @@ export class WorldMap {
 
   point(entity, animal = false, now = this.lastFrame) {
     const track = animal && entity.isAlive !== false ? this.tracks.get(entity.id) : null;
-    const pos = track ? this.position(track, now) : entity;
+    const pos = track ? this.position(track, now) : entity.position ?? entity;
     return { x: this.ox + pos.x * this.scale, y: this.oy + pos.y * this.scale };
   }
 
@@ -312,6 +336,15 @@ export class WorldMap {
         y: clamp(pos.y + size * .28, 8, height - 8),
         halfWidth, label
       });
+    }
+    for (const container of state.containers ?? []) {
+      const pos = this.point(container);
+      const size = animalSize * (container.kind === 'Storage' ? 1.35 : .9);
+      this.sprite(container.kind === 'Storage' ? 'storage' : 'dropped', pos.x, pos.y, size);
+      const label = String(container.inventory.occupied);
+      const halfWidth = Math.max(9, label.length * 3.7 + 4);
+      sourceLabels.push({ x: clamp(pos.x + size * .29, halfWidth, width - halfWidth),
+        y: clamp(pos.y + size * .28, 8, height - 8), halfWidth, label });
     }
     for (const animal of state.animals) {
       if (animal.isAlive === false) continue;

@@ -214,8 +214,8 @@ async function testForever(page, initial) {
   const other = initial.spawners[1];
   await select.selectOption('spawner:' + other.id);
   assert.match(await inspector.innerText(), new RegExp(`Spawner ${other.id}`));
-  if (initial.config.width === 64 && initial.config.height === 48) {
-    assert.match(await canvas.getAttribute('aria-label'), /64 by 48 meters/);
+  if (initial.config.width >= 64 && initial.config.height >= 48) {
+    assert.ok((await canvas.getAttribute('aria-label')).includes(`${initial.config.width} by ${initial.config.height} meters`));
     const source = initial.sources.reduce((furthest, item) => item.x + item.y > furthest.x + furthest.y ? item : furthest);
     assert.ok(source.x > 32 && source.y > 24);
     for (const viewport of [{ width: 1440, height: 1100 }, { width: 430, height: 900 }]) {
@@ -380,13 +380,109 @@ async function testPredatorPresentation(browser, initial) {
   console.log('PASS predator, carcass and water sprites, food quantity, water thoughts, hydration and carcass inspection, dead animal removal');
 }
 
+async function testHumanPresentation(browser, initial) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const prototype = initial.animals.find(animal => animal.isAlive);
+  assert.ok(prototype);
+  const humanConfig = { inventoryCapacity: 10, desiredFoodReserve: 3, sharedStorageTarget: 12, designatedStorageIndex: 0 };
+  const humanSpecies = { ...initial.config.species[0], name: 'Human', human: humanConfig };
+  const inventory = { capacity: 10, occupied: 3, available: 7, quantities: { Apple: 2, Berry: 1 }, acceptedTypes: ['Apple', 'Berry'] };
+  const human = { ...prototype, id: 910001, species: 'Human', x: 80, y: 56, inventory, human: humanConfig,
+    designatedStorageId: 910002, designatedStoragePosition: { x: 82, y: 56 }, behavior: 'GatherForStorage',
+    activity: 'Gather', hasPlan: true, remainingPlan: ['Deposit'],
+    currentActivity: { name: 'Gather', status: 'Running', elapsedSeconds: 1, durationSeconds: 3, progress: 1 / 3, targetId: initial.sources[0].id } };
+  const storage = { id: 910002, kind: 'Storage', position: { x: 82, y: 56 }, interactionRange: 1.5,
+    inventory: { ...inventory, capacity: 50, occupied: 7, available: 43, quantities: { Apple: 5, Berry: 2 } } };
+  const dropped = { ...storage, id: 910003, kind: 'DroppedResources', position: { x: 88, y: 60 }, inventory };
+  const snapshot = { ...initial, isRunning: false, executionState: 'Paused',
+    config: { ...initial.config, width: 96, height: 72,
+      species: [...initial.config.species.filter(species => species.name !== 'Human'), humanSpecies] },
+    animals: [human], containers: [storage, dropped] };
+  await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
+  await page.goto(origin);
+  const select = page.locator('#entitySelect');
+  const inspector = page.locator('#inspector');
+  await select.locator('option[value="animal:910001"]').waitFor({ state: 'attached' });
+  await select.selectOption('animal:910001');
+  assert.match(await inspector.innerText(), /Personal inventory\s+Apples 2, Berries 1/);
+  assert.match(await inspector.innerText(), /Inventory occupied \/ capacity\s+3 \/ 10/);
+  assert.match(await inspector.innerText(), /Desired personal food reserve\s+3/);
+  assert.match(await inspector.innerText(), /Designated storage location\s+82.0, 56.0 m/);
+  assert.match(await inspector.innerText(), /Behavior\s+GatherForStorage/);
+  for (const name of ['Gather', 'ConsumeFromInventory', 'Deposit', 'Withdraw']) {
+    snapshot.animals[0] = { ...human, activity: name, currentActivity: { ...human.currentActivity, name } };
+    await until(async () => new RegExp(`Activity\\s+${name}`).test(await inspector.innerText()), `${name} inspection`);
+  }
+  await select.selectOption('container:910002');
+  assert.match(await inspector.innerText(), /Shared storage 910002/);
+  assert.match(await inspector.innerText(), /Inventory contents\s+Apples 5, Berries 2/);
+  assert.match(await inspector.innerText(), /Occupied \/ capacity\s+7 \/ 50/);
+  await select.selectOption('container:910003');
+  assert.match(await inspector.innerText(), /Dropped resources 910003/);
+  for (const viewport of [{ width: 1440, height: 1100 }, { width: 430, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const canvas = page.locator('#worldCanvas');
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    const scale = Math.min((box.width - 50) / 96, (box.height - 50) / 72);
+    await canvas.click({ position: {
+      x: (box.width - 96 * scale) / 2 + storage.position.x * scale,
+      y: (box.height - 72 * scale) / 2 + storage.position.y * scale
+    } });
+    assert.equal(await select.inputValue(), 'container:910002');
+  }
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const rendered = await page.evaluate(async snapshot => {
+    const { WorldMap, speciesSprite } = await import('/world-map.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:900px;height:675px';
+    document.body.append(canvas);
+    const map = new WorldMap(canvas, { aquarium: true });
+    const sprites = [];
+    const labels = [];
+    let thoughts = [];
+    map.sprite = key => sprites.push(key);
+    map.drawThoughts = candidates => { thoughts = candidates.map(candidate => candidate.kind); };
+    const fillText = map.ctx.fillText.bind(map.ctx);
+    map.ctx.fillText = (text, ...args) => { labels.push(text); fillText(text, ...args); };
+    map.update({ ...snapshot, animals: [
+      { ...snapshot.animals[0], activity: 'Gather', behavior: 'GatherForStorage' },
+      { ...snapshot.animals[0], id: 910004, activity: 'MoveTo', behavior: 'Deposit', x: 70 },
+      { ...snapshot.animals[0], id: 910005, activity: 'Withdraw', behavior: 'Withdraw', x: 60 }
+    ] });
+    map.draw(performance.now());
+    const storagePoint = map.point(snapshot.containers[0]);
+    map.disconnect();
+    canvas.remove();
+    return { humanSprite: speciesSprite('Human'), sprites, labels, thoughts, storageVisible: Number.isFinite(storagePoint.x) && Number.isFinite(storagePoint.y) };
+  }, snapshot);
+  assert.equal(rendered.humanSprite, 'human');
+  assert.ok(rendered.sprites.includes('human') && rendered.sprites.includes('storage') && rendered.sprites.includes('dropped'));
+  assert.ok(rendered.labels.includes('7') && rendered.labels.includes('3'));
+  assert.deepEqual(rendered.thoughts, ['Gather', 'Transport', 'Transport']);
+  assert.equal(rendered.storageVisible, true);
+  await page.locator('#entitySelect').selectOption('animal:910001');
+  await mkdir('artifacts', { recursive: true });
+  await page.screenshot({ path: 'artifacts/viewer-humans.png', fullPage: true });
+  const aquarium = await (await api.get('/api/aquarium')).json();
+  await page.route('**/api/aquarium', route => route.fulfill({ json: { ...aquarium, ...snapshot,
+    name: aquarium.name, species: [{ name: 'Human', living: 1 }], food: aquarium.food } }));
+  await page.goto(origin + '/aquarium/');
+  await page.locator('body[data-ready="true"]').waitFor();
+  assert.match(await page.locator('#populationCounts').innerText(), /Human\s+1/);
+  await page.screenshot({ path: 'artifacts/aquarium-humans.png' });
+  await page.close();
+  console.log('PASS human inventory and activities, designated storage, shared and dropped storage, resource thoughts, larger map and human Aquarium population');
+}
+
 async function testAquarium(browser, initial) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   page.on('pageerror', error => errors.push(error.message));
   const aquarium = await (await api.get('/api/aquarium')).json();
   assert.equal(aquarium.name, initial.world?.name ?? (initial.config.experiment === 'AppleWorld' ? 'Apple World' : 'Population Dynamics'));
   assert.equal(aquarium.config.width, initial.config.width);
-  assert.ok(aquarium.animals.every(animal => !('currentActivity' in animal) && !('perception' in animal) && !('detectedEntities' in animal) && !('behaviorTargetId' in animal)));
+  assert.ok(aquarium.animals.every(animal => !('perception' in animal) && !('detectedEntities' in animal) && !('behaviorTargetId' in animal)));
   assert.equal(aquarium.history, undefined);
   assert.deepEqual(aquarium.waterSources.map(source => source.id), initial.waterSources.map(source => source.id));
   const apiMethods = [];
@@ -485,6 +581,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await testAquarium(browser, initial);
   await testPredatorPresentation(browser, initial);
+  await testHumanPresentation(browser, initial);
   if (initial.mode === 'ForeverWorld') await testForever(page, initial);
   else await testLab(page);
   assert.deepEqual(errors, []);

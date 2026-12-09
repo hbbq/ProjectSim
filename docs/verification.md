@@ -38,6 +38,10 @@ The browser check covers predator and carcass sprites, visible meat, thought bub
 
 The hydration checks cover basal and movement costs, meal completion and cancellation, drinking range, eight-second completion and reserve clamping, local perception, search retention, need priority, fleeing, and checkpoint restore during a drink. Death checks cover carcass creation and metadata, living-only views, and cumulative cause totals.
 
+The human tests cover timed gathering without nutrition, source and slot contention, production during a reservation, carried meals, atomic transfer validation, and completion and compensation across checkpoints. A death during a carried meal refunds the reserved unit into the dropped container. Other humans can withdraw those resources, and empty drops disappear. Controller checks exercise need and danger priority, separate prey and threat relationships, local storage knowledge, and an asynchronous surplus delivery followed by leisure.
+
+Browser checks exercise the 96 × 72 m map at desktop and mobile widths, human and container sprites, storage count labels, gathering and hauling thoughts, and the inventory, reserve and designated-storage inspector fields.
+
 The Lab API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
 
 See the [experiment results](experiment-results.md) for the observed outcomes and verification record.
@@ -57,5 +61,7 @@ For the behavior upgrade, compare the format 5 and format 6 saves at the paused 
 For the water upgrade, compare the format 6 and format 7 saves at the paused boundary. Check world and timeline identities, entity IDs, time, physiology, plans, food and reservations, RNG state, cumulative deaths, the next metrics deadline and the journal prefix. Confirm full hydration for living animals, four new water IDs, unchanged existing carcasses, and the hydration and water introduction events. After resuming, check that time advances with Asynchronous decisions and that the next periodic sample includes hydration metrics.
 
 For the targeted refinements, compare the format 7 and format 8 saves at the paused boundary. Check current hydration, existing activity progress, search destinations and derived headings, counters, both RNGs, the next sampling deadline and the journal prefix. The rehearsal includes a partly completed drink and a legacy attack that becomes recovery without a hit. Check the three adjustment events before resuming.
+
+For the human upgrade, compare format 8 and format 9 saves at the paused boundary. Check existing entity, source, plan and reservation state, both RNGs, statistics, the metrics deadline and the journal prefix. Confirm zero humans at cutover and an ordinary first spawn after resuming. Check asynchronous progress and the human and resource series in the next periodic sample.
 
 Run the shared browser check with `PROJECTSIM_URL` set to the Forever World viewer. It observes world metadata, map spawners, save status, hidden Lab controls and event and metric cursor retrieval. For the expanded world it also selects a new plant on the map at desktop and mobile widths. Set `PROJECTSIM_DISPOSABLE=1` on the disposable world to exercise pause, resume, speed and manual save. See the [Forever World operations guide](forever-world.md).

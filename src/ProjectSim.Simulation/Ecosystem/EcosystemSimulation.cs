@@ -68,14 +68,15 @@ public sealed partial class EcosystemSimulation : ISimulation
         }).ToArray()),
         Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
         predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks,dehydrationDeaths,completedDrinks,
-        attackProbabilityFailures,attackEligibilityFailures);
+        attackProbabilityFailures,attackEligibilityFailures,HumanStatistics());
 
     public EcosystemSimulation(EcosystemConfig config,IReadOnlyList<Position>? animalPositions=null) : this(config,true,animalPositions) { }
 
     private EcosystemSimulation(EcosystemConfig config,bool initialize,IReadOnlyList<Position>? animalPositions=null)
     {
         config.Validate();
-        Config=config with { Carcass=config.Carcass??new(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray() };
+        Config=config with { Carcass=config.Carcass??new(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray() };
+        storedFood = Config.Sources.GroupBy(source => source.FoodType).ToDictionary(group => group.Key, group => group.First());
         behaviorBySpecies = new System.Collections.ObjectModel.ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             Config.Species.ToDictionary(s => s.Name, s => s.Behavior, StringComparer.Ordinal));
         Clock=new(config.TickSeconds); Bounds=new(config.Width,config.Height);
@@ -88,6 +89,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             throw new ArgumentException("Animal positions must match configured population and lie within bounds.");
         foreach(var source in Config.Sources) sources.Add(new(++nextEntityId,source,random));
         foreach(var source in Config.WaterSources) waterSources.Add(new(checked(++nextEntityId),source));
+        foreach (var configStorage in Config.Storages) storages.Add(CreateStorage(checked(++nextEntityId), configStorage));
         var index=0;
         foreach(var species in Config.Species)
         {
@@ -172,6 +174,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         if(!animalById.TryGetValue(actorId,out var animal)) throw new ArgumentException($"No active animal {actorId}.");
         var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.ForceAbort("Actor removed");
+        DropInventory(animal);
         agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animal); animalById.Remove(actorId);
         RemoveSpentCarcasses();
     }
@@ -179,6 +182,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         var agent=Actor(a.Id); var activity=agent.Execution.Current; var request=agent.LastRequest;
         var behavior = a.Behavior;
+        var designated = DesignatedStorage(a);
         var behaviorDestination = behavior.Kind == AnimalBehavior.Forage
             ? (activity is MoveToActivity { Status: ActivityStatus.Running } move ? move.Destination as Position? : null)
             : behavior.Destination;
@@ -193,7 +197,8 @@ public sealed partial class EcosystemSimulation : ISimulation
             behavior.Kind, behavior.ExpiresAt is double expires ? Math.Max(0, expires - Clock.SimulatedSeconds) : null,
             behaviorDestination, behavior.SocialNeighbors, behavior.SocialCenter, behavior.ExpiresAt,
             a.Hydration, a.Species.Hydration, a.Species.Perception, detected, behavior.TargetId,
-            behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining, behavior.SearchHeadingRadians);
+            behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining, behavior.SearchHeadingRadians,
+            a.Inventory?.Observe(), a.Species.Human, designated?.Id, designated?.Position);
     }
     public WorldObservation Observe() => Observe(inspectAnimals: true);
     public WorldObservation ObserveLiving() => Observe(inspectAnimals: false);
@@ -242,7 +247,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         Array.AsReadOnly(inspectAnimals
             ? animals.Select(InspectAnimal).OrderBy(a=>a.Id).ToArray()
             : animals.Select(a => AnimalSnapshot(a)).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed,
-            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()));
+            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers());
 
     public bool TryStep()
     {
@@ -316,6 +321,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             case DeathCause.Dehydration: dehydrationDeaths++; break;
         }
         AddCarcass(animal);
+        DropInventory(animal);
         animal.Behavior = AnimalBehaviorState.None;
         deadHistory.Add(AnimalSnapshot(animal)); if(deadHistory.Count>1000) deadHistory.RemoveAt(0);
         Log($"Animal {animal.Id} ({animal.Species.Name}) died of {animal.DeathCause} at age {animal.AgeSeconds:F1}s.");

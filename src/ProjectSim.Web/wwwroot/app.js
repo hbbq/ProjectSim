@@ -6,6 +6,7 @@ const $ = id => document.getElementById(id);
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
 const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e', Meat: '#ad6654' };
 const foodNames = { Apple: 'Apples', Berry: 'Berries', Meat: 'Meat' };
+const containerNames = { Storage: 'Shared storage', DroppedResources: 'Dropped resources' };
 const sourceNames = { AppleTree: 'Apple tree', BerryBush: 'Berry bush', Carcass: 'Carcass' };
 const perceptionFields = [['plantFood', 'Plant food'], ['sameSpecies', 'Same species'], ['predators', 'Predators'], ['prey', 'Living prey'], ['carcasses', 'Carcasses']];
 const spawnerColor = '#185d64';
@@ -94,6 +95,9 @@ function clone(value) {
 }
 function format(value, digits = 1) {
   return value == null || !Number.isFinite(Number(value)) ? '—' : Number(value).toFixed(digits);
+}
+function inventoryContents(inventory) {
+  return Object.entries(inventory.quantities).map(([type, quantity]) => `${foodNames[type] ?? type} ${quantity}`).join(', ') || 'Empty';
 }
 function experimentName(value) {
   return value === 'AppleWorld' ? 'Apple World' : 'Population Dynamics';
@@ -267,6 +271,17 @@ function renderConfig() {
       hydration.details.classList.add('full');
       section.grid.append(hydration.details);
     }
+    if (species.human) {
+      const human = group('Human resources', false, `human-${index}`);
+      for (const field of [
+        ['inventoryCapacity', 'Personal inventory capacity', 1, 100000, true],
+        ['desiredFoodReserve', 'Desired personal food reserve', 0, 100000, true],
+        ['sharedStorageTarget', 'Shared storage target', 0, 100000, true],
+        ['gatherDurationSeconds', 'Gather duration (sim s)', .001, 1000000]
+      ]) numberField(human.grid, species.human, prefix + 'human.', field);
+      human.details.classList.add('full');
+      section.grid.append(human.details);
+    }
     const behavior = group('Spontaneous behavior', false, `behavior-${index}`);
     for (const field of behaviorFields) numberField(behavior.grid, species.behavior, prefix + 'behavior.', field);
     if (species.behavior.wanderExcursion) {
@@ -401,6 +416,33 @@ function renderConfig() {
     }
     form.append(waters.details);
   }
+  if (draft.storages?.length) {
+    const storages = group(`Shared storage (${draft.storages.length})`, false, 'storages');
+    storages.grid.className = '';
+    for (const [index, storage] of draft.storages.entries()) {
+      const section = group(`Storage at ${format(storage.position.x)}, ${format(storage.position.y)}`, false, `storage-${index}`);
+      const prefix = `storages.${index}.`;
+      numberField(section.grid, storage.position, prefix + 'position.', ['x', 'Position X (m)', 0, draft.width]);
+      numberField(section.grid, storage.position, prefix + 'position.', ['y', 'Position Y (m)', 0, draft.height]);
+      numberField(section.grid, storage, prefix, ['capacity', 'Inventory capacity', 1, 100000, true]);
+      numberField(section.grid, storage, prefix, ['interactionRange', 'Interaction range (m)', 0, 10000]);
+      for (const type of ['Apple', 'Berry']) {
+        const label = document.createElement('label');
+        label.className = 'checkbox-label';
+        const accepted = document.createElement('input');
+        accepted.type = 'checkbox';
+        accepted.name = prefix + 'acceptedTypes.' + type;
+        accepted.checked = storage.acceptedTypes.includes(type);
+        accepted.onchange = () => {
+          storage.acceptedTypes = ['Apple', 'Berry'].filter(value => value === type ? accepted.checked : storage.acceptedTypes.includes(value));
+        };
+        label.append(accepted, document.createTextNode(`Accept ${foodNames[type].toLowerCase()}`));
+        section.grid.append(label);
+      }
+      storages.grid.append(section.details);
+    }
+    form.append(storages.details);
+  }
   const note = document.createElement('p');
   note.className = 'hint';
   note.textContent = 'Durations use simulated seconds unless labelled wall time. Reproduction cost must cover offspring satiety. Individual variation applies to speed, basal consumption and lifespan.';
@@ -528,11 +570,12 @@ function render() {
   $('limitMessage').textContent = `The population safety limit of ${state.config.populationLimit} living animals has been reached. New animals are blocked while the limit is full.`;
   if (document.activeElement !== $('speedInput')) $('speedInput').value = state.speed;
   const selector = $('entitySelect');
-  const signature = `${state.generation}|${(state.waterSources ?? []).map(source => source.id).join(',')}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.filter(animal => animal.isAlive).map(animal => animal.id).join(',')}`;
+  const signature = `${state.generation}|${(state.containers ?? []).map(container => container.id).join(',')}|${(state.waterSources ?? []).map(source => source.id).join(',')}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.filter(animal => animal.isAlive).map(animal => animal.id).join(',')}`;
   if (selector.dataset.entities !== signature) {
     selector.replaceChildren(new Option('Select an entity', ''));
     for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
     for (const source of state.waterSources ?? []) selector.add(new Option(`Water source ${source.id}`, `water:${source.id}`));
+    for (const container of state.containers ?? []) selector.add(new Option(`${containerNames[container.kind] ?? container.kind} ${container.id}`, `container:${container.id}`));
     for (const spawner of spawners) selector.add(new Option(`${spawner.species} · Spawner ${spawner.id}`, `spawner:${spawner.id}`));
     for (const animal of state.animals.filter(animal => animal.isAlive)) selector.add(new Option(`${animal.species} · Animal ${animal.id}`, `animal:${animal.id}`));
     selector.dataset.entities = signature;
@@ -560,7 +603,9 @@ function render() {
     { label: 'Carcass', sprite: sourceSprite('Carcass') },
     ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
     ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
-    { label: 'Water source', sprite: 'water' }
+    { label: 'Water source', sprite: 'water' },
+    ...((state.containers ?? []).some(container => container.kind === 'Storage') ? [{ label: 'Shared storage', sprite: 'storage' }] : []),
+    ...((state.containers ?? []).some(container => container.kind === 'DroppedResources') ? [{ label: 'Dropped resources', sprite: 'dropped' }] : [])
   ]);
   renderInspector();
   $('worldCanvas').setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters. Click an entity or use the entity selector to inspect it.`);
@@ -571,7 +616,7 @@ function render() {
 }
 function renderInspector() {
   const [kind, id] = selected.split(':');
-  const collection = { source: state?.sources, water: state?.waterSources, spawner: state?.spawners, animal: state?.animals?.filter(animal => animal.isAlive) }[kind];
+  const collection = { container: state?.containers, source: state?.sources, water: state?.waterSources, spawner: state?.spawners, animal: state?.animals?.filter(animal => animal.isAlive) }[kind];
   const entity = collection?.find(item => String(item.id) === id);
   const panel = $('inspector');
   panel.replaceChildren();
@@ -582,11 +627,21 @@ function renderInspector() {
   const title = document.createElement('h2');
   title.textContent = kind === 'source'
     ? `${sourceNames[entity.kind] ?? entity.kind} ${entity.id}`
+    : kind === 'container' ? `${containerNames[entity.kind] ?? entity.kind} ${entity.id}`
     : kind === 'water' ? `Water source ${entity.id}`
     : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
   let rows;
-  if (kind === 'source') {
+  if (kind === 'container') {
+    rows = [
+      ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
+      ['Inventory contents', inventoryContents(entity.inventory)],
+      ['Occupied / capacity', `${entity.inventory.occupied} / ${entity.inventory.capacity}`],
+      ['Available capacity', entity.inventory.available],
+      ['Accepted resources', entity.inventory.acceptedTypes.join(', ')],
+      ['Interaction range', `${format(entity.interactionRange)} m`]
+    ];
+  } else if (kind === 'source') {
     rows = [
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
       ['Food type', entity.foodType], [entity.kind === 'Carcass' ? 'Available meat' : 'Available food', `${entity.food} / ${entity.capacity}`],
@@ -654,6 +709,14 @@ function renderInspector() {
       ['Minimum reproductive age', `${format(species.minimumReproductiveAgeSeconds)} sim s`],
       ['Reproduction cost', format(species.reproductionEnergyCost)],
       ['Reproduction satiety threshold', format(species.reproductionSatietyThreshold)],
+      ...(entity.inventory ? [
+        ['Personal inventory', inventoryContents(entity.inventory)],
+        ['Inventory occupied / capacity', `${entity.inventory.occupied} / ${entity.inventory.capacity}`],
+        ['Inventory available capacity', entity.inventory.available],
+        ['Desired personal food reserve', entity.human?.desiredFoodReserve ?? species.human?.desiredFoodReserve ?? 'Unknown'],
+        ['Designated storage', entity.designatedStorageId ?? 'None'],
+        ['Designated storage location', entity.designatedStoragePosition ? `${format(entity.designatedStoragePosition.x)}, ${format(entity.designatedStoragePosition.y)} m` : 'None']
+      ] : []),
       ['Behavior', entity.behavior ?? 'None'],
       ['Behavior time remaining', entity.behaviorRemainingSeconds == null ? '—' : `${format(entity.behaviorRemainingSeconds, 2)} sim s`],
       ['Behavior destination', entity.behaviorDestination ? `${format(entity.behaviorDestination.x)}, ${format(entity.behaviorDestination.y)} m` : 'None'],
@@ -715,7 +778,7 @@ function drawWorldOverlays(ctx, map, layer) {
   const { scale, ox, oy } = map;
   if (layer === 'over') {
     const [kind, id] = selected.split(':');
-    const collections = { source: state.sources, water: state.waterSources, animal: state.animals.filter(animal => animal.isAlive), spawner: state.spawners };
+    const collections = { container: state.containers, source: state.sources, water: state.waterSources, animal: state.animals.filter(animal => animal.isAlive), spawner: state.spawners };
     const entity = collections[kind]?.find(item => String(item.id) === id);
     if (entity) {
       const pos = map.point(entity, kind === 'animal');
@@ -744,7 +807,7 @@ function drawWorldOverlays(ctx, map, layer) {
     }
     return;
   }
-  const source = state.sources.find(item => selected === `source:${item.id}`) ?? state.waterSources?.find(item => selected === `water:${item.id}`);
+  const source = state.sources.find(item => selected === `source:${item.id}`) ?? state.waterSources?.find(item => selected === `water:${item.id}`) ?? state.containers?.find(item => selected === `container:${item.id}`);
   if (source) {
     const pos = map.point(source);
     ctx.strokeStyle = '#175b9b77';
@@ -831,7 +894,7 @@ function drawWorldOverlays(ctx, map, layer) {
     const targetId = selectedAnimal.currentActivity?.targetId;
     const prey = selectedAnimal.behavior === 'Hunt'
       ? state.animals.find(animal => animal.id === targetId && selectedAnimal.detectedEntities?.some(detected => detected.id === targetId)) : null;
-    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId);
+    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId) ?? state.containers?.find(container => container.id === selectedAnimal.currentActivity?.targetId);
     if (target) {
       const animalPoint = point(selectedAnimal, true);
       const targetPoint = point(target, Boolean(prey));
@@ -852,7 +915,7 @@ $('worldCanvas').onclick = event => {
   const y = event.clientY - rect.top;
   let nearest = '';
   let distance = 23;
-  for (const [kind, entities] of [['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
+  for (const [kind, entities] of [['container', state.containers ?? []], ['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
     for (const entity of entities) {
       const pos = worldMap.point(entity, kind === 'animal');
       const current = Math.hypot(pos.x - x, pos.y - y);

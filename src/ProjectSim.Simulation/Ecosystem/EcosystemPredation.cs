@@ -8,6 +8,7 @@ public sealed partial class EcosystemSimulation
     private static SpeciesDefinition DetachSpecies(SpeciesDefinition species) => species with
     {
         CompatibleFoodTypes = species.CompatibleFoodTypes.ToArray(),
+        ThreatSpecies = species.ThreatSpecies?.ToArray(),
         Predator = species.Predator is { } predator
             ? predator with { PreySpecies = Array.AsReadOnly(predator.PreySpecies.ToArray()) }
             : null
@@ -70,7 +71,10 @@ public sealed partial class EcosystemSimulation
         animalById.TryGetValue(id, out var candidate) && IsPrey(predator, candidate) &&
         Within(predator.Position, candidate.Position, predator.Species.Perception.Prey) ? candidate : null;
 
-    private static bool IsPredatorOf(Animal other, Animal animal) => IsPrey(other, animal) && other.IsAlive;
+    private static bool IsPredatorOf(Animal other, Animal animal) => other.IsAlive &&
+        (animal.Species.ThreatSpecies is { } threats
+            ? threats.Contains(other.Species.Name, StringComparer.Ordinal)
+            : IsPrey(other, animal));
 
 
 
@@ -167,12 +171,13 @@ public sealed partial class EcosystemSimulation
             RemainingPlan = Array.Empty<string>(), Behavior = AnimalBehavior.None, BehaviorDestination = null,
             BehaviorRemainingSeconds = null, BehaviorExpiresAt = null, BehaviorTargetId = null,
             FleeUntil = null, LastThreatPosition = null, WanderLegsRemaining = 0,
-            SocialNeighbors = Array.Empty<int>(), SocialCenter = null, Perception = null, DecisionError = null
+            SocialNeighbors = Array.Empty<int>(), SocialCenter = null, Perception = null, DecisionError = null,
+            Inventory = null, Human = null, DesignatedStorageId = null, DesignatedStoragePosition = null
         });
         var settings = new ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             new Dictionary<string, AnimalBehaviorConfig> { [observer.Species.Name] = observer.Species.Behavior });
         return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
-            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator);
+            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer));
     }
 }

@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 8;
+    internal const int SaveFormatVersion = 9;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -71,9 +71,9 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false, introduceHumans: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,7 +93,7 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : SaveFormatVersion;
+            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : introduceHumans ? 8 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             if (version is >= 5 and <= 7)
@@ -129,7 +129,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -140,7 +140,9 @@ internal sealed class WorldStore : IDisposable
             throw new ArgumentException("Water introduction must be prepared as its own upgrade.");
         if (refineBehavior && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || metricsInterval is not null))
             throw new ArgumentException("Behavior refinements must be prepared as their own upgrade.");
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior);
+        if (introduceHumans && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || refineBehavior || metricsInterval is not null))
+            throw new ArgumentException("Human introduction must be prepared as its own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior, introduceHumans);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -180,6 +182,13 @@ internal sealed class WorldStore : IDisposable
         }
         if (refineBehavior)
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = ForeverWorldRefinements.Apply(previous.Simulation) };
+        HumanIntroductionReport? humanIntroduction = null;
+        if (introduceHumans)
+        {
+            var result = ForeverWorldHumans.Introduce(previous.Simulation);
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
+            humanIntroduction = result.Report;
+        }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
         var history = TimelineHistory.Restore(store.HistoryDirectory, previous.Id, previous.HistoryCursor,
@@ -272,6 +281,24 @@ internal sealed class WorldStore : IDisposable
                     s.Behavior.MaxSearchLegDistance, s.Behavior.SearchAngleVariationDegrees
                 }).ToArray() },
                 "New flee directions vary by up to 30 degrees. Food and water searches use persistent directional Forage legs of 8 to 16 m with up to 30 degrees of variation."));
+        }
+        if (humanIntroduction is not null)
+        {
+            migration ??= "Migrated format 8 to 9, expanded the world to 96 by 72 meters, added resources, reusable inventories, shared food storage, and a human species and ordinary population spawner. Existing state and history carried forward at the saved boundary.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "WorldExpanded",
+                new { humanIntroduction.PreviousWidth, humanIntroduction.PreviousHeight, humanIntroduction.Width, humanIntroduction.Height,
+                    humanIntroduction.PlacementSeed, humanIntroduction.AddedFoodSourceIds, humanIntroduction.AddedWaterSourceIds,
+                    appleTrees = 28, berryBushes = 20, waterSources = 7 },
+                "Expanded Forever World to 96 by 72 meters with 28 apple trees, 20 berry bushes and seven water sources."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "HumansIntroduced", humanIntroduction,
+                "Introduced humans through an asynchronous population spawner with a minimum population of three."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "InventoriesIntroduced",
+                new { resourceTypes = new[] { FoodType.Apple, FoodType.Berry }, humanIntroduction.Human.Human,
+                    activities = new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw" } },
+                "Introduced reusable inventories, gathering, carried food consumption and atomic resource transfers."));
+            records.Add(history.Record(++sequence, tick, seconds, "event", "SharedStorageIntroduced",
+                new { humanIntroduction.StorageId, humanIntroduction.Storage },
+                "Introduced freely accessible shared food storage near the human spawner and water."));
         }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;

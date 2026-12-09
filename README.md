@@ -4,13 +4,19 @@ ProjectSim is a small .NET simulation sandbox. The same viewer and command-line 
 
 ## Environments
 
-[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 64 × 48 m world has 16 apple trees, 12 berry bushes, four water sources and three species with population spawners. The deployed ecology spaces meals by minutes and lifespans by days. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, and shared food storage near the human spawner. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
 ## Aquarium Mode
 
-Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows living animals, water sources, spawners and the exact available count on each plant and carcass, including zero. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, water seeking, scavenging, hunting, fleeing and resting. They can be turned off from the top bar.
+Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows animals, humans, water sources, spawners and inventories on the ground. Plants, carcasses and containers show their available food counts. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, water seeking, scavenging, hunting, fleeing, resting, gathering and hauling food. They can be turned off from the top bar.
 
-Both viewers share original local sprites and client-side position interpolation. Use the detailed viewer to inspect entities, activities, charts and history. Forever World's 16 apple trees produce at intervals of 256 ± 43 simulated seconds and its 12 berry bushes at 245 ± 37 simulated seconds. Persistent metrics are sampled every 600 simulated seconds.
+Both viewers share original local sprites and client-side position interpolation. Use the detailed viewer to inspect entities, activities, charts and history. Forever World's apple trees produce at intervals of 256 ± 43 simulated seconds and its berry bushes at 245 ± 37 simulated seconds. Persistent metrics are sampled every 600 simulated seconds.
+
+## The first humans
+
+Humans carry up to ten apples or berries, aim to keep three units for themselves and sometimes deliver surplus to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover resources through local perception. They flee Species C. On death, the carcass and any carried food remain at the death site for other creatures to use.
+
+Select **The First Humans** in Lab to watch three humans arrive through the asynchronous spawner. Select a human or storage container for inventory and activity details.
 
 ## Start Lab with BQ
 

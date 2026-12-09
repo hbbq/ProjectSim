@@ -72,7 +72,7 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
             return false;
         }
         if (request.SourceId is int sourceId &&
-            context.World.FindWater(sourceId) is null &&
+            context.World.FindWater(sourceId) is null && !context.World.HasInventoryTarget(sourceId) &&
             (context.World.FindFood(sourceId) is not { } source || source.IsExpired(context.World.Clock.SimulatedSeconds)))
         {
             Reason = "Source is no longer available";

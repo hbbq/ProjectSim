@@ -13,6 +13,24 @@ internal static class WorldMetrics
         var animals = world.Animals;
         var animalsBySpecies = animals.ToLookup(animal => animal.Species.Name, StringComparer.Ordinal);
         var points = new List<WorldMetricObservation>();
+        var containers = world.ObserveContainers();
+        var humans = world.ObserveLiving().Animals.Where(animal => animal.Human is not null).ToArray();
+        var humanSpecies = statistics.Species.Where(species => world.Config.Species.Single(s => s.Name == species.Name).Human is not null).ToArray();
+        Add("human.population.living", humans.Length);
+        Add("human.population.natural_births", humanSpecies.Sum(species => species.Births));
+        Add("human.population.deaths", humanSpecies.Sum(species => species.Deaths));
+        Add("human.population.spawned", humanSpecies.Sum(species => species.Spawned));
+        Add("human.food.carried", statistics.Humans?.CarriedFood ?? 0);
+        Add("storage.food.held", containers.Where(container => container.Kind == InventoryContainerKind.Storage).Sum(container => container.Inventory.Occupied));
+        Add("dropped_resources.food.held", containers.Where(container => container.Kind == InventoryContainerKind.DroppedResources).Sum(container => container.Inventory.Occupied));
+        Add("resources.gathered", world.ResourceTotals.Gathered);
+        Add("resources.consumed", world.ResourceTotals.Consumed);
+        Add("resources.deposited", world.ResourceTotals.Deposited);
+        Add("resources.withdrawn", world.ResourceTotals.Withdrawn);
+        foreach (var activity in new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw" })
+            Add("human.activity.count", humans.Count(animal => animal.CurrentActivity is { Status: "Running" } current && current.Name == activity), Dimension("activity", activity));
+        foreach (var behavior in humans.GroupBy(animal => animal.Behavior))
+            Add("human.behavior.count", behavior.Count(), Dimension("behavior", behavior.Key.ToString()));
 
         Add("population.living", statistics.LivingAnimals);
         Add("population.natural_births", statistics.Births);
@@ -68,12 +86,14 @@ internal static class WorldMetrics
             Add("food.available", food.Available, Dimension("foodType", food.FoodType.ToString()));
 
         var sources = world.Sources.Concat(world.Carcasses).ToArray();
-        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count);
+        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count);
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));
         Add("entity.count", world.Spawners.Count, Dimension("entityType", nameof(Spawner)));
         Add("entity.count", world.WaterSources.Count, Dimension("entityType", nameof(WaterSource)));
+        foreach (var kind in Enum.GetValues<InventoryContainerKind>())
+            Add("entity.count", containers.Count(container => container.Kind == kind), Dimension("entityType", kind.ToString()));
 
         return points.ToArray();
 

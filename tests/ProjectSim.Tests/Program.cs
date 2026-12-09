@@ -5,6 +5,16 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Human introduction preserves existing world entities, activities and timelines", HumanMigrationTests.PreservesExistingWorld),
+    ("Humans prioritize needs, carry food and stop gathering at their reserve", HumanBehaviorTests.NeedsAndReserves),
+    ("Humans use designated storage knowledge and complete bounded storage errands", HumanBehaviorTests.StorageErrandsAndKnowledge),
+    ("Human fleeing and predator prey compatibility are independently configured", HumanBehaviorTests.IndependentThreatRelationship),
+    ("Asynchronous humans deliver surplus and return to leisure", HumanBehaviorTests.AsynchronousStorageExcursion),
+    ("Gathering carries resources and inventory meals apply nutrition once", ResourceTests.GatheringAndConsumption),
+    ("Gather contention reserves one unit and abort conserves resources through production", ResourceTests.ContentionAndCompensation),
+    ("Inventory transfers validate quantity, distance, acceptance and total capacity", ResourceTests.TransfersAndCapacity),
+    ("Gather reservations, carried meals and queued transfers survive checkpoint restore", ResourceTests.ReservedActivitiesPersist),
+    ("Death refunds a reserved inventory meal into a persistent dropped container", ResourceTests.DeathPreservesCarriedResources),
     ("Death carcasses preserve species meat, cause modifiers and original identity", HydrationTests.DeathCarcasses),
     ("Water migration preserves world state, activities and asynchronous execution", HydrationTests.WaterMigration),
     ("Hydration charges basal use and actual movement distance", HydrationTests.ConsumptionAndMovement),

@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## The first humans · 2026-12-09
+
+The standard asynchronous Lab preset ran for 1,568 simulated seconds. Three humans spawned, gathered 33 units, ate four, deposited 23 and withdrew three. Shared storage finished with 14 apples and six berries. Observation included gathering, hauling, rest, wandering and socializing. A second 180-second run started humans hungry and thirsty. Three humans spawned and completed nine carried meals and three drinks. The controlled runs exercised the mechanisms over short windows.
+
+The solution built with zero warnings and all 67 semantic checks passed. Browser checks passed against Lab and the paused upgraded Forever World. Actual live browser inspection showed the three humans, their inventories, the shared crate and its resource count on the larger map. The format 8 rehearsal preserved an existing carcass and 16 active activities. Focused tests covered active reservations, transfers and death compensation through save and restore.
+
+Forever World kept its world and timeline at tick 585,646 and resumed at 5×. The first human appeared two ticks after resume. At the preserved periodic deadline of tick 591,638, the three humans carried nine units and the shared crate held four. All three were fleeing at that sample. The copied running save validated at tick 597,192 with all three human inventories and the shared storage contents. In 30 live polls, 18 showed a pending decision and 17 subsequent polls showed an advancing tick. See the [Forever World operations log](forever-world.md#the-first-humans).
+
 ## Targeted behavior refinements · 2026-12-09
 
 Forever World release 1.0.0-forever.8 accumulated 564 failed attacks and zero kills before the cutover. The old activity rechecked range after a one-second windup, before its seeded roll. The focused moving-prey case reproduced a prey leaving the 1 m range during that interval. The legacy counter combined failures from the completion check and misses from the 40% probability roll.

@@ -54,6 +54,8 @@ public sealed record SpeciesDefinition
     public int? CarcassMeatUnits { get; init; }
     public PredatorConfig? Predator { get; init; }
     public HydrationConfig Hydration { get; init; } = new();
+    public HumanConfig? Human { get; init; }
+    public string[]? ThreatSpecies { get; init; }
 }
 public sealed record EcosystemConfig
 {
@@ -77,6 +79,7 @@ public sealed record EcosystemConfig
     public SpawnerConfig[] Spawners { get; init; } = [];
     public CarcassConfig? Carcass { get; init; }
     public WaterSourceConfig[] WaterSources { get; init; } = [];
+    public StorageConfig[] Storages { get; init; } = [];
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -94,6 +97,10 @@ public sealed record EcosystemConfig
         Carcass?.Validate();
         Check(WaterSources is not null && WaterSources.Length <= 500 && WaterSources.All(source => source is not null), "At most 500 water sources are supported.");
         foreach (var source in WaterSources!) source.Validate(bounds);
+        Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&
+            bounds.Contains(storage.Position) && storage.Capacity is >= 1 and <= 100000 &&
+            In(storage.InteractionRange, .001, 10000) && storage.AcceptedTypes is { Length: > 0 } &&
+            storage.AcceptedTypes.All(type => type is FoodType.Apple or FoodType.Berry)), "Invalid storage configuration.");
         foreach(var s in Sources!)
         {
             Check(s.Kind is FoodSourceKind.AppleTree or FoodSourceKind.BerryBush && s.FoodType is FoodType.Apple or FoodType.Berry && bounds.Contains(s.Position),"Invalid plant source type or position.");
@@ -104,6 +111,10 @@ public sealed record EcosystemConfig
         var definitions=Species!;
         Check(definitions.Select(s=>s.Name).Distinct(StringComparer.Ordinal).Count()==definitions.Length,"Species names must be unique.");
         Check(definitions.Sum(s=>(long)s.InitialPopulation)<=PopulationLimit,"Initial population exceeds safety limit.");
+        if (definitions.Any(s => s.Human is not null))
+            foreach (var group in Sources!.GroupBy(source => source.FoodType))
+                Check(group.Select(source => (source.EnergyPerUnit, source.HydrationPerUnit, source.ConsumptionDurationSeconds))
+                    .Distinct().Count() == 1, $"Stored {group.Key} must have consistent nutrition and meal duration.");
         foreach(var s in definitions)
         {
             Check(s.CarcassMeatUnits is null or >= 1 and <= 100000, "Invalid species carcass meat amount.");
@@ -113,7 +124,17 @@ public sealed record EcosystemConfig
             Check(s.CompatibleFoodTypes is not null&&s.CompatibleFoodTypes.All(Enum.IsDefined),"Invalid compatible food types.");
             Check(In(s.MinimumReproductiveAgeSeconds,0)&&In(s.ReproductionCooldownSeconds,.001)&&In(s.ReproductionSatietyThreshold,0,s.MaxSatiety),"Invalid reproduction age, cooldown or threshold.");
             Check(In(s.ReproductionEnergyCost,0,s.MaxSatiety)&&In(s.OffspringInitialSatiety,.001,s.MaxSatiety)&&s.ReproductionEnergyCost>=s.OffspringInitialSatiety,"Reproduction cost must cover offspring satiety.");
-            Check(In(s.MaximumLifespanSeconds,.001),"Lifespan must be positive.");
+            Check(In(s.MaximumLifespanSeconds, .001, 100 * 365 * 86400.0), "Invalid maximum lifespan.");
+            Check(s.ThreatSpecies is null || s.ThreatSpecies.All(name =>
+                definitions.Any(other => other.Name == name && other.Name != s.Name)), "Invalid perceived threat species.");
+            if (s.Human is { } human)
+                Check(human.InventoryCapacity is >= 1 and <= 100000 &&
+                    human.DesiredFoodReserve >= 0 && human.DesiredFoodReserve <= human.InventoryCapacity &&
+                    human.SharedStorageTarget >= 0 && human.DesignatedStorageIndex is null or >= 0 &&
+                    (human.DesignatedStorageIndex is not int storageIndex || storageIndex < Storages!.Length) &&
+                    In(human.GatherDurationSeconds, .001) && s.Predator is null &&
+                    s.CompatibleFoodTypes!.All(type => type is FoodType.Apple or FoodType.Berry),
+                    "Invalid human inventory, food, storage reference or gathering duration.");
             Check(s.Behavior is not null,"Missing animal behavior settings.");
             s.Behavior!.Validate();
             Check(s.MovementModes is not null,"Missing movement mode settings.");

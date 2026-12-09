@@ -28,6 +28,7 @@ public static class ExperimentPresets
     private static EcosystemConfig Population(FoodSourceConfig[] sources) => new() {Sources=sources,Species=[SpeciesA,SpeciesB],WaterSources=[new() {Position=new(10,10)},new() {Position=new(30,22)}]};
     public static IReadOnlyList<ExperimentPreset> All { get; } = Array.AsReadOnly(new[]
     {
+        new ExperimentPreset("The First Humans",ForeverWorldHumans.LabConfig),
         new ExperimentPreset("Abundant ecosystem",Population(Sources(10,5,1.5))),
         new ExperimentPreset("Limited ecosystem",Population(Sources(2,1,18,2))),
         new ExperimentPreset("Apple competition",Population(Sources(4,0,6,4))),
@@ -58,5 +59,5 @@ public static class ExperimentPresets
             Spawners=[new() { Species="Species C",Position=new(56,40),SpawnRadius=4,MinimumPopulation=1,DecisionIntervalSeconds=30 }]
         })
     });
-    public static ExperimentPreset Default => All[3];
+    public static ExperimentPreset Default => All[4];
 }

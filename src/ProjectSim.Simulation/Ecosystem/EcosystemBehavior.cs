@@ -8,7 +8,8 @@ public sealed record AnimalBehaviorCounts(int Resting, int Wandering, int Social
 public sealed partial class EcosystemSimulation
 {
     private static bool Eating(PlanExecutor<EcosystemActorContext> execution) =>
-        execution.Current is ConsumeFoodActivity { Status: ActivityStatus.Running };
+        execution.Current is { Status: ActivityStatus.Running } activity &&
+        activity.Name is ConsumeFoodActivity.ActivityName or "ConsumeFromInventory";
 
     private static bool Consuming(PlanExecutor<EcosystemActorContext> execution) =>
         Eating(execution) || execution.Current is DrinkActivity { Status: ActivityStatus.Running };
@@ -38,33 +39,44 @@ public sealed partial class EcosystemSimulation
         }
         if (Consuming(execution)) return Decision<EcosystemActorContext>.Keep();
 
-        var hungry = animal.Satiety < animal.Species.HungerThreshold;
-        var seekingFood = kind is AnimalBehavior.Forage or AnimalBehavior.SearchForFood or AnimalBehavior.Hunt;
-        var preferWater = ForagingController.PreferWater(animal.Satiety, animal.Species.HungerThreshold,
-            animal.Hydration, animal.Species.Hydration.ThirstThreshold);
-        var seekingWater = kind is AnimalBehavior.SeekWater or AnimalBehavior.SearchForWater;
-        var opportunistic = animal.Species.Predator is { } predator &&
-            animal.Satiety < predator.ScavengingThreshold(animal.Species.HungerThreshold);
-        var visibleCarcasses = kind == AnimalBehavior.Scavenge || opportunistic && !hungry
-            ? FoodDetections(animal).Where(contact => contact.Kind == DetectionKind.Carcass && contact.Source.Food > 0)
-                .Select(contact => contact.Source.Id).ToArray()
-            : Array.Empty<int>();
-        var visibleWater = WaterDetections(animal).Select(source => source.Id).ToArray();
-        var waterContextChanged = kind == AnimalBehavior.SeekWater
-            ? proposal.Behavior.TargetId is not int water || !visibleWater.Contains(water)
-            : visibleWater.Length > 0;
-        var foodContextChanged = kind == AnimalBehavior.Scavenge
-            ? !(hungry || opportunistic) || proposal.Behavior.TargetId is not int carcass || !visibleCarcasses.Contains(carcass)
-            : hungry != seekingFood || visibleCarcasses.Length > 0 ||
-                kind == AnimalBehavior.SearchForFood &&
-                    (FoodDetections(animal).Any(contact => contact.Source.Food > 0) ||
-                     AnimalDetections(animal).Any(contact => contact.Kind == DetectionKind.Prey));
-        var contextChanged = preferWater != seekingWater || (seekingWater ? waterContextChanged : foodContextChanged);
-        if (contextChanged)
+        if (animal.Species.Human is not null)
         {
-            // Recheck needs and detections when a detached decision reaches the live boundary.
-            execution.Reconsider = true;
-            return Decision<EcosystemActorContext>.Keep();
+            if (HumanContextChanged(animal, proposal))
+            {
+                execution.Reconsider = true;
+                return Decision<EcosystemActorContext>.Keep();
+            }
+        }
+        else
+        {
+            var hungry = animal.Satiety < animal.Species.HungerThreshold;
+            var seekingFood = kind is AnimalBehavior.Forage or AnimalBehavior.SearchForFood or AnimalBehavior.Hunt;
+            var preferWater = ForagingController.PreferWater(animal.Satiety, animal.Species.HungerThreshold,
+                animal.Hydration, animal.Species.Hydration.ThirstThreshold);
+            var seekingWater = kind is AnimalBehavior.SeekWater or AnimalBehavior.SearchForWater;
+            var opportunistic = animal.Species.Predator is { } predator &&
+                animal.Satiety < predator.ScavengingThreshold(animal.Species.HungerThreshold);
+            var visibleCarcasses = kind == AnimalBehavior.Scavenge || opportunistic && !hungry
+                ? FoodDetections(animal).Where(contact => contact.Kind == DetectionKind.Carcass && contact.Source.Food > 0)
+                    .Select(contact => contact.Source.Id).ToArray()
+                : Array.Empty<int>();
+            var visibleWater = WaterDetections(animal).Select(source => source.Id).ToArray();
+            var waterContextChanged = kind == AnimalBehavior.SeekWater
+                ? proposal.Behavior.TargetId is not int water || !visibleWater.Contains(water)
+                : visibleWater.Length > 0;
+            var foodContextChanged = kind == AnimalBehavior.Scavenge
+                ? !(hungry || opportunistic) || proposal.Behavior.TargetId is not int carcass || !visibleCarcasses.Contains(carcass)
+                : hungry != seekingFood || visibleCarcasses.Length > 0 ||
+                    kind == AnimalBehavior.SearchForFood &&
+                        (FoodDetections(animal).Any(contact => contact.Source.Food > 0) ||
+                         AnimalDetections(animal).Any(contact => contact.Kind == DetectionKind.Prey));
+            var contextChanged = preferWater != seekingWater || (seekingWater ? waterContextChanged : foodContextChanged);
+            if (contextChanged)
+            {
+                // Recheck needs and detections when a detached decision reaches the live boundary.
+                execution.Reconsider = true;
+                return Decision<EcosystemActorContext>.Keep();
+            }
         }
 
         if (proposal.Behavior.ExpiresAt is double deadline &&
@@ -78,7 +90,8 @@ public sealed partial class EcosystemSimulation
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
-        if ((kind is AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.SeekWater) &&
+        if ((kind is AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.SeekWater or
+            AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw) &&
             proposal.Plan is null && (!execution.HasPlan || execution.Current?.TargetId != proposal.Behavior.TargetId))
         {
             execution.Reconsider = true;
@@ -100,6 +113,21 @@ public sealed partial class EcosystemSimulation
             ? proposal.Behavior with { ExpiresAt = Clock.SimulatedSeconds + seconds }
             : proposal.Behavior;
         return decision;
+    }
+
+    private static bool HumanContextChanged(Animal animal, AnimalDecision proposal)
+    {
+        var kind = proposal.Behavior.Kind;
+        var preferWater = ForagingController.PreferWater(animal.Satiety, animal.Species.HungerThreshold,
+            animal.Hydration, animal.Species.Hydration.ThirstThreshold);
+        if (preferWater != (kind is AnimalBehavior.SeekWater or AnimalBehavior.SearchForWater)) return true;
+        if (preferWater) return false;
+        var hungry = animal.Satiety < animal.Species.HungerThreshold;
+        var carryingFood = animal.Inventory!.Observe().Quantities.Any(pair => pair.Value > 0 &&
+            animal.Species.CompatibleFoodTypes.Contains(pair.Key));
+        if (hungry && carryingFood) return kind != AnimalBehavior.ConsumeInventory;
+        if (hungry) return kind is not (AnimalBehavior.Gather or AnimalBehavior.Withdraw or AnimalBehavior.SearchForFood);
+        return kind == AnimalBehavior.ConsumeInventory;
     }
 
     private void UpdateBehaviorAfterActivity(Animal animal, PlanExecutor<EcosystemActorContext> execution)

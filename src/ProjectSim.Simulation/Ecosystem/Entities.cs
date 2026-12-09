@@ -37,6 +37,7 @@ public sealed class FoodSource : Entity, ISpatial
     public string? Species { get; }
     public DeathCause? DeathCause { get; }
     internal int Reservations { get; private set; }
+    internal int GatherReservations { get; private set; }
     internal bool IsExpired(double now) => ExpiresAt is double expiration && now + 1e-9 >= expiration;
     private static double Interval(FoodSourceConfig config,DeterministicRandom random) => config.ProductionIntervalSeconds+(random.NextDouble()*2-1)*config.ProductionVariationSeconds;
     internal void Advance(double now,DeterministicRandom random)
@@ -44,7 +45,7 @@ public sealed class FoodSource : Entity, ISpatial
         // Account for every production interval, including ticks larger than the interval.
         while(now+1e-9>=NextProductionAt)
         {
-            if(Food<Capacity) Food++;
+            if (Food + GatherReservations < Capacity) Food++;
             NextProductionAt+=Interval(Config,random);
         }
     }
@@ -61,7 +62,23 @@ public sealed class FoodSource : Entity, ISpatial
     internal void ReleaseReservation(bool returnFood)
     {
         Reservations--;
-        if (returnFood && Food < Capacity) Food++;
+        if (returnFood && Food + GatherReservations < Capacity) Food++;
+    }
+
+    internal bool ReserveGather()
+    {
+        if (Food <= 0) return false;
+        Food--;
+        GatherReservations++;
+        return true;
+    }
+
+    internal void RestoreGatherReservation() => GatherReservations++;
+
+    internal void ReleaseGather(bool returnFood)
+    {
+        GatherReservations--;
+        if (returnFood) Food++;
     }
 }
 public sealed class Animal : Entity, ISpatial, INourishable
@@ -69,6 +86,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
     public Animal(int id,Position position,SpeciesDefinition species,double variation,DeterministicRandom random,double? initialSatiety=null,double? initialHydration=null) : base(id)
     {
         Position=position; Species=species;
+        Inventory = CreateInventory(species);
         double Sample(double value) => variation==0?value:value*(1+(random.NextDouble()*2-1)*variation);
         Speed=Sample(species.MovementSpeed); BasalEnergyPerSecond=Sample(species.BasalEnergyPerSecond);
         MaximumLifespanSeconds=Sample(species.MaximumLifespanSeconds);
@@ -81,6 +99,9 @@ public sealed class Animal : Entity, ISpatial, INourishable
     internal Animal(AnimalCheckpoint state, SpeciesDefinition species) : base(state.Id)
     {
         Species = species;
+        Inventory = CreateInventory(species);
+        if ((Inventory is null) != (state.Inventory is null)) throw new InvalidDataException("Inventory does not match species.");
+        if (state.Inventory is { } inventory) Inventory!.Restore(inventory);
         Position = state.Position;
         Speed = state.Speed;
         BasalEnergyPerSecond = state.BasalEnergyPerSecond;
@@ -93,6 +114,9 @@ public sealed class Animal : Entity, ISpatial, INourishable
 
     public AnimalBehaviorState Behavior { get; internal set; } = AnimalBehaviorState.None;
     public SpeciesDefinition Species { get; }
+    public Inventory? Inventory { get; }
+    private static Inventory? CreateInventory(SpeciesDefinition species) => species.Human is { } human
+        ? new Inventory(human.InventoryCapacity, [FoodType.Apple, FoodType.Berry]) : null;
     public AnimalOrigin Origin { get; internal set; }
     public Position Position { get; private set; }
     public double Speed { get; }
@@ -161,10 +185,12 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     AnimalBehavior Behavior,double? BehaviorRemainingSeconds,Position? BehaviorDestination,IReadOnlyList<int> SocialNeighbors,
     Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, double Hydration,HydrationConfig HydrationSettings, PerceptionConfig? Perception=null,
     IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null,
-    double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null)
+    double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null,
+    InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
-    IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null);
+    IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,
+    IReadOnlyList<InventoryContainerState>? Containers=null);
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);
@@ -173,7 +199,7 @@ public sealed record FoodStatistics(FoodType FoodType,int Available);
 public sealed record HistorySample(long Tick,double SimulatedSeconds,int LivingAnimals,int Births,int Deaths,int StarvationDeaths,int OldAgeDeaths,
     IReadOnlyList<SpeciesStatistics> Species,IReadOnlyList<FoodStatistics> Food,bool PopulationLimitReached,long Spawned,
     int PredationDeaths=0,int CarcassCount=0,long SuccessfulAttacks=0,long FailedAttacks=0,int DehydrationDeaths=0,long CompletedDrinks=0,
-    long AttackProbabilityFailures=0,long AttackEligibilityFailures=0);
+    long AttackProbabilityFailures=0,long AttackEligibilityFailures=0,HumanResourceStatistics? Humans=null);
 public sealed record SimulationEvent(long Tick,string Message);
 
 public sealed class DelayedController(IController<WorldObservation,EcosystemActorContext> inner,double delaySeconds) : IController<WorldObservation,EcosystemActorContext>
