@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## Water, thirst and carcass lifecycle · 2026-12-09
+
+Two seeded Synchronous Lab runs covered 1,500 simulated seconds each. Predators and perception finished with three Species B animals and one Species C. The run logged one completed drink, nine starvation deaths, eight remaining carcasses and no dehydration deaths. Mixed food sources finished with eight Species A animals and 29 Species B animals. It logged 154 starvation deaths and 147 old-age deaths. It logged no completed drinks or dehydration deaths.
+
+The solution built with zero warnings and all 55 automated checks passed. The focused cases covered hydration costs, successful and aborted meals, drink validation and interruption, need priority, local perception and search retention, save and restore, and one carcass per death. Browser smoke passed against BQ-managed Lab and the paused upgraded Forever World. It checked the water sprite and droplet thought, hydration and carcass inspection, removal of dead animals from the maps, and preservation of Aquarium controls and food counts.
+
+The format 6 rehearsal carried forward a carcass with five meat units and its original expiration. The deployed checkpoint comparison kept existing entities, animal physiology and activity progress, RNG state, death totals, time and the metrics deadline. The journal prefix matched byte for byte. After resuming at 5×, Forever World advanced with animal decisions pending. The first upgraded periodic sample, sequence 547 at tick 465,638, reported 81 series. Mean hydration was 89.9, 90.5 and 86.3 for A, B and C respectively. Thirsty counts, active and completed drinks, and dehydration deaths were zero at that sample. Later polls showed Species C seeking water and the completed-drink count reached one by tick 471,351. The next sample, sequence 548 at tick 471,638, recorded that drink. There were no dehydration deaths in this observation window. Animal decisions were pending in 33 of 40 polls while the world continued advancing.
+
 ## Persistent escape and predator excursions · 2026-12-09
 
 - With a stationary predator beside an apple source, hungry prey continued toward an 18 m clearance goal after the predator left perception. A restored prey kept the goal when the hidden predator moved. A newly visible threat could change the goal. In a 4 × 4 m world, the bounded goal let the escape conclude even though the desired clearance was unreachable.

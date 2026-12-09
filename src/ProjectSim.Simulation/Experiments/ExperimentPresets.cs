@@ -9,6 +9,7 @@ public static class ExperimentPresets
     internal static readonly SpeciesDefinition SpeciesA=new();
     internal static readonly SpeciesDefinition SpeciesB=new()
     {
+        Hydration=new() { BasalWaterPerSecond=.04,WaterPerMeter=.08,DetectionRange=16 },
         Name="Species B",MovementSpeed=1.8,BasalEnergyPerSecond=.35,MovementEnergyPerMeter=.08,
         Perception=new() { PlantFood=12,SameSpecies=12,Predators=7 },
         Behavior=new() { FleeDistance=14,MinFleeSeconds=15 },
@@ -24,7 +25,7 @@ public static class ExperimentPresets
         ProductionIntervalSeconds=interval,ProductionVariationSeconds=interval*.15,
         EnergyPerUnit=i<apples?24:18,ConsumptionDurationSeconds=i<apples?1:.7
     }).ToArray();
-    private static EcosystemConfig Population(FoodSourceConfig[] sources) => new() {Sources=sources,Species=[SpeciesA,SpeciesB]};
+    private static EcosystemConfig Population(FoodSourceConfig[] sources) => new() {Sources=sources,Species=[SpeciesA,SpeciesB],WaterSources=[new() {Position=new(10,10)},new() {Position=new(30,22)}]};
     public static IReadOnlyList<ExperimentPreset> All { get; } = Array.AsReadOnly(new[]
     {
         new ExperimentPreset("Abundant ecosystem",Population(Sources(10,5,1.5))),
@@ -48,6 +49,7 @@ public static class ExperimentPresets
         new ExperimentPreset("Predators and perception",Population(Sources(6,4,30,4)) with
         {
             Width=64,Height=48,Carcass=new(),
+            WaterSources=[new() {Position=new(10,10)},new() {Position=new(48,8)},new() {Position=new(18,36)},new() {Position=new(52,32)}],
             Species=[SpeciesA with { MovementSpeed=.62,BasalEnergyPerSecond=.105,MaximumLifespanSeconds=172800,
                 MinimumReproductiveAgeSeconds=64800,ReproductionCooldownSeconds=115200,Behavior=ForeverWorldPreset.BehaviorFor("Species A") },
                 SpeciesB with { MovementSpeed=.4,BasalEnergyPerSecond=.075,MaximumLifespanSeconds=259200,

@@ -39,7 +39,8 @@ try
                     builder.Configuration.GetValue("World:ExpandWorld", false),
                     builder.Configuration.GetValue("World:ReduceFoodProduction", false), metricsInterval,
                     builder.Configuration.GetValue("World:IntroducePredators", false),
-                    builder.Configuration.GetValue("World:UpdateBehavior", false));
+                    builder.Configuration.GetValue("World:UpdateBehavior", false),
+                    builder.Configuration.GetValue("World:IntroduceWater", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -218,6 +219,7 @@ internal sealed class ExperimentHost : IDisposable
                 species = statistics.Species.Select(s => new { s.Name, s.Living }).ToArray(),
                 statistics.Food,
                 sources = observation.Sources.Select(s => new { s.Id, s.Kind, s.FoodType, s.X, s.Y, s.Food, s.Capacity }).ToArray(),
+                waterSources = observation.WaterSources.Select(s => new { s.Id, s.X, s.Y }).ToArray(),
                 spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
                 animals = observation.Animals.Select(a => new
                 {
@@ -248,10 +250,10 @@ internal sealed class ExperimentHost : IDisposable
         {
             mode = store is null ? "Lab" : "ForeverWorld", id = observationInstance, world = metadata, config,
             session.IsRunning, session.StepPending, session.Speed, executionState, isWaitingForDecisions = waiting,
-            world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.Animals,
+            world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.WaterSources, observation.Animals,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
-            statistics.PredationDeaths, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,
+            statistics.PredationDeaths, statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,
             world.PopulationLimitReached, world.PopulationLimitBlocks, History = world.History.Count == 0 ? new[] { statistics } : world.History.ToArray(), Events = world.Events.ToArray()
         };
     }

@@ -25,10 +25,11 @@ public static class ForeverWorldPreset
             Plant(FoodType.Berry, new(16, 17)),
             Plant(FoodType.Berry, new(25, 12))
         ],
+        WaterSources = [new() { Position = new(10, 10) }, new() { Position = new(24, 18) }],
         Species =
         [
-            ExperimentPresets.SpeciesA with { InitialPopulation = 4, Behavior = BehaviorFor("Species A") },
-            ExperimentPresets.SpeciesB with { InitialPopulation = 3, Behavior = BehaviorFor("Species B") }
+            ExperimentPresets.SpeciesA with { InitialPopulation = 4, Hydration = ForeverWorldWater.HydrationFor("Species A"), Behavior = BehaviorFor("Species A") },
+            ExperimentPresets.SpeciesB with { InitialPopulation = 3, Hydration = ForeverWorldWater.HydrationFor("Species B"), Behavior = BehaviorFor("Species B") }
         ],
         Spawners =
         [

@@ -46,14 +46,21 @@ public sealed record PredatorConfig
 public sealed record CarcassConfig
 {
     public int MeatUnits { get; init; } = 6;
+    public double PredationMeatMultiplier { get; init; } = 1;
+    public double OldAgeMeatMultiplier { get; init; } = .75;
+    public double DehydrationMeatMultiplier { get; init; } = .75;
+    public double StarvationMeatMultiplier { get; init; } = .4;
     public double DecaySeconds { get; init; } = 3600;
     public double EnergyPerUnit { get; init; } = 90;
+    public double HydrationPerUnit { get; init; } = 15;
     public double ConsumptionDurationSeconds { get; init; } = 5;
     public double InteractionRange { get; init; } = 1;
 
     public void Validate()
     {
-        if(MeatUnits is < 1 or > 100000 || !double.IsFinite(DecaySeconds) || DecaySeconds <= 0 || DecaySeconds > 1000000 ||
+        double[] multipliers = [PredationMeatMultiplier, OldAgeMeatMultiplier, DehydrationMeatMultiplier, StarvationMeatMultiplier];
+        if(multipliers.Any(value => !double.IsFinite(value) || value <= 0 || value > 100) || MeatUnits is < 1 or > 100000 || !double.IsFinite(DecaySeconds) || DecaySeconds <= 0 || DecaySeconds > 1000000 ||
+            !double.IsFinite(HydrationPerUnit) || HydrationPerUnit < 0 || HydrationPerUnit > 1000000 ||
             !double.IsFinite(EnergyPerUnit) || EnergyPerUnit <= 0 || EnergyPerUnit > 1000000 ||
             !double.IsFinite(ConsumptionDurationSeconds) || ConsumptionDurationSeconds < 0 || ConsumptionDurationSeconds > 1000000 ||
             !double.IsFinite(InteractionRange) || InteractionRange < 0 || InteractionRange > 10000)
@@ -74,7 +81,8 @@ public static class PredatorSettings
         MaximumLifespanSeconds = 10 * 86400, DecisionIntervalSeconds = 1,
         Predator = new() { OpportunisticScavengingThreshold = 210 },
         Perception = new() { PlantFood = 0, SameSpecies = 8, Predators = 0, Prey = 10, Carcasses = 15 },
-        MovementModes = new() { Run = new(3, 1.8) },
+        MovementModes = new() { Run = new(3, 1.8, 1.5) },
+        Hydration = new() { BasalWaterPerSecond = .045, WaterPerMeter = .11, DetectionRange = 17 },
         Behavior = new()
         {
             RestWeight = 90, WanderWeight = 10, SocializeWeight = 0,

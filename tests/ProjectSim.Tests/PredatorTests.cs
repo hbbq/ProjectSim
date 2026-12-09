@@ -147,7 +147,7 @@ internal static class PredatorTests
     {
         foreach (var probability in new[] { 0d, 1d })
         {
-            using var world = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 100 }, Predator(probability) with { DecisionIntervalSeconds = 100 }), [new(1.5,1), new(1,1)]);
+            using var world = new EcosystemSimulation(Config(Prey() with { DecisionIntervalSeconds = 100, CarcassMeatUnits = 12 }, Predator(probability) with { DecisionIntervalSeconds = 100 }), [new(1.5,1), new(1,1)]);
             var prey = world.Animals[0].Id;
             var predator = world.Animals[1].Id;
             world.AssignPlan(prey, new WaitRequest(100));
@@ -167,6 +167,15 @@ internal static class PredatorTests
             {
                 Equal(DeathCause.Predation, State(restored, prey).DeathCause);
                 Equal(new Position(1.5,1), restored.Carcasses[0].Position);
+                Equal(1, restored.Statistics.PredationDeaths);
+                Equal(12, restored.Carcasses[0].Food);
+                Equal<int?>(prey, restored.Carcasses[0].AnimalId);
+                Equal("Species A", restored.Carcasses[0].Species);
+                Equal<DeathCause?>(DeathCause.Predation, restored.Carcasses[0].DeathCause);
+                Check(restored.Observe().Animals.All(a => a.Id != prey), "Dead prey remains visible");
+                Check(restored.ObserveLiving().Animals.All(a => a.Id != prey), "Dead prey remains in Aquarium observation");
+                await Steps(restored, 2);
+                Equal(1, restored.Carcasses.Count);
                 Equal(1, restored.Statistics.PredationDeaths);
             }
         }
@@ -426,9 +435,9 @@ internal static class PredatorTests
     }
     public static async Task CarcassReservationsAndDecay()
     {
-        using var world = new EcosystemSimulation(Config(Prey() with { InitialSatiety = .5, BasalEnergyPerSecond = 2 }, Predator()) with
+        using var world = new EcosystemSimulation(Config(Prey() with { InitialSatiety = .5, BasalEnergyPerSecond = 2 }, Predator() with { Hydration = new() { InitialHydration = 80, BasalWaterPerSecond = 0, WaterPerMeter = 0 } }) with
         {
-            Carcass = new() { MeatUnits = 3, DecaySeconds = 1, EnergyPerUnit = 90, ConsumptionDurationSeconds = 2 }
+            Carcass = new() { MeatUnits = 3, StarvationMeatMultiplier = 1, DecaySeconds = 1, EnergyPerUnit = 90, ConsumptionDurationSeconds = 2, HydrationPerUnit = 15 }
         }, [new(1,1), new(1,1)]);
         var predator = world.Animals[1].Id;
         world.AssignPlan(predator, new WaitRequest(100));
@@ -446,12 +455,15 @@ internal static class PredatorTests
         Near(.5, State(restored, predator).CurrentActivity!.ElapsedSeconds);
         await Steps(restored, 3);
         Near(190, State(restored, predator).Satiety);
+        Near(95, State(restored, predator).Hydration);
         Equal(0, restored.Carcasses.Count);
 
         using var refunded = EcosystemSimulation.RestoreCheckpoint(RoundTrip(world.CaptureCheckpoint()));
         refunded.AbortPlan(predator);
+        Near(80, State(refunded, predator).Hydration);
         Equal(3, refunded.Carcasses.Single().Food);
         refunded.AbortPlan(predator);
+        Near(80, State(refunded, predator).Hydration);
         Equal(3, refunded.Carcasses.Single().Food);
         refunded.AssignPlan(predator, new WaitRequest(100));
         await refunded.StepAsync();
@@ -530,7 +542,7 @@ internal static class PredatorTests
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         return JsonSerializer.Deserialize<EcosystemCheckpoint>(JsonSerializer.Serialize(state, options), options)!;
     }
-    private static AnimalState State(EcosystemSimulation world, int id) => world.Observe().Animals.Single(a => a.Id == id);
+    private static AnimalState State(EcosystemSimulation world, int id) => world.Observe().Animals.Concat(world.HistoricAnimals).Single(a => a.Id == id);
     private static async Task Steps(EcosystemSimulation world, int count) { for (var i = 0; i < count; i++) await world.StepAsync(); }
     private static void Equal<T>(T expected, T actual) => Check(EqualityComparer<T>.Default.Equals(expected, actual), $"Expected {expected}, got {actual}");
     private static void Near(double expected, double actual) => Check(Math.Abs(expected - actual) < 1e-8, $"Expected {expected}, got {actual}");

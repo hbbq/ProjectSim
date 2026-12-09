@@ -72,9 +72,10 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
             return false;
         }
         if (request.SourceId is int sourceId &&
+            context.World.FindWater(sourceId) is null &&
             (context.World.FindFood(sourceId) is not { } source || source.IsExpired(context.World.Clock.SimulatedSeconds)))
         {
-            Reason = "Food source is no longer available";
+            Reason = "Source is no longer available";
             return false;
         }
         return true;
@@ -165,6 +166,7 @@ public sealed class ConsumeFoodActivity(int sourceId) : Activity<EcosystemActorC
         reserved = false;
         source!.ReleaseReservation(returnFood: false);
         context.Animal.Feed(source.Config.EnergyPerUnit);
+        context.Animal.Hydrate(source.Config.HydrationPerUnit);
     }
     protected override void OnAbort(EcosystemActorContext context)
     {

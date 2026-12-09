@@ -20,6 +20,12 @@ public sealed record FoodSourceConfig
     public double ProductionIntervalSeconds { get; init; } = 3;
     public double ProductionVariationSeconds { get; init; } = .5;
     public double EnergyPerUnit { get; init; } = 24;
+    private double? hydrationPerUnit;
+    public double HydrationPerUnit
+    {
+        get => hydrationPerUnit ?? FoodType switch { FoodType.Berry => 12, FoodType.Meat => 15, _ => 8 };
+        init => hydrationPerUnit = value;
+    }
     public double ConsumptionDurationSeconds { get; init; } = 1;
     public double InteractionRange { get; init; } = 1;
 }
@@ -45,7 +51,9 @@ public sealed record SpeciesDefinition
     public AnimalBehaviorConfig Behavior { get; init; } = new();
     public MovementModeConfig MovementModes { get; init; } = new();
     public PerceptionConfig Perception { get; init; } = new();
+    public int? CarcassMeatUnits { get; init; }
     public PredatorConfig? Predator { get; init; }
+    public HydrationConfig Hydration { get; init; } = new();
 }
 public sealed record EcosystemConfig
 {
@@ -68,6 +76,7 @@ public sealed record EcosystemConfig
     public SpeciesDefinition[] Species { get; init; } = [new()];
     public SpawnerConfig[] Spawners { get; init; } = [];
     public CarcassConfig? Carcass { get; init; }
+    public WaterSourceConfig[] WaterSources { get; init; } = [];
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -83,18 +92,21 @@ public sealed record EcosystemConfig
         Check(Spawners is not null && Spawners.Length<=500 && Spawners.All(s=>s is not null),"At most 500 spawners are supported.");
         var bounds=new WorldBounds(Width,Height);
         Carcass?.Validate();
+        Check(WaterSources is not null && WaterSources.Length <= 500 && WaterSources.All(source => source is not null), "At most 500 water sources are supported.");
+        foreach (var source in WaterSources!) source.Validate(bounds);
         foreach(var s in Sources!)
         {
             Check(s.Kind is FoodSourceKind.AppleTree or FoodSourceKind.BerryBush && s.FoodType is FoodType.Apple or FoodType.Berry && bounds.Contains(s.Position),"Invalid plant source type or position.");
             Check(s.Capacity is >=1 and <=100000 && s.InitialFood>=0 && s.InitialFood<=s.Capacity,"Food must fit source capacity.");
             Check(In(s.ProductionIntervalSeconds,.001)&&In(s.ProductionVariationSeconds,0)&&s.ProductionVariationSeconds<s.ProductionIntervalSeconds,"Production variation must be smaller than the positive interval.");
-            Check(In(s.EnergyPerUnit,0)&&In(s.ConsumptionDurationSeconds,0)&&In(s.InteractionRange,0,10000),"Invalid food energy, duration or interaction range.");
+            Check(In(s.HydrationPerUnit,0)&&In(s.EnergyPerUnit,0)&&In(s.ConsumptionDurationSeconds,0)&&In(s.InteractionRange,0,10000),"Invalid food energy, duration or interaction range.");
         }
         var definitions=Species!;
         Check(definitions.Select(s=>s.Name).Distinct(StringComparer.Ordinal).Count()==definitions.Length,"Species names must be unique.");
         Check(definitions.Sum(s=>(long)s.InitialPopulation)<=PopulationLimit,"Initial population exceeds safety limit.");
         foreach(var s in definitions)
         {
+            Check(s.CarcassMeatUnits is null or >= 1 and <= 100000, "Invalid species carcass meat amount.");
             Check(!string.IsNullOrWhiteSpace(s.Name)&&s.Name.Length<=80&&s.InitialPopulation>=0,"Invalid species name or population.");
             Check(In(s.MovementSpeed,0,10000)&&In(s.BasalEnergyPerSecond,0)&&In(s.MovementEnergyPerMeter,0),"Invalid movement or energy costs.");
             Check(In(s.MaxSatiety,.001)&&In(s.InitialSatiety,0,s.MaxSatiety)&&In(s.HungerThreshold,0,s.MaxSatiety),"Invalid species satiety.");
@@ -108,6 +120,8 @@ public sealed record EcosystemConfig
             s.MovementModes!.Validate();
             Check(s.Perception is not null,"Missing perception settings.");
             s.Perception!.Validate();
+            Check(s.Hydration is not null, "Missing hydration settings.");
+            s.Hydration!.Validate();
             if(s.Predator is { } predator)
             {
                 predator.Validate(s,definitions);

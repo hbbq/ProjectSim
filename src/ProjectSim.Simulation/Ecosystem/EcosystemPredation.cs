@@ -23,22 +23,38 @@ public sealed partial class EcosystemSimulation
     private static FoodSourceState SourceSnapshot(FoodSource source) =>
         new(source.Id, source.Config.Kind, source.FoodType, source.Position.X, source.Position.Y, source.Food, source.Capacity,
             source.ExpiresAt is null ? source.NextProductionAt : null, source.Config.EnergyPerUnit,
-            source.Config.ConsumptionDurationSeconds, source.Config.InteractionRange, source.ExpiresAt);
+            source.Config.ConsumptionDurationSeconds, source.Config.InteractionRange, source.ExpiresAt, source.Config.HydrationPerUnit,
+            source.AnimalId, source.Species, source.DeathCause);
 
-    private FoodSource CreateCarcass(int id, Position position, int food, double expiresAt)
+    private FoodSource CreateCarcass(int id, Position position, int food, double expiresAt,
+        int? capacity = null, int? animalId = null, string? species = null, DeathCause? deathCause = null)
     {
         var settings = Config.Carcass!;
         var config = new FoodSourceConfig
         {
             Kind = FoodSourceKind.Carcass, FoodType = FoodType.Meat, Position = position,
-            Capacity = settings.MeatUnits, EnergyPerUnit = settings.EnergyPerUnit,
+            Capacity = capacity ?? settings.MeatUnits, EnergyPerUnit = settings.EnergyPerUnit, HydrationPerUnit = settings.HydrationPerUnit,
             ConsumptionDurationSeconds = settings.ConsumptionDurationSeconds, InteractionRange = settings.InteractionRange
         };
-        return new FoodSource(id, config, food, 0, expiresAt);
+        return new FoodSource(id, config, food, 0, expiresAt, animalId, species, deathCause);
     }
 
-    private void AddCarcass(Position position) => carcasses.Add(CreateCarcass(checked(++nextEntityId), position,
-        Config.Carcass!.MeatUnits, Clock.SimulatedSeconds + Config.Carcass.DecaySeconds));
+    private void AddCarcass(Animal animal)
+    {
+        var settings = Config.Carcass!;
+        var multiplier = animal.DeathCause switch
+        {
+            DeathCause.Predation => settings.PredationMeatMultiplier,
+            DeathCause.OldAge => settings.OldAgeMeatMultiplier,
+            DeathCause.Dehydration => settings.DehydrationMeatMultiplier,
+            DeathCause.Starvation => settings.StarvationMeatMultiplier,
+            _ => throw new InvalidOperationException("A living animal cannot leave a carcass.")
+        };
+        var capacity = Math.Max(1, (int)Math.Round((animal.Species.CarcassMeatUnits ?? settings.MeatUnits) * multiplier,
+            MidpointRounding.AwayFromZero));
+        carcasses.Add(CreateCarcass(checked(++nextEntityId), animal.Position, capacity,
+            Clock.SimulatedSeconds + settings.DecaySeconds, capacity, animal.Id, animal.Species.Name, animal.DeathCause));
+    }
 
     private void RemoveSpentCarcasses() => carcasses.RemoveAll(source =>
         source.Reservations == 0 && (source.Food == 0 || source.IsExpired(Clock.SimulatedSeconds)));
@@ -101,17 +117,23 @@ public sealed partial class EcosystemSimulation
         }
     }
 
+    private IEnumerable<WaterSource> WaterDetections(Animal animal) =>
+        waterSources.Where(source => Within(animal.Position, source.Position, animal.Species.Hydration.DetectionRange));
+
     private AnimalState InspectAnimal(Animal animal) => AnimalSnapshot(animal,
         Array.AsReadOnly(AnimalDetections(animal).Select(d => new DetectedEntity(d.Animal.Id, d.Kind))
-            .Concat(FoodDetections(animal).Select(d => new DetectedEntity(d.Source.Id, d.Kind))).ToArray()));
+            .Concat(FoodDetections(animal).Select(d => new DetectedEntity(d.Source.Id, d.Kind)))
+            .Concat(WaterDetections(animal).Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource))).ToArray()));
 
     public WorldObservation ObserveForAnimal(int actorId)
     {
         var observer = animalById.TryGetValue(actorId, out var animal) ? animal : throw new ArgumentException($"No active animal {actorId}.");
         var contacts = AnimalDetections(observer).ToArray();
         var food = FoodDetections(observer).ToArray();
+        var water = WaterDetections(observer).ToArray();
         var detected = Array.AsReadOnly(contacts.Select(d => new DetectedEntity(d.Animal.Id, d.Kind))
-            .Concat(food.Select(d => new DetectedEntity(d.Source.Id, d.Kind))).ToArray());
+            .Concat(food.Select(d => new DetectedEntity(d.Source.Id, d.Kind)))
+            .Concat(water.Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource))).ToArray());
         var self = AnimalSnapshot(observer, detected);
         // Keep the actor's current intention, and expose social observations only while their neighbors are visible.
         if (self.SocialNeighbors.Any(id => !contacts.Any(d => d.Animal.Id == id)))
@@ -122,6 +144,15 @@ public sealed partial class EcosystemSimulation
             {
                 BehaviorDestination = null,
                 CurrentActivity = self.CurrentActivity is { } activity ? activity with { Destination = null } : null,
+                RemainingPlan = Array.Empty<string>()
+            };
+
+        if (self.Behavior == AnimalBehavior.SeekWater && self.BehaviorTargetId is int waterTarget &&
+            !water.Any(source => source.Id == waterTarget))
+            self = self with
+            {
+                BehaviorDestination = null, BehaviorTargetId = null, TargetSourceId = null,
+                CurrentActivity = self.CurrentActivity is { } waterActivity ? waterActivity with { Destination = null, TargetId = null } : null,
                 RemainingPlan = Array.Empty<string>()
             };
 
@@ -137,6 +168,6 @@ public sealed partial class EcosystemSimulation
             new Dictionary<string, AnimalBehaviorConfig> { [observer.Species.Name] = observer.Species.Behavior });
         return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
-            settings, Bounds, Config.Seed, observer.Species.Predator);
+            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator);
     }
 }

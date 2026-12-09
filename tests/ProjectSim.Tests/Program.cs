@@ -5,6 +5,14 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Death carcasses preserve species meat, cause modifiers and original identity", HydrationTests.DeathCarcasses),
+    ("Water migration preserves world state, activities and asynchronous execution", HydrationTests.WaterMigration),
+    ("Hydration charges basal use and actual movement distance", HydrationTests.ConsumptionAndMovement),
+    ("Successful meals hydrate once and aborted meals refund without hydrating", HydrationTests.MealsAndAbort),
+    ("Drinking validates boundaries and active drinks survive restore", HydrationTests.DrinkingAndPersistence),
+    ("Dehydration cancels meals, creates carcasses and preserves death statistics", HydrationTests.DehydrationAndOffspring),
+    ("Limited water perception, searching and normalized need urgency", HydrationTests.PerceptionSearchAndUrgency),
+    ("Fleeing interrupts drinking without granting hydration", HydrationTests.FleeInterruptsDrinking),
     ("Animal observations respect perception and hungry animals search", PredatorTests.PerceptionAndSearch),
     ("Predator hunger gates hunting and carcasses take priority", PredatorTests.HungerAndScavengingPriority),
     ("Pursuit follows moving prey and stops after detection loss", PredatorTests.PursuitAndLoss),
@@ -85,7 +93,7 @@ static EcosystemSimulation World(EcosystemConfig config, bool automate = false)
     return world;
 }
 static async Task Steps(EcosystemSimulation world, int count) { for (var i = 0; i < count; i++) await world.StepAsync(); }
-static AnimalState Actor(EcosystemSimulation world, int id) => world.Observe().Animals.Single(a => a.Id == id);
+static AnimalState Actor(EcosystemSimulation world, int id) => world.Observe().Animals.Concat(world.HistoricAnimals).Single(a => a.Id == id);
 static void Check(bool value, string message = "Assertion failed") { if (!value) throw new InvalidOperationException(message); }
 static void Equal<T>(T expected, T actual) => Check(EqualityComparer<T>.Default.Equals(expected, actual), $"Expected {expected}, got {actual}");
 static void Near(double expected, double actual) => Check(double.IsFinite(actual) && Math.Abs(expected - actual) < 1e-8, $"Expected {expected:R}, got {actual:R}");
@@ -273,7 +281,7 @@ static async Task Aging()
         InitialSatiety = 90, ReproductionSatietyThreshold = 60 }] });
     var id = world.Animals.Single().Id; world.AssignPlan(id, new ConsumeFoodRequest(world.Sources[0].Id)); await Steps(world, 2);
     Equal(0, world.LivingAnimals); Near(1, Actor(world, id).AgeSeconds); Equal("OldAge", Actor(world, id).DeathCause!.ToString());
-    Equal(1, world.Sources[0].Food); Equal(1, world.Observe().Animals.Count); await Steps(world, 10); Near(1, Actor(world, id).AgeSeconds);
+    Equal(1, world.Sources[0].Food); Equal(0, world.Observe().Animals.Count); await Steps(world, 10); Near(1, Actor(world, id).AgeSeconds);
 }
 static async Task Reproduction()
 {

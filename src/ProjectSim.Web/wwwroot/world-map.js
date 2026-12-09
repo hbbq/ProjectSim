@@ -30,6 +30,7 @@ function fruit(ctx, type, x, y, radius) {
 function thought(animal, sourceTypes) {
   if (animal.behavior === 'Flee') return 'Flee';
   if (animal.behavior === 'Hunt') return 'Hunt';
+  if (['SeekWater', 'SearchForWater'].includes(animal.behavior)) return 'Water';
   if (animal.behavior === 'Rest') return 'Rest';
   const hungry = animal.hungry ?? animal.satiety < animal.hungerThreshold;
   const eating = animal.eating ?? (animal.activity === 'ConsumeFood' && animal.currentActivity?.status === 'Running');
@@ -69,6 +70,18 @@ function drawThought(ctx, kind, x, y) {
     ctx.moveTo(x, y - 6);
     ctx.lineTo(x, y + 6);
     ctx.stroke();
+  } else if (kind === 'Water') {
+    ctx.fillStyle = '#6aaebc';
+    ctx.strokeStyle = '#3e788b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, y - 5);
+    ctx.bezierCurveTo(x - 1, y - 2, x - 4, y, x - 4, y + 2);
+    ctx.bezierCurveTo(x - 4, y + 7, x + 4, y + 7, x + 4, y + 2);
+    ctx.bezierCurveTo(x + 4, y, x + 1, y - 2, x, y - 5);
+    ctx.fill();
+    ctx.stroke();
+    circle(ctx, x - 1.4, y + 1.8, 1, '#cde9e5');
   } else if (kind === 'Meat') {
     ctx.fillStyle = '#b86b5d';
     ctx.strokeStyle = '#795044';
@@ -120,7 +133,7 @@ export class WorldMap {
     this.showThoughts = true;
     this.tracks = new Map();
     this.images = {};
-    for (const key of ['a', 'b', 'c', 'carcass', 'apple', 'berry', 'spawner', 'ground']) {
+    for (const key of ['a', 'b', 'c', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground']) {
       const img = new Image();
       img.onload = () => {
         if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
@@ -272,6 +285,10 @@ export class WorldMap {
     const bubbleCandidates = [];
     const animalPositions = [];
 
+    for (const source of state.waterSources ?? []) {
+      const pos = this.point(source);
+      this.sprite('water', pos.x, pos.y, plantSize * 1.05);
+    }
     for (const spawner of state.spawners ?? []) {
       const pos = this.point(spawner);
       ctx.globalAlpha = spawner.enabled ? .88 : .43;
@@ -297,17 +314,17 @@ export class WorldMap {
       });
     }
     for (const animal of state.animals) {
-      const alive = animal.isAlive !== false;
+      if (animal.isAlive === false) continue;
       const pos = this.point(animal, true, now);
       const rest = animal.behavior === 'Rest';
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(this.tracks.get(animal.id)?.angle ?? 0);
-      if (alive && rest) ctx.scale(.96, .77);
-      ctx.globalAlpha = alive ? (rest ? .83 : 1) : .36;
+      if (rest) ctx.scale(.96, .77);
+      ctx.globalAlpha = rest ? .83 : 1;
       this.sprite(this.species.get(animal.species), 0, 0, animalSize);
       ctx.restore();
-      if (this.showThoughts && alive) {
+      if (this.showThoughts) {
         animalPositions.push(pos);
         const kind = thought(animal, this.sourceTypes);
         if (kind) bubbleCandidates.push({ ...pos, kind });

@@ -18,7 +18,7 @@ public static class ForeverWorldPredators
         if (original.Width != 64 || original.Height != 48 ||
             original.Species.Length != 2 || !original.Species.Any(s => s.Name == "Species A") ||
             !original.Species.Any(s => s.Name == "Species B") ||
-            original.Spawners.Any(s => s.Species == "Species C") || original.Carcass is not null)
+            original.Spawners.Any(s => s.Species == "Species C") || (checkpoint.Carcasses?.Length ?? 0) != 0)
             throw new InvalidDataException("Predator introduction requires the expanded herbivore world before predator mechanisms.");
 
         var predator = PredatorSettings.SpeciesC with { InitialPopulation = 0 };

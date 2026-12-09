@@ -34,12 +34,13 @@ try
     var observation = world.Observe();
     var statistics = world.Statistics;
     var result = new { config, tick = world.Clock.Tick, simulatedSeconds = world.Clock.SimulatedSeconds,
-        statistics, world.PopulationLimitBlocks, observation.Sources, observation.Animals, world.History, world.Events };
+        statistics, world.PopulationLimitBlocks, observation.Sources, observation.WaterSources, observation.Animals, world.History, world.Events };
     if (Option("--output") is string destination) File.WriteAllText(destination, JsonSerializer.Serialize(result, json));
     Console.WriteLine(FormattableString.Invariant($"{statistics.SimulatedSeconds:F1} simulated seconds ({statistics.Tick} ticks)"));
     foreach (var species in statistics.Species)
-        Console.WriteLine(FormattableString.Invariant($"{species.Name}: {species.Living} living, {species.Births} births, {species.Deaths} deaths, mean satiety {species.AverageSatiety:F1}"));
-    Console.WriteLine($"Deaths: {statistics.StarvationDeaths} starvation, {statistics.OldAgeDeaths} old age, {statistics.PredationDeaths} predation");
+        Console.WriteLine(FormattableString.Invariant($"{species.Name}: {species.Living} living, {species.Births} births, {species.Deaths} deaths, mean satiety {species.AverageSatiety:F1}, mean hydration {species.AverageHydration:F1}, {species.Thirsty} thirsty"));
+    Console.WriteLine($"Deaths: {statistics.StarvationDeaths} starvation, {statistics.OldAgeDeaths} old age, {statistics.PredationDeaths} predation, {statistics.DehydrationDeaths} dehydration");
+    Console.WriteLine($"Water sources: {observation.WaterSources.Count}; completed drinks: {statistics.CompletedDrinks}");
     if (config.Carcass is not null)
         Console.WriteLine($"Carcasses: {statistics.CarcassCount}; attacks: {statistics.SuccessfulAttacks} successful, {statistics.FailedAttacks} failed");
     Console.WriteLine($"Available food: {string.Join(", ", statistics.Food.Select(food => $"{food.Available} {food.FoodType}"))}");

@@ -3,12 +3,15 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 public sealed record AnimalBehaviorCounts(int Resting, int Wandering, int Socializing, int Foraging, int Eating,
-    int Searching=0, int Scavenging=0, int Hunting=0, int Fleeing=0);
+    int Searching=0, int Scavenging=0, int Hunting=0, int Fleeing=0, int SeekingWater=0, int Drinking=0);
 
 public sealed partial class EcosystemSimulation
 {
     private static bool Eating(PlanExecutor<EcosystemActorContext> execution) =>
         execution.Current is ConsumeFoodActivity { Status: ActivityStatus.Running };
+
+    private static bool Consuming(PlanExecutor<EcosystemActorContext> execution) =>
+        Eating(execution) || execution.Current is DrinkActivity { Status: ActivityStatus.Running };
 
     private Decision<EcosystemActorContext> ApplyAnimalDecision(Animal animal,
         PlanExecutor<EcosystemActorContext> execution, Decision<EcosystemActorContext> decision)
@@ -33,22 +36,30 @@ public sealed partial class EcosystemSimulation
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
-        if (Eating(execution)) return Decision<EcosystemActorContext>.Keep();
+        if (Consuming(execution)) return Decision<EcosystemActorContext>.Keep();
 
         var hungry = animal.Satiety < animal.Species.HungerThreshold;
         var seekingFood = kind is AnimalBehavior.Forage or AnimalBehavior.SearchForFood or AnimalBehavior.Hunt;
+        var preferWater = ForagingController.PreferWater(animal.Satiety, animal.Species.HungerThreshold,
+            animal.Hydration, animal.Species.Hydration.ThirstThreshold);
+        var seekingWater = kind is AnimalBehavior.SeekWater or AnimalBehavior.SearchForWater;
         var opportunistic = animal.Species.Predator is { } predator &&
             animal.Satiety < predator.ScavengingThreshold(animal.Species.HungerThreshold);
         var visibleCarcasses = kind == AnimalBehavior.Scavenge || opportunistic && !hungry
             ? FoodDetections(animal).Where(contact => contact.Kind == DetectionKind.Carcass && contact.Source.Food > 0)
                 .Select(contact => contact.Source.Id).ToArray()
             : Array.Empty<int>();
-        var contextChanged = kind == AnimalBehavior.Scavenge
+        var visibleWater = WaterDetections(animal).Select(source => source.Id).ToArray();
+        var waterContextChanged = kind == AnimalBehavior.SeekWater
+            ? proposal.Behavior.TargetId is not int water || !visibleWater.Contains(water)
+            : visibleWater.Length > 0;
+        var foodContextChanged = kind == AnimalBehavior.Scavenge
             ? !(hungry || opportunistic) || proposal.Behavior.TargetId is not int carcass || !visibleCarcasses.Contains(carcass)
             : hungry != seekingFood || visibleCarcasses.Length > 0;
+        var contextChanged = preferWater != seekingWater || (seekingWater ? waterContextChanged : foodContextChanged);
         if (contextChanged)
         {
-            // An earlier observation may miss a hunger crossing or a newly available carcass.
+            // Recheck needs and detections when a detached decision reaches the live boundary.
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
@@ -64,13 +75,13 @@ public sealed partial class EcosystemSimulation
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
-        if ((kind is AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.Hunt) &&
+        if ((kind is AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.SeekWater) &&
             proposal.Plan is null && (!execution.HasPlan || execution.Current?.TargetId != proposal.Behavior.TargetId))
         {
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
         }
-        if ((kind is AnimalBehavior.Wander or AnimalBehavior.SearchForFood) && proposal.Plan is null &&
+        if ((kind is AnimalBehavior.Wander or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater) && proposal.Plan is null &&
             (!execution.HasPlan || animal.Behavior.Kind != kind || animal.Behavior.Destination != proposal.Behavior.Destination))
         {
             execution.Reconsider = true;

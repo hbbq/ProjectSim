@@ -36,6 +36,8 @@ The predator cases exercise detached perception, search retention, moving pursui
 
 The browser check covers predator and carcass sprites, visible meat, thought bubbles and detailed perception. It also opens Aquarium Mode, exercises native fullscreen and the thought-bubble toggle, checks 1366 × 768 and 1920 × 1080 layout without scrolling, tests server interruption and recovery, and checks interpolation through movement, pause and reset. It captures the actual aquarium view under `artifacts/aquarium-*.png`.
 
+The hydration checks cover basal and movement costs, meal completion and cancellation, drinking range and completion, local perception, search retention, need priority, fleeing, and checkpoint restore during a drink. Death checks cover carcass creation and metadata, living-only views, and cumulative cause totals.
+
 The Lab API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
 
 See the [experiment results](experiment-results.md) for the observed outcomes and verification record.
@@ -51,5 +53,7 @@ For the aquarium upgrade, compare the paused checkpoint before and after prepara
 For the predator upgrade, compare the format 4 and format 5 checkpoint and journal at the same paused tick. Confirm existing entities, activities, food, schedules, counters and history agree, then confirm the ordinary first spawn and its significant event after resuming.
 
 For the behavior upgrade, compare the format 5 and format 6 saves at the paused boundary, including the world ID, timeline, tick, entities, activity progress, resources, RNG state and next metrics deadline. Verify the journal prefix and the new BehaviorAdjusted event before resuming at the prior speed.
+
+For the water upgrade, compare the format 6 and format 7 saves at the paused boundary. Check world and timeline identities, entity IDs, time, physiology, plans, food and reservations, RNG state, cumulative deaths, the next metrics deadline and the journal prefix. Confirm full hydration for living animals, four new water IDs, unchanged existing carcasses, and the hydration and water introduction events. After resuming, check that time advances with Asynchronous decisions and that the next periodic sample includes hydration metrics.
 
 Run the shared browser check with `PROJECTSIM_URL` set to the Forever World viewer. It observes world metadata, map spawners, save status, hidden Lab controls and event and metric cursor retrieval. For the expanded world it also selects a new plant on the map at desktop and mobile widths. Set `PROJECTSIM_DISPOSABLE=1` on the disposable world to exercise pause, resume, speed and manual save. See the [Forever World operations guide](forever-world.md).

@@ -9,6 +9,31 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Water, thirst and carcass lifecycle
+
+Release `1.0.0-forever.8` adds hydration and migrates save format 6 to 7. Maximum and initial hydration are 100, offspring start at 80, and thirst begins below 45. Existing animals receive full hydration at cutover.
+
+The 2026-12-09 cutover preserved world `e423f55c-b478-4664-897b-e5a8ba14c8c6` on timeline `dd91f207-9411-4e05-9ee8-367cac36c644` at tick 462,603 (46,260.3 simulated seconds). It retained 16 living animals, 28 plants, three spawners, 68 apples, 59 berries, 550 historical deaths and the existing activity plans and RNG state. Extant carcass count was zero. The rehearsal preserved one pre-existing carcass with five units of meat. The journal prefix matched byte for byte. Upgrade events used sequences 541–545. Playback resumed at 5× and the first upgraded metrics sample used the preserved deadline at tick 465,638. The independent backup pair is under `artifacts/forever/upgrade-water-20261209T150609176Z/before/`.
+
+| Species | Basal water per simulated second | Water per meter | Detection range |
+| --- | ---: | ---: | ---: |
+| Species A | 0.05 | 0.10 | 14 m |
+| Species B | 0.04 | 0.08 | 16 m |
+| Species C | 0.045 | 0.11 | 17 m |
+
+Run and Flee multiply the distance cost by 1.5 and 2, respectively. Other modes use 1. Apples, berries and meat supply 8, 12 and 15 hydration per completed meal. Water at (10, 10), (47, 7), (18, 36) and (52, 32) supplies 40 hydration per completed four-second drink within 1.5 m. The second source was moved from (48, 8) to keep it clear of plant 581.
+
+Every animal death creates a carcass with the animal's ID, species and cause. All three species use the six-unit base setting. Default yields are six meat for predation, five for old age or dehydration, and two for starvation. Yields are rounded to the nearest unit with halves rounded up and a minimum of one unit. Existing carcasses carry forward with their original capacity and available or reserved meat. Format 6 lacked original-animal metadata, so those fields can be unknown. Historical deaths carry forward in the existing counters and journal.
+
+Prepare a working copy of the stopped, backed-up format 6 data using the [controlled upgrade sequence](#deliberate-upgrade-and-rollback).
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.7 --World:IntroduceWater=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation preserves the saved boundary and records `ApplicationUpgraded`, `HydrationIntroduced`, `WaterSourcesIntroduced`, `CarcassLifecycleUnified` and `SaveMigrated`. Periodic history keeps the existing 600-second interval and next deadline. New samples include `animal.average_hydration`, `animal.thirsty`, `animal.behavior.seeking_water`, `animal.activity.drinking`, dehydration deaths, water source counts and `water.drinks_completed`.
+
 ## Behavior adjustment
 
 Release `1.0.0-forever.7` migrated Forever World from save format 5 to 6 on 2026-12-09 at tick 417,670 (41,767 simulated seconds). It preserved world ID `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. The paused checkpoint kept all 16 living animals, 28 plants, three spawners, one carcass, 77 apples, 52 berries and five meat units. Activity progress and the next metrics deadline carried over. The journal prefix matched byte for byte. `ApplicationUpgraded`, `BehaviorAdjusted` and `SaveMigrated` were recorded as sequences 527–529. Playback resumed at 5×. The rollback pair is under `artifacts/forever/upgrade-behavior-20261209T145022900Z/before/`.

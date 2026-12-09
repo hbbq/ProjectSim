@@ -21,6 +21,8 @@ internal static class WorldMetrics
         Add("population.deaths", statistics.StarvationDeaths, Dimension("cause", nameof(DeathCause.Starvation)));
         Add("population.deaths", statistics.OldAgeDeaths, Dimension("cause", nameof(DeathCause.OldAge)));
         Add("population.deaths", statistics.PredationDeaths, Dimension("cause", nameof(DeathCause.Predation)));
+        Add("population.deaths", statistics.DehydrationDeaths, Dimension("cause", nameof(DeathCause.Dehydration)));
+        Add("water.drinks_completed", statistics.CompletedDrinks);
         Add("hunting.attacks_succeeded", statistics.SuccessfulAttacks);
         Add("hunting.attacks_failed", statistics.FailedAttacks);
         Add("carcass.count", statistics.CarcassCount);
@@ -48,10 +50,14 @@ internal static class WorldMetrics
                 Add("animal.behavior.scavenging", behavior.Scavenging, dimensions);
                 Add("animal.behavior.hunting", behavior.Hunting, dimensions);
                 Add("animal.behavior.fleeing", behavior.Fleeing, dimensions);
+                Add("animal.behavior.seeking_water", behavior.SeekingWater, dimensions);
+                Add("animal.activity.drinking", behavior.Drinking, dimensions);
             }
+            Add("animal.thirsty", species.Thirsty, dimensions);
             if (species.Living > 0)
             {
                 Add("animal.average_satiety", (decimal)species.AverageSatiety, dimensions);
+                Add("animal.average_hydration", (decimal)species.AverageHydration, dimensions);
                 Add("animal.average_age_seconds", (decimal)animalsBySpecies[species.Name].Average(animal => animal.AgeSeconds), dimensions);
             }
         }
@@ -60,11 +66,12 @@ internal static class WorldMetrics
             Add("food.available", food.Available, Dimension("foodType", food.FoodType.ToString()));
 
         var sources = world.Sources.Concat(world.Carcasses).ToArray();
-        Add("entity.count", animals.Count + sources.Length + world.Spawners.Count);
+        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count);
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));
         Add("entity.count", world.Spawners.Count, Dimension("entityType", nameof(Spawner)));
+        Add("entity.count", world.WaterSources.Count, Dimension("entityType", nameof(WaterSource)));
 
         return points.ToArray();
 

@@ -48,6 +48,15 @@ const speciesFields = [
   ['maximumLifespanSeconds', 'Maximum lifespan (sim s)', .001, 1000000],
   ['decisionIntervalSeconds', 'Decision interval (sim s)', .001, 1000000]
 ];
+const hydrationFields = [
+  ['maxHydration', 'Maximum hydration', .001, 1000000],
+  ['initialHydration', 'Initial hydration', .001, 1000000],
+  ['offspringInitialHydration', 'Offspring initial hydration', .001, 1000000],
+  ['basalWaterPerSecond', 'Basal water per second', 0, 1000000],
+  ['waterPerMeter', 'Base movement water per meter', 0, 1000000],
+  ['thirstThreshold', 'Thirst threshold', 0, 1000000],
+  ['detectionRange', 'Water detection range (m)', 0, 10000]
+];
 const movementModes = ['Socialize', 'Wander', 'Forage', 'Run', 'Flee'];
 const sourceFields = [
   ['initialFood', 'Initial food units', 0, 100000, true],
@@ -55,6 +64,7 @@ const sourceFields = [
   ['productionIntervalSeconds', 'Production interval (sim s)', .001, 1000000],
   ['productionVariationSeconds', 'Production variation (sim s)', 0, 1000000],
   ['energyPerUnit', 'Energy per food unit', 0, 1000000],
+  ['hydrationPerUnit', 'Hydration per food unit', 0, 1000000],
   ['consumptionDurationSeconds', 'Consumption duration (sim s)', 0, 1000000],
   ['interactionRange', 'Interaction range (m)', 0, 10000]
 ];
@@ -247,6 +257,12 @@ function renderConfig() {
     nameLabel.append(input);
     section.grid.append(nameLabel);
     for (const field of speciesFields) numberField(section.grid, species, prefix, field);
+    if (species.hydration) {
+      const hydration = group('Hydration', false, `hydration-${index}`);
+      for (const field of hydrationFields) numberField(hydration.grid, species.hydration, prefix + 'hydration.', field);
+      hydration.details.classList.add('full');
+      section.grid.append(hydration.details);
+    }
     const behavior = group('Spontaneous behavior', false, `behavior-${index}`);
     for (const field of behaviorFields) numberField(behavior.grid, species.behavior, prefix + 'behavior.', field);
     if (species.behavior.wanderExcursion) {
@@ -286,6 +302,7 @@ function renderConfig() {
       const modePrefix = prefix + `movementModes.${key}.`;
       numberField(movement.grid, multipliers, modePrefix, ['speedMultiplier', `${mode} speed multiplier`, Number.MIN_VALUE, 100]);
       numberField(movement.grid, multipliers, modePrefix, ['energyCostPerMeterMultiplier', `${mode} energy per meter multiplier`, 0, 100]);
+      numberField(movement.grid, multipliers, modePrefix, ['waterCostPerMeterMultiplier', `${mode} water per meter multiplier`, 0, 100], 1);
     }
     movement.details.classList.add('full');
     section.grid.append(movement.details);
@@ -319,6 +336,7 @@ function renderConfig() {
       ['meatUnits', 'Meat units per carcass', 1, 100000, true],
       ['decaySeconds', 'Decay lifetime (sim s)', .001, 1000000],
       ['energyPerUnit', 'Energy per meat unit', 0, 1000000],
+      ['hydrationPerUnit', 'Hydration per meat unit', 0, 1000000],
       ['consumptionDurationSeconds', 'Consumption duration (sim s)', 0, 1000000],
       ['interactionRange', 'Interaction range (m)', 0, 10000]
     ]) numberField(carcass.grid, draft.carcass, 'carcass.', field);
@@ -353,7 +371,7 @@ function renderConfig() {
         kind: type === 'Apple' ? 'AppleTree' : 'BerryBush', foodType: type,
         position: { x: draft.width / 2, y: draft.height / 2 }, initialFood: 8, capacity: 12,
         productionIntervalSeconds: 3, productionVariationSeconds: .5,
-        energyPerUnit: 24, consumptionDurationSeconds: 1, interactionRange: 1
+        energyPerUnit: 24, hydrationPerUnit: type === 'Apple' ? 8 : 12, consumptionDurationSeconds: 1, interactionRange: 1
       });
       renderConfig();
       $('presetSelect').value = '';
@@ -362,6 +380,23 @@ function renderConfig() {
   }
   resources.grid.append(sourceActions);
   form.append(resources.details);
+  if (draft.waterSources) {
+    const waters = group(`Water sources (${draft.waterSources.length})`, false, 'waterSources');
+    waters.grid.className = '';
+    for (const [index, source] of draft.waterSources.entries()) {
+      const section = group(`Water source at ${format(source.position.x)}, ${format(source.position.y)}`, false, `water-${index}`);
+      const prefix = `waterSources.${index}.`;
+      numberField(section.grid, source.position, prefix + 'position.', ['x', 'Position X (m)', 0, draft.width]);
+      numberField(section.grid, source.position, prefix + 'position.', ['y', 'Position Y (m)', 0, draft.height]);
+      for (const field of [
+        ['interactionRange', 'Interaction range (m)', 0, 10000],
+        ['hydrationPerDrink', 'Hydration per drink', .001, 1000000],
+        ['drinkingDurationSeconds', 'Drinking duration (sim s)', .001, 1000000]
+      ]) numberField(section.grid, source, prefix, field);
+      waters.grid.append(section.details);
+    }
+    form.append(waters.details);
+  }
   const note = document.createElement('p');
   note.className = 'hint';
   note.textContent = 'Durations use simulated seconds unless labelled wall time. Reproduction cost must cover offspring satiety. Individual variation applies to speed, basal consumption and lifespan.';
@@ -474,7 +509,7 @@ function render() {
   const showSpawnCounts = forever || spawners.length > 0;
   $('vitalLabel').textContent = showSpawnCounts ? 'Natural births / spawned / deaths' : 'Births / deaths';
   $('vitalValue').textContent = [state.births ?? 0, ...(showSpawnCounts ? [state.spawned ?? 0] : []), state.deadAnimals].join(' / ');
-  $('deadValue').textContent = `${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age \u00b7 ${state.predationDeaths ?? 0} predation`;
+  $('deadValue').textContent = `${state.dehydrationDeaths ?? 0} dehydration \u00b7 ${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age \u00b7 ${state.predationDeaths ?? 0} predation`;
   $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0);
   $('foodTypesValue').textContent = ['Apple', 'Berry', 'Meat'].map(type => `${state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${foodNames[type].toLowerCase()}`).join(' · ');
   $('statusBadge').textContent = state.executionState === 'WaitingForDecisions'
@@ -489,12 +524,13 @@ function render() {
   $('limitMessage').textContent = `The population safety limit of ${state.config.populationLimit} living animals has been reached. New animals are blocked while the limit is full.`;
   if (document.activeElement !== $('speedInput')) $('speedInput').value = state.speed;
   const selector = $('entitySelect');
-  const signature = `${state.generation}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.map(animal => animal.id).join(',')}`;
+  const signature = `${state.generation}|${(state.waterSources ?? []).map(source => source.id).join(',')}|${state.sources.map(source => source.id).join(',')}|${spawners.map(spawner => spawner.id).join(',')}|${state.animals.filter(animal => animal.isAlive).map(animal => animal.id).join(',')}`;
   if (selector.dataset.entities !== signature) {
     selector.replaceChildren(new Option('Select an entity', ''));
     for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
+    for (const source of state.waterSources ?? []) selector.add(new Option(`Water source ${source.id}`, `water:${source.id}`));
     for (const spawner of spawners) selector.add(new Option(`${spawner.species} · Spawner ${spawner.id}`, `spawner:${spawner.id}`));
-    for (const animal of state.animals) selector.add(new Option(`${animal.species} · Animal ${animal.id}`, `animal:${animal.id}`));
+    for (const animal of state.animals.filter(animal => animal.isAlive)) selector.add(new Option(`${animal.species} · Animal ${animal.id}`, `animal:${animal.id}`));
     selector.dataset.entities = signature;
   }
   const animalsById = new Map(state.animals.map(animal => [String(animal.id), animal]));
@@ -520,7 +556,7 @@ function render() {
     { label: 'Carcass', sprite: sourceSprite('Carcass') },
     ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
     ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
-    { label: 'Dead animal', sprite: 'a', className: 'dimmed' }
+    { label: 'Water source', sprite: 'water' }
   ]);
   renderInspector();
   $('worldCanvas').setAttribute('aria-label', `World map, ${state.config.width} by ${state.config.height} meters. Click an entity or use the entity selector to inspect it.`);
@@ -531,7 +567,7 @@ function render() {
 }
 function renderInspector() {
   const [kind, id] = selected.split(':');
-  const collection = kind === 'source' ? state?.sources : kind === 'spawner' ? state?.spawners : state?.animals;
+  const collection = { source: state?.sources, water: state?.waterSources, spawner: state?.spawners, animal: state?.animals?.filter(animal => animal.isAlive) }[kind];
   const entity = collection?.find(item => String(item.id) === id);
   const panel = $('inspector');
   panel.replaceChildren();
@@ -542,6 +578,7 @@ function renderInspector() {
   const title = document.createElement('h2');
   title.textContent = kind === 'source'
     ? `${sourceNames[entity.kind] ?? entity.kind} ${entity.id}`
+    : kind === 'water' ? `Water source ${entity.id}`
     : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
   let rows;
@@ -552,8 +589,22 @@ function renderInspector() {
       ...(entity.kind === 'Carcass'
         ? [['Decay remaining', `${format(Math.max(0, entity.expiresAt - state.simulatedSeconds), 2)} sim s`]]
         : [['Next production', `${format(entity.nextProductionAt, 2)} sim s`]]),
+      ...(entity.kind === 'Carcass' ? [
+        ['Animal identity', entity.animalId ?? 'Unknown'],
+        ['Species', entity.species ?? 'Unknown'],
+        ['Cause of death', entity.deathCause ?? 'Unknown']
+      ] : []),
       ['Energy per unit', format(entity.energyPerUnit)],
+      ['Hydration per unit', format(entity.hydrationPerUnit)],
       ['Consumption duration', `${format(entity.consumptionDurationSeconds)} sim s`],
+      ['Interaction range', `${format(entity.interactionRange)} m`]
+    ];
+  } else if (kind === 'water') {
+    rows = [
+      ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
+      ['Water supply', 'Unlimited'],
+      ['Hydration per drink', format(entity.hydrationPerDrink)],
+      ['Drinking duration', `${format(entity.drinkingDurationSeconds)} sim s`],
       ['Interaction range', `${format(entity.interactionRange)} m`]
     ];
   } else if (kind === 'spawner') {
@@ -571,6 +622,7 @@ function renderInspector() {
     ];
   } else {
     const activity = entity.currentActivity;
+    const hydration = entity.hydrationSettings ?? state.config.species.find(item => item.name === entity.species)?.hydration;
     const species = state.config.species.find(item => item.name === entity.species);
     const reproduction = !entity.isAlive ? 'Dead' : !species.reproductionEnabled ? 'Disabled' : entity.reproductionEligible ? 'Eligible' : entity.reproductionCooldownRemaining > 0 ? `${format(entity.reproductionCooldownRemaining)} sim s until age / cooldown requirement` : 'Satiety requirement unmet';
     rows = [
@@ -580,6 +632,15 @@ function renderInspector() {
       ['Age / maximum lifespan', `${format(entity.ageSeconds)} / ${format(entity.maximumLifespanSeconds)} sim s`],
       ['Satiety', `${format(entity.satiety)} / ${format(entity.maxSatiety)}`],
       ['Hunger threshold', format(entity.hungerThreshold)],
+      ['Hydration', `${format(entity.hydration)} / ${format(hydration?.maxHydration)}`],
+      ['Thirst threshold', format(hydration?.thirstThreshold)],
+      ['Basal water consumption', `${format(hydration?.basalWaterPerSecond, 3)} water/s`],
+      ['Base movement water consumption', `${format(hydration?.waterPerMeter, 3)} water/m`],
+      ['Water detection', `${format(hydration?.detectionRange)} m`],
+      ['Detected water sources', entity.detectedEntities?.filter(detected => detected.kind === 'WaterSource').map(detected => detected.id).join(', ') || 'None'],
+      ['Water intention', ['SeekWater', 'SearchForWater'].includes(entity.behavior)
+        ? activity?.name === 'Drink' && activity.status === 'Running' ? 'Drinking' : entity.behavior === 'SeekWater' ? `Seek water ${entity.behaviorTargetId ?? ''}`.trim() : 'Search for water'
+        : 'None'],
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
       ['Individual base speed', `${format(entity.speed, 3)} m/s`],
       ['Individual basal consumption', `${format(entity.basalEnergyPerSecond, 3)} energy/s`],
@@ -600,6 +661,7 @@ function renderInspector() {
       ['Activity', activity?.name || 'None'], ['Activity status', activity?.status || 'None'],
       ...(activity?.movementMode == null ? [] : [
         ['Movement mode', activity.movementMode],
+        ['Movement water multiplier', format(species.movementModes?.[activity.movementMode.toLowerCase()]?.waterCostPerMeterMultiplier ?? 1, 2)],
         ['Effective movement speed', `${format(activity.effectiveMovementSpeed, 3)} m/s`]
       ]),
       ...(activity?.reason ? [['Activity reason', activity.reason]] : []),
@@ -649,7 +711,7 @@ function drawWorldOverlays(ctx, map, layer) {
   const { scale, ox, oy } = map;
   if (layer === 'over') {
     const [kind, id] = selected.split(':');
-    const collections = { source: state.sources, animal: state.animals, spawner: state.spawners };
+    const collections = { source: state.sources, water: state.waterSources, animal: state.animals.filter(animal => animal.isAlive), spawner: state.spawners };
     const entity = collections[kind]?.find(item => String(item.id) === id);
     if (entity) {
       const pos = map.point(entity, kind === 'animal');
@@ -662,7 +724,7 @@ function drawWorldOverlays(ctx, map, layer) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = '10px system-ui';
-    for (const animal of state.animals) {
+    for (const animal of state.animals.filter(animal => animal.isAlive)) {
       const isSelected = selected === `animal:${animal.id}`;
       if (!isSelected && !(animal.isAlive && state.config.experiment === 'AppleWorld')) continue;
       const pos = map.point(animal, true);
@@ -678,7 +740,7 @@ function drawWorldOverlays(ctx, map, layer) {
     }
     return;
   }
-  const source = state.sources.find(item => selected === `source:${item.id}`);
+  const source = state.sources.find(item => selected === `source:${item.id}`) ?? state.waterSources?.find(item => selected === `water:${item.id}`);
   if (source) {
     const pos = map.point(source);
     ctx.strokeStyle = '#175b9b77';
@@ -765,7 +827,7 @@ function drawWorldOverlays(ctx, map, layer) {
     const targetId = selectedAnimal.currentActivity?.targetId;
     const prey = selectedAnimal.behavior === 'Hunt'
       ? state.animals.find(animal => animal.id === targetId && selectedAnimal.detectedEntities?.some(detected => detected.id === targetId)) : null;
-    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId);
+    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId);
     if (target) {
       const animalPoint = point(selectedAnimal, true);
       const targetPoint = point(target, Boolean(prey));
@@ -786,7 +848,7 @@ $('worldCanvas').onclick = event => {
   const y = event.clientY - rect.top;
   let nearest = '';
   let distance = 23;
-  for (const [kind, entities] of [['spawner', state.spawners ?? []], ['source', state.sources], ['animal', state.animals]]) {
+  for (const [kind, entities] of [['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
     for (const entity of entities) {
       const pos = worldMap.point(entity, kind === 'animal');
       const current = Math.hypot(pos.x - x, pos.y - y);
@@ -876,6 +938,7 @@ function drawCharts() {
     { label: 'Deaths', color: '#bb6657', values: history.map(sample => sample.deaths) }
   ]);
   chart('causesChart', 'causesLegend', [
+    { label: 'Dehydration', color: '#4b98b1', values: history.map(sample => sample.dehydrationDeaths ?? 0) },
     { label: 'Starvation', color: '#bf7838', values: history.map(sample => sample.starvationDeaths) },
     { label: 'Old age', color: '#7d6a9c', values: history.map(sample => sample.oldAgeDeaths) },
     { label: 'Predation', color: '#a44f47', values: history.map(sample => sample.predationDeaths ?? 0) }

@@ -5,7 +5,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<DeathCause>))]
-public enum DeathCause { Starvation, OldAge, Predation }
+public enum DeathCause { Starvation, OldAge, Predation, Dehydration }
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalOrigin>))]
 public enum AnimalOrigin { Initial, NaturalBirth, Spawned }
 
@@ -14,12 +14,16 @@ public sealed class FoodSource : Entity, ISpatial
     public FoodSource(int id, FoodSourceConfig config, DeterministicRandom random)
         : this(id, config, config.InitialFood, Interval(config, random)) { }
 
-    internal FoodSource(int id, FoodSourceConfig config, int availableFood, double nextProductionAt, double? expiresAt = null) : base(id)
+    internal FoodSource(int id, FoodSourceConfig config, int availableFood, double nextProductionAt, double? expiresAt = null,
+        int? animalId = null, string? species = null, DeathCause? deathCause = null) : base(id)
     {
         Config = config;
         Food = availableFood;
         NextProductionAt = nextProductionAt;
         ExpiresAt = expiresAt;
+        AnimalId = animalId;
+        Species = species;
+        DeathCause = deathCause;
     }
 
     public FoodSourceConfig Config { get; }
@@ -29,6 +33,9 @@ public sealed class FoodSource : Entity, ISpatial
     public int Capacity => Config.Capacity;
     public double NextProductionAt { get; private set; }
     public double? ExpiresAt { get; }
+    public int? AnimalId { get; }
+    public string? Species { get; }
+    public DeathCause? DeathCause { get; }
     internal int Reservations { get; private set; }
     internal bool IsExpired(double now) => ExpiresAt is double expiration && now + 1e-9 >= expiration;
     private static double Interval(FoodSourceConfig config,DeterministicRandom random) => config.ProductionIntervalSeconds+(random.NextDouble()*2-1)*config.ProductionVariationSeconds;
@@ -59,15 +66,17 @@ public sealed class FoodSource : Entity, ISpatial
 }
 public sealed class Animal : Entity, ISpatial, INourishable
 {
-    public Animal(int id,Position position,SpeciesDefinition species,double variation,DeterministicRandom random,double? initialSatiety=null) : base(id)
+    public Animal(int id,Position position,SpeciesDefinition species,double variation,DeterministicRandom random,double? initialSatiety=null,double? initialHydration=null) : base(id)
     {
         Position=position; Species=species;
         double Sample(double value) => variation==0?value:value*(1+(random.NextDouble()*2-1)*variation);
         Speed=Sample(species.MovementSpeed); BasalEnergyPerSecond=Sample(species.BasalEnergyPerSecond);
         MaximumLifespanSeconds=Sample(species.MaximumLifespanSeconds);
         Satiety=initialSatiety??species.InitialSatiety;
+        Hydration=initialHydration??species.Hydration.InitialHydration;
         NextReproductionAgeSeconds=species.MinimumReproductiveAgeSeconds;
         if(Satiety<=0) DeathCause=Ecosystem.DeathCause.Starvation;
+        else if(Hydration<=0) DeathCause=Ecosystem.DeathCause.Dehydration;
     }
     internal Animal(AnimalCheckpoint state, SpeciesDefinition species) : base(state.Id)
     {
@@ -77,6 +86,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
         BasalEnergyPerSecond = state.BasalEnergyPerSecond;
         MaximumLifespanSeconds = state.MaximumLifespanSeconds;
         Satiety = state.Satiety;
+        Hydration = state.Hydration;
         AgeSeconds = state.AgeSeconds;
         NextReproductionAgeSeconds = state.NextReproductionAgeSeconds;
     }
@@ -90,6 +100,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
     public double MaximumLifespanSeconds { get; }
     public double MaxSatiety => Species.MaxSatiety;
     public double Satiety { get; private set; }
+    public double Hydration { get; private set; }
     public double AgeSeconds { get; private set; }
     public DeathCause? DeathCause { get; private set; }
     public bool IsAlive => DeathCause is null;
@@ -108,9 +119,17 @@ public sealed class Animal : Entity, ISpatial, INourishable
         if(!IsAlive) return;
         AgeSeconds+=seconds;
         Consume(BasalEnergyPerSecond*seconds);
+        ConsumeWater(Species.Hydration.BasalWaterPerSecond*seconds);
         if(IsAlive && AgeSeconds+1e-9>=MaximumLifespanSeconds) DeathCause=Ecosystem.DeathCause.OldAge;
     }
     internal void Feed(double energy) { if(IsAlive) Satiety=Math.Min(MaxSatiety,Satiety+energy); }
+    internal void Hydrate(double hydration) { if(IsAlive) Hydration=Math.Min(Species.Hydration.MaxHydration,Hydration+hydration); }
+    private void ConsumeWater(double water)
+    {
+        if(!IsAlive) return;
+        Hydration=Math.Max(0,Hydration-water);
+        if(Hydration<=0) DeathCause=Ecosystem.DeathCause.Dehydration;
+    }
     internal double MoveTowards(Position destination,double seconds,WorldBounds bounds,MovementMode mode)
     {
         if(!IsAlive) return 0;
@@ -119,6 +138,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
         var distance=Position.DistanceTo(next);
         Position=next;
         Consume(distance*Species.MovementEnergyPerMeter*parameters.EnergyCostPerMeterMultiplier);
+        ConsumeWater(distance*Species.Hydration.WaterPerMeter*parameters.WaterCostPerMeterMultiplier);
         return distance;
     }
     internal void KillByPredation() => DeathCause = Ecosystem.DeathCause.Predation;
@@ -130,7 +150,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
 }
 
 public sealed record ActivityState(string Name,string Status,double ElapsedSeconds,double? DurationSeconds,double? Progress,int? TargetId,Position? Destination,string? Reason,MovementMode? MovementMode=null,double? EffectiveMovementSpeed=null);
-public sealed record FoodSourceState(int Id,FoodSourceKind Kind,FoodType FoodType,double X,double Y,int Food,int Capacity,double? NextProductionAt,double EnergyPerUnit,double ConsumptionDurationSeconds,double InteractionRange,double? ExpiresAt=null)
+public sealed record FoodSourceState(int Id,FoodSourceKind Kind,FoodType FoodType,double X,double Y,int Food,int Capacity,double? NextProductionAt,double EnergyPerUnit,double ConsumptionDurationSeconds,double InteractionRange,double? ExpiresAt=null,double HydrationPerUnit=0,int? AnimalId=null,string? Species=null,DeathCause? DeathCause=null)
 { public Position Position => new(X,Y); }
 public sealed record AnimalState(int Id,string Species,double X,double Y,double Satiety,double MaxSatiety,bool IsAlive,
     double AgeSeconds,double MaximumLifespanSeconds,double Speed,double BasalEnergyPerSecond,double MovementEnergyPerMeter,
@@ -139,20 +159,20 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     bool DecisionPending,bool DecisionReady,DecisionTimingPolicy DecisionPolicy,long? DecisionRequestId,double? DecisionRequestedAt,
     double? DecisionApplyAt,double? LastDecisionAppliedAt,double? ComputationMilliseconds,long DecisionRequests,long DecisionsApplied,string? DecisionError,AnimalOrigin Origin,
     AnimalBehavior Behavior,double? BehaviorRemainingSeconds,Position? BehaviorDestination,IReadOnlyList<int> SocialNeighbors,
-    Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, PerceptionConfig? Perception=null,
+    Position? SocialCenter,[property: JsonIgnore] double? BehaviorExpiresAt, double Hydration,HydrationConfig HydrationSettings, PerceptionConfig? Perception=null,
     IReadOnlyList<DetectedEntity>? DetectedEntities=null, int? BehaviorTargetId=null,
     double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
-    IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,PredatorConfig? Predator=null);
+    IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null);
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
-public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass }
+public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);
-public sealed record SpeciesStatistics(string Name,int Living,int Births,int Deaths,double AverageSatiety,long Spawned,AnimalBehaviorCounts? Behavior=null);
+public sealed record SpeciesStatistics(string Name,int Living,int Births,int Deaths,double AverageSatiety,long Spawned,AnimalBehaviorCounts? Behavior=null,double AverageHydration=0,int Thirsty=0);
 public sealed record FoodStatistics(FoodType FoodType,int Available);
 public sealed record HistorySample(long Tick,double SimulatedSeconds,int LivingAnimals,int Births,int Deaths,int StarvationDeaths,int OldAgeDeaths,
     IReadOnlyList<SpeciesStatistics> Species,IReadOnlyList<FoodStatistics> Food,bool PopulationLimitReached,long Spawned,
-    int PredationDeaths=0,int CarcassCount=0,long SuccessfulAttacks=0,long FailedAttacks=0);
+    int PredationDeaths=0,int CarcassCount=0,long SuccessfulAttacks=0,long FailedAttacks=0,int DehydrationDeaths=0,long CompletedDrinks=0);
 public sealed record SimulationEvent(long Tick,string Message);
 
 public sealed class DelayedController(IController<WorldObservation,EcosystemActorContext> inner,double delaySeconds) : IController<WorldObservation,EcosystemActorContext>

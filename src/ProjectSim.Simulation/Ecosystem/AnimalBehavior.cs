@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,
@@ -79,8 +79,14 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             var flee=Flee(observation,animal,settings,current,threats,activity,request.RequestedAt);
             if(flee is not null) return ValueTask.FromResult<Decision<EcosystemActorContext>>(flee);
         }
-        if(activity==ConsumeFoodActivity.ActivityName)
+        if(activity is ConsumeFoodActivity.ActivityName or DrinkActivity.ActivityName)
             return ValueTask.FromResult(Decision<EcosystemActorContext>.Keep());
+
+        // Request identity is persisted. Each calculation owns its generator and touches no world RNG.
+        var seed=unchecked(observation.Seed*397 ^ animal.Id*7919 ^ (int)request.RequestId ^ (int)(request.RequestId>>32));
+        var random=new DeterministicRandom(seed);
+        if(PreferWater(animal.Satiety,animal.HungerThreshold,animal.Hydration,animal.HydrationSettings.ThirstThreshold))
+            return ValueTask.FromResult<Decision<EcosystemActorContext>>(SeekWater(observation,animal,activity,settings,random));
 
         if(observation.Predator is { } scavenger && animal.Satiety<scavenger.ScavengingThreshold(animal.HungerThreshold))
         {
@@ -91,9 +97,6 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             if(carcass is not null)
                 return ValueTask.FromResult<Decision<EcosystemActorContext>>(SeekSource(animal,activity,carcass));
         }
-        // Request identity is persisted. Each calculation owns its generator and touches no world RNG.
-        var seed=unchecked(observation.Seed*397 ^ animal.Id*7919 ^ (int)request.RequestId ^ (int)(request.RequestId>>32));
-        var random=new DeterministicRandom(seed);
         if(animal.Satiety<animal.HungerThreshold)
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(Forage(observation,animal,activity,settings,random));
         var unexpired=current.ExpiresAt is double deadline && request.RequestedAt+1e-9<deadline;
@@ -141,6 +144,23 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
             Socialize(observation,animal,settings,neighbors,social,random,request.RequestedAt,socialDuration));
     }
 
+    internal static bool PreferWater(double satiety,double hungerThreshold,double hydration,double thirstThreshold) =>
+        hydration<thirstThreshold && (satiety>=hungerThreshold || hydration/thirstThreshold<satiety/hungerThreshold);
+
+    private static AnimalDecision SeekWater(WorldObservation observation,AnimalState animal,string? activity,
+        AnimalBehaviorConfig settings,DeterministicRandom random)
+    {
+        var source=observation.WaterSources.OrderBy(s=>animal.Position.DistanceTo(s.Position)).ThenBy(s=>s.Id).FirstOrDefault();
+        if(source is null)
+            return Search(observation,animal,activity,settings,random,AnimalBehavior.SearchForWater);
+        var state=new AnimalBehaviorState(AnimalBehavior.SeekWater,null,source.Position,Array.Empty<int>(),null,source.Id);
+        if(activity=="MoveTo" && animal.TargetSourceId==source.Id)
+            return new(null,state);
+        return animal.Position.DistanceTo(source.Position)<=source.InteractionRange
+            ? Decision(state,new DrinkRequest(source.Id))
+            : Decision(state,new MoveToRequest(source.Position,MovementMode.Forage,source.InteractionRange,source.Id),new DrinkRequest(source.Id));
+    }
+
     private static AnimalDecision Forage(WorldObservation observation,AnimalState animal,string? activity,
         AnimalBehaviorConfig settings,DeterministicRandom random)
     {
@@ -185,15 +205,15 @@ public sealed class ForagingController : IController<WorldObservation,EcosystemA
     }
 
     private static AnimalDecision Search(WorldObservation observation,AnimalState animal,string? activity,
-        AnimalBehaviorConfig settings,DeterministicRandom random)
+        AnimalBehaviorConfig settings,DeterministicRandom random,AnimalBehavior intention=AnimalBehavior.SearchForFood)
     {
-        if(animal.Behavior==AnimalBehavior.SearchForFood && activity=="MoveTo" && animal.BehaviorDestination is Position existing &&
+        if(animal.Behavior==intention && activity=="MoveTo" && animal.BehaviorDestination is Position existing &&
             animal.Position.DistanceTo(existing)>1e-9)
-            return new(null,new(AnimalBehavior.SearchForFood,null,existing,Array.Empty<int>(),null));
+            return new(null,new(intention,null,existing,Array.Empty<int>(),null));
         var searchSettings = CanWander(observation.Bounds,animal.Position,settings)
             ? settings : settings with { MinWanderDistance = 0 };
         var target=WanderDestination(observation.Bounds,animal.Position,searchSettings,random);
-        return Decision(new(AnimalBehavior.SearchForFood,null,target,Array.Empty<int>(),null),new MoveToRequest(target,MovementMode.Forage));
+        return Decision(new(intention,null,target,Array.Empty<int>(),null),new MoveToRequest(target,MovementMode.Forage));
     }
 
     private static AnimalDecision? Flee(WorldObservation observation,AnimalState animal,AnimalBehaviorConfig settings,
