@@ -9,9 +9,36 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
-## Initial world and ongoing operation
+## Deployed ecology
 
-The world uses seed 42, dimensions 32 × 24 and 0.1-second ticks. It begins with four Species A animals, three Species B animals, four apple trees and three berry bushes. Each plant holds up to 12 units and starts with four. Apple trees produce one unit per 10 simulated seconds with ±1.5-second variation. Berry bushes produce one unit per 12 simulated seconds with ±1.8-second variation. The living population limit is 60. Playback starts at 1×. Simulated time advances while the application is running and the world is resumed.
+On 2026-12-09, Forever World was rebalanced at tick 52,964 (5,296.4 simulated seconds). The live checkpoint takes precedence over the original initialization preset. The world has seed 42, dimensions 32 × 24, 0.1-second ticks and a population limit of 60. Its four apple trees and three berry bushes each have capacity for 12 units.
+
+| Species parameter | Species A, previous → deployed | Species B, previous → deployed |
+| --- | ---: | ---: |
+| Movement speed (m/s) | 3 → 0.62 | 1.8 → 0.40 |
+| Basal energy per second | 0.65 → 0.105 | 0.35 → 0.075 |
+| Movement energy per meter | 0.15 → 0.12 | 0.08 → 0.07 |
+| Maximum satiety | 90 → 100 | 140 → 150 |
+| Initial satiety | 70 → 81 | 110 → 116 |
+| Hunger threshold | 75 → 58 | 115 → 92 |
+| Minimum reproductive age | 24 s → 18 h | 45 s → 27 h |
+| Reproduction cooldown | 30 s → 32 h | 55 s → 48 h |
+| Reproduction satiety threshold | 65 → 82 | 100 → 113 |
+| Reproduction energy cost | 30 → 49 | 45 → 78 |
+| Offspring initial satiety | 25 → 48 | 40 → 75 |
+| Nominal maximum lifespan | 180 s → 2 days | 300 s → 3 days |
+
+| Food parameter | Apples, previous → deployed | Berries, previous → deployed |
+| --- | ---: | ---: |
+| Production interval and variation | 10 ± 1.5 s → 48 ± 8 s | 12 ± 1.8 s → 46 ± 7 s |
+| Energy per unit | 24 → 32 | 18 → 28 |
+| Consumption duration | 1 s → 5 s | 0.7 s → 4 s |
+
+Species A eats apples. Species B eats either food, has lower basal and movement costs, and matures later. At the hunger threshold there is headroom for a whole unit of either compatible food. Near that threshold, a meal covers roughly 5.1 minutes of basal metabolism for A and 6.2–7.1 minutes for B before travel, individual variation and reproduction. A 10-meter trip costs 1.2 movement energy for A or 0.7 for B, in addition to basal metabolism during travel. At their nominal intervals the four trees and three bushes together produce about 4.5 energy per simulated second when stock is below capacity. Local competition affects availability.
+
+The cutover paused and saved the existing world, validated a staged checkpoint and journal with the deployed binary, backed up the stopped data directory, restored at the same tick, and resumed at 1×. It recorded `EcologyRebalanced` as event 93 on the existing timeline. The backup is at `artifacts/ecology-rebalance/cutover-20261209T124737816Z/before/`. The save format and application version stayed at 2 and `1.0.0-forever.2`, respectively.
+
+All existing animals kept their chronological ages, positions, origins and IDs. Speed, basal metabolism and lifespan were multiplied by the ratio of new to old species values, preserving sampled individual variation. Satiety was scaled by capacity. The 11 animals below half their previous hunger threshold received a tapered reserve of up to 18 energy to bridge regrowth while staying hungry. Three Species B animals had active reproductive cooldowns. Their remaining time was scaled by the new-to-old cooldown ratio, with the new minimum age as the earliest possible date. Food stock, reserved meals, current plans, and the next scheduled food production carried across the boundary. Ongoing meals use the new energy and durations. Subsequent plant production uses the new intervals.
 
 | Enabled spawner | Position | Radius | Global minimum | Decision interval |
 | --- | --- | ---: | ---: | ---: |
@@ -68,7 +95,7 @@ Set-Location ..
 .\bq.ps1 status projectsim-world -Json
 ~~~
 
-Use a separate data directory for disposable test worlds. Initialization refuses a directory that already contains world files.
+Use a separate data directory for disposable test worlds. Initialization refuses a directory that already contains world files. Release `1.0.0-forever.2` uses its original initialization preset, which starts with four Species A animals, three Species B animals and four food units per plant.
 
 ## Deliberate upgrade and rollback
 

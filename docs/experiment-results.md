@@ -35,3 +35,30 @@ A disposable BQ-managed instance of release `1.0.0-forever.2` ran at 75×. At 3,
 - The history-enabled build retained explicit metrics by simulated-time range and cursor across a normal restart. Restoring an older checkpoint forked the timeline, kept the inherited prefix and returned HTTP 409 for an abandoned cursor. Upgrade preparation on a disposable copy preserved prior journal records, added upgrade and migration events and saved a paused checkpoint.
 
 See the [Forever World operations guide](forever-world.md) for the initial world configuration and procedures.
+
+## Forever World ecology rebalance · 2026-12-09
+
+Disposable Lab runs used the saved deployment configuration and its simulation assembly. Activity shares count living animal-ticks. Idle includes time between plans and while waiting for Asynchronous results. The transition run started with 20 living animals and three available food units. It reused the same captured world boundary for the previous and deployed settings. The previous run covered 15 simulated minutes and the rebalance ran for 25. Both used the production 0.1-second tick and Asynchronous decisions paced at up to 20×.
+
+| Checkpoint trial | Rest | Move | Eat | Idle | Wait for food | Median time between meals |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous A | 3.7% | 82.1% | 4.3% | 4.7% | 5.2% | 10.8 s |
+| Deployed A | 84.3% | 1.1% | 1.6% | 11.8% | 1.2% | 5 min 11 s |
+| Previous B | 1.6% | 91.2% | 2.3% | 3.1% | 1.8% | 15.4 s |
+| Deployed B | 78.5% | 6.5% | 1.6% | 11.1% | 2.2% | 6 min 1 s |
+
+In the previous trial the population went from 20 to 17, with 92 births, three spawns, 52 starvation deaths and 46 old-age deaths. The rebalanced trial retained all 20 and ended with 47 apples and 36 berries. A fresh seven-animal, 30-minute favorable run spent about 95% of animal-ticks resting with median meal intervals of 5 min 16 s for A and 6 min 47 s for B. Rest exceeded the 60–80% target when food stayed available nearby. The controller typically rests within reach after eating and can use the same source again. Local depletion still causes movement and waiting.
+
+Three-day runs used the 0.1-second tick and Synchronous decisions for repeatability. They began with four A and three B. Each reached a peak of 21 animals.
+
+| Seed | Living A / B at day 3 | Births A / B | Deaths A / B | Starvation | Final apples / berries |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 42 | 8 / 7 | 12 / 6 | 8 / 2 | 0 | 48 / 36 |
+| 93 | 9 / 8 | 13 / 6 | 8 / 1 | 0 | 44 / 36 |
+
+First births occurred around 18 hours for A and 27 hours for B. Neither run reached the safety cap. A separate empty-population run produced three A and two B through the existing spawners within three simulated minutes. These runs span early generations and two seeds. Population equilibrium and the long-term activity distribution on the deployed Asynchronous world remain unmeasured.
+
+A two-minute live sample at 1× began 23 simulated seconds after resuming, with empty food stocks. Species A spent 57.4% of samples resting, 17.2% moving and 4.5% eating. Species B spent 35.4% resting, 44.5% moving and 2.3% eating. All 17 animals remained alive as food started to recover. Subsequent playback changes cut short a second 1× sample. A later snapshot at 5× had 28 available food units and 16 of 17 animals resting.
+The deployed binary validated the independent backup and staged save. The paused live restore matched the staged config, IDs, sampled traits, ages, satiety, food stocks, spawner counts, cumulative population counters and journal lineage. The same service advanced and saved at 1× after resuming. Binary hashes matched before and after the cutover. The Release build, all 29 C# checks, and Playwright checks on Lab and Forever World passed. The Debug build was blocked by the running Lab's DLL lock.
+
+Local experiment and migration evidence is under `artifacts/ecology-rebalance/`. See the [Forever World operations guide](forever-world.md#deployed-ecology) for the complete tuning values and cutover details.
