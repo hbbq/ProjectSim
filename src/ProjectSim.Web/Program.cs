@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using ProjectSim.AppleWorld;
 using ProjectSim.Core;
+using ProjectSim.Ecosystem;
 using ProjectSim.Experiments;
 
 var builder=WebApplication.CreateBuilder(args);
@@ -8,11 +8,11 @@ builder.WebHost.UseUrls(builder.Configuration["urls"]??"http://127.0.0.1:5271");
 builder.Services.AddSingleton<ExperimentHost>(); builder.Services.AddHostedService<SimulationWorker>();
 var app=builder.Build(); app.UseDefaultFiles(); app.UseStaticFiles();
 app.MapGet("/api/state",(ExperimentHost host)=>host.Read());
-app.MapGet("/api/presets",()=>AppleWorldPresets.All);
+app.MapGet("/api/presets",()=>ExperimentPresets.All);
 app.MapPost("/api/control",(ControlRequest request,ExperimentHost host)=> {
     try { return Results.Ok(host.Control(request)); } catch(ArgumentException ex) { return Results.BadRequest(new {error=ex.Message}); }
 });
-app.MapPost("/api/reset",(AppleWorldConfig config,ExperimentHost host)=> {
+app.MapPost("/api/reset",(EcosystemConfig config,ExperimentHost host)=> {
     try { return Results.Ok(host.Reset(config)); } catch(ArgumentException ex) { return Results.BadRequest(new {error=ex.Message}); }
 });
 app.Run();
@@ -21,19 +21,20 @@ public sealed record ControlRequest(string Command,double? Speed);
 public sealed class ExperimentHost : IDisposable
 {
     private readonly object gate=new();
-    private AppleWorldConfig config=new();
-    private readonly SimulationSession<AppleWorldSimulation> session;
+    private EcosystemConfig config=ExperimentPresets.Default.Config;
+    private readonly SimulationSession<EcosystemSimulation> session;
     private double accumulatedSeconds;
     public ExperimentHost() => session=new(()=>new(config));
     public object Read() { lock(gate) return Snapshot(); }
     private object Snapshot()
     {
-        var world=session.Simulation; var observation=world.Observe();
+        var world=session.Simulation; var observation=world.Observe(); var statistics=world.Statistics;
         var waiting=world.IsWaitingForDecisions&&(session.IsRunning||session.StepPending);
         var executionState=waiting?"WaitingForDecisions":session.IsRunning?"Running":session.StepPending?"Stepping":"Paused";
         return new {config,session.IsRunning,session.StepPending,session.Speed,executionState,isWaitingForDecisions=waiting,
-            world.Generation,world.Clock.Tick,world.Clock.SimulatedSeconds,observation.Trees,observation.Animals,
-            world.LivingAnimals,world.DeadAnimals,world.TotalApples,History=world.History.ToArray(),Events=world.Events.ToArray()};
+            world.Generation,world.Clock.Tick,world.Clock.SimulatedSeconds,observation.Sources,observation.Animals,
+            world.LivingAnimals,world.DeadAnimals,world.TotalFood,statistics.Births,statistics.StarvationDeaths,statistics.OldAgeDeaths,
+            world.PopulationLimitReached,world.PopulationLimitBlocks,History=world.History.ToArray(),Events=world.Events.ToArray()};
     }
     public object Control(ControlRequest request)
     {
@@ -50,7 +51,7 @@ public sealed class ExperimentHost : IDisposable
             return Snapshot();
         }
     }
-    public object Reset(AppleWorldConfig next)
+    public object Reset(EcosystemConfig next)
     {
         next.Validate();
         lock(gate) { config=next; session.Reset(); accumulatedSeconds=0; return Snapshot(); }

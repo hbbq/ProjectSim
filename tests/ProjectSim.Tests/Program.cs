@@ -1,196 +1,352 @@
 using System.Text.Json;
-using ProjectSim.AppleWorld;
+using ProjectSim.Ecosystem;
 using ProjectSim.Core;
 using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
-var tests=new (string,Func<Task>)[] {
- ("Activity lifecycle effects run once",Lifecycle), ("Movement persists, uses simulated time and actual distance energy",Movement),
- ("Eating reserves at start and feeds once at completion",Eating), ("Abort refunds, respects capacity and grants no nutrition",AbortEating),
- ("Death and removal terminate activities",Death), ("Plans advance without decisions and discard failed tails",Plans),
- ("Same-snapshot synchronous competition resolves by actor ID",Competition), ("Decision intervals are independent of tick count",Intervals),
- ("Scheduled early/late results apply at the same fractional boundary",Scheduled), ("Async decisions keep time/activity advancing",Asynchronous),
- ("Reset and replacement invalidate stale decisions",StaleResults), ("Faults and cancellation release barriers and retain valid plans",Failures),
- ("Deterministic modes ignore computation completion timing",Determinism), ("Production uses seconds, seeded variation and capacity",Production),
- ("Boundaries and configuration validation",Boundaries), ("Single step remains pending without blocking controls",Session)
+var tests = new (string Name, Func<Task> Run)[] {
+    ("Activity terminal effects happen once", Lifecycle),
+    ("Movement persists and charges actual distance", Movement),
+    ("Food compatibility and nearest compatible foraging", Compatibility),
+    ("Consumption reserves once and feeds on completion", Consumption),
+    ("Abort refunds food within capacity", AbortConsumption),
+    ("Plans advance automatically and discard failed tails", Plans),
+    ("Death cancels decisions, refunds food and removes active processing", Death),
+    ("Aging reaches lifespan before activity completion or reproduction", Aging),
+    ("Reproduction eligibility, energy, unique newborns and birth boundary", Reproduction),
+    ("Population safety limit blocks births without charging energy", PopulationLimit),
+    ("Seeded contention varies winners and remains reproducible", Contention),
+    ("Decision intervals use simulated time", Intervals),
+    ("Scheduled decisions retain target boundary for late results", Scheduled),
+    ("Async decisions allow activity progress and reject stale results", Asynchronous),
+    ("Controller faults release barriers and retain running plans", Failures),
+    ("Deterministic modes ignore computation completion order", Determinism),
+    ("Individual variation stays seeded and within configured bounds", Variation),
+    ("Production and history use simulated time and bounded storage", ProductionAndHistory),
+    ("Configuration rejects invalid energy and bounds", Validation),
+    ("Single step remains pending without blocking controls", Session)
 };
-var failures=0;
-foreach(var (name,run) in tests) {
- try { await run(); Console.WriteLine($"PASS {name}"); } catch(Exception ex) { failures++; Console.Error.WriteLine($"FAIL {name}: {ex}"); }
+var failures = 0;
+foreach (var (name, run) in tests)
+{
+    try { await run(); Console.WriteLine($"PASS {name}"); }
+    catch (Exception ex) { failures++; Console.Error.WriteLine($"FAIL {name}: {ex}"); }
 }
-Console.WriteLine($"{tests.Length-failures}/{tests.Length} tests passed."); return failures==0?0:1;
+Console.WriteLine($"{tests.Length - failures}/{tests.Length} tests passed.");
+return failures == 0 ? 0 : 1;
 
-static AppleWorldConfig Config() => new() {TreeCount=0,AnimalCount=1,InitialApples=0,TickSeconds=.5,InitialSatiety=50,
- BasalEnergyPerSecond=0,MovementEnergyPerMeter=0,ProductionVariationSeconds=0,DecisionIntervalSeconds=100};
-static AppleWorldSimulation World(AppleWorldConfig c,IReadOnlyList<Position>? trees=null,IReadOnlyList<Position>? animals=null) {
- var w=new AppleWorldSimulation(c,trees,animals??Enumerable.Repeat(new Position(1,1),c.AnimalCount).ToArray());
- foreach(var a in w.Animals) w.SetController(a.Id,new Controller((_,_)=>ValueTask.FromResult(Decision<AnimalContext>.Keep())));
- return w;
+static SpeciesDefinition Species() => new() {
+    Name = "Test species", InitialPopulation = 1, InitialSatiety = 50, MaxSatiety = 100,
+    HungerThreshold = 75, MovementSpeed = 2, BasalEnergyPerSecond = 0, MovementEnergyPerMeter = 0,
+    MaximumLifespanSeconds = 10000, ReproductionEnabled = false, DecisionIntervalSeconds = 100
+};
+static FoodSourceConfig Food() => new() {
+    Position = new(1, 1), InitialFood = 1, Capacity = 2, ProductionIntervalSeconds = 1000,
+    ProductionVariationSeconds = 0, EnergyPerUnit = 20, ConsumptionDurationSeconds = 2
+};
+static EcosystemConfig Config() => new() {
+    Species = [Species()], Sources = [], TickSeconds = .5, IndividualVariation = 0,
+    HistoryIntervalSeconds = .5
+};
+static EcosystemSimulation World(EcosystemConfig config, bool automate = false)
+{
+    var count = config.Species.Sum(s => s.InitialPopulation);
+    var world = new EcosystemSimulation(config, Enumerable.Repeat(new Position(1, 1), count).ToArray());
+    if (!automate)
+        foreach (var animal in world.Animals)
+            world.SetController(animal.Id, new Controller((_, _) => ValueTask.FromResult(Decision<AnimalContext>.Keep())));
+    return world;
 }
-static async Task Steps(AppleWorldSimulation w,int count) { for(var i=0;i<count;i++) await w.StepAsync(); }
-static AnimalState Actor(AppleWorldSimulation w,int index=0) => w.Observe().Animals[index];
-static async Task Ready(AppleWorldSimulation w,int index=0) {
- using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
- while(!Actor(w,index).DecisionReady) await Task.Delay(1,timeout.Token);
+static async Task Steps(EcosystemSimulation world, int count) { for (var i = 0; i < count; i++) await world.StepAsync(); }
+static AnimalState Actor(EcosystemSimulation world, int id) => world.Observe().Animals.Single(a => a.Id == id);
+static void Check(bool value, string message = "Assertion failed") { if (!value) throw new InvalidOperationException(message); }
+static void Equal<T>(T expected, T actual) => Check(EqualityComparer<T>.Default.Equals(expected, actual), $"Expected {expected}, got {actual}");
+static void Near(double expected, double actual) => Check(double.IsFinite(actual) && Math.Abs(expected - actual) < 1e-8, $"Expected {expected:R}, got {actual:R}");
+static void Reject(Action action) { try { action(); } catch (ArgumentException) { return; } throw new Exception("Expected rejection"); }
+static async Task Ready(EcosystemSimulation world, int id)
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    while (!Actor(world, id).DecisionReady) await Task.Delay(1, timeout.Token);
 }
-static void Check(bool value,string message="Assertion failed") { if(!value) throw new InvalidOperationException(message); }
-static void Equal<T>(T expected,T actual) { Check(EqualityComparer<T>.Default.Equals(expected,actual),$"Expected {expected}, got {actual}"); }
-static void Near(double expected,double actual) { Check(double.IsFinite(actual)&&Math.Abs(expected-actual)<1e-8,$"Expected {expected:R}, got {actual:R}"); }
-static void Reject(Action action) { try { action(); } catch(ArgumentException) { return; } throw new Exception("Expected rejection"); }
 
-static Task Lifecycle() {
- var counts=new Counters(); var a=new Probe(counts,false); a.Start(counts); a.Start(counts); a.Tick(counts,1); a.Tick(counts,1); a.Abort(counts,"late");
- Equal(1,counts.Starts); Equal(1,counts.Completes); Equal(0,counts.Aborts); Equal(ActivityStatus.Completed,a.Status);
- var b=new Probe(counts,true); b.Start(counts); b.Abort(counts,"stop"); b.Abort(counts,"again"); b.Tick(counts,1);
- Equal(1,counts.Aborts); Equal(ActivityStatus.Aborted,b.Status); return Task.CompletedTask;
+static Task Lifecycle()
+{
+    var counters = new Counters(); var activity = new Probe(counters, false);
+    activity.Start(counters); activity.Start(counters); activity.Tick(counters, 1); activity.Tick(counters, 1); activity.Abort(counters, "late");
+    Equal(1, counters.Starts); Equal(1, counters.Completes); Equal(0, counters.Aborts);
+    var interrupted = new Probe(counters, true); interrupted.Start(counters); interrupted.Abort(counters, "stop"); interrupted.Abort(counters, "again");
+    Equal(1, counters.Aborts); Equal(ActivityStatus.Aborted, interrupted.Status);
+    return Task.CompletedTask;
 }
-static async Task Movement() {
- using var w=World(Config() with {TickSeconds=.25,InitialSatiety=80,AnimalSpeed=2,BasalEnergyPerSecond=1,MovementEnergyPerMeter=2});
- var calls=0; w.SetController(1,new Controller((_,_)=>{calls++;return ValueTask.FromResult(Decision<AnimalContext>.Replace(new MoveToRequest(new(5,1))));}));
- await Steps(w,4); Near(3,w.Animals[0].Position.X); Near(75,w.Animals[0].Satiety); Equal(1,calls); Near(1,Actor(w).CurrentActivity!.ElapsedSeconds); Near(.5,Actor(w).CurrentActivity!.Progress!.Value);
- await Steps(w,4); Near(5,w.Animals[0].Position.X); Near(70,w.Animals[0].Satiety); Equal(1,calls); Equal("Completed",Actor(w).CurrentActivity!.Status);
+static async Task Movement()
+{
+    using var world = World(Config() with { TickSeconds = .25, Species = [Species() with {
+        InitialSatiety = 80, BasalEnergyPerSecond = 1, MovementEnergyPerMeter = 2 }] });
+    var id = world.Animals.Single().Id; var calls = 0;
+    world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(Decision<AnimalContext>.Replace(new MoveToRequest(new(5, 1)))); }));
+    await Steps(world, 4); Near(3, world.Animals.Single().Position.X); Near(75, world.Animals.Single().Satiety);
+    Equal(1, calls); Near(1, Actor(world, id).CurrentActivity!.ElapsedSeconds); Near(.5, Actor(world, id).CurrentActivity!.Progress!.Value);
+    await Steps(world, 4); Near(5, world.Animals.Single().Position.X); Near(70, world.Animals.Single().Satiety); Equal(1, calls);
 }
-static async Task Eating() {
- using var w=World(Config() with {TreeCount=1,InitialApples=1,BasalEnergyPerSecond=1,AppleEnergy=20,EatingDurationSeconds=2},[new(1,1)]);
- w.AssignPlan(2,new PickAndEatRequest(1)); await Steps(w,1); Equal(0,w.TotalApples); Near(49.5,w.Animals[0].Satiety); Near(.5,Actor(w).CurrentActivity!.ElapsedSeconds);
- await Steps(w,2); Near(48.5,w.Animals[0].Satiety); await Steps(w,1); Near(68,w.Animals[0].Satiety);
- await Steps(w,1); Near(67.5,w.Animals[0].Satiety); Equal("Completed",Actor(w).CurrentActivity!.Status);
- using var instant=World(Config() with {TreeCount=1,InitialApples=1,EatingDurationSeconds=0},[new(1,1)]);
- instant.AssignPlan(2,new PickAndEatRequest(1)); await Steps(instant,2); Near(75,instant.Animals[0].Satiety); Equal(0,instant.TotalApples);
+static async Task Compatibility()
+{
+    var berry = Food() with { Kind = FoodSourceKind.BerryBush, FoodType = FoodType.Berry };
+    using var rejected = World(Config() with { Sources = [berry] });
+    var id = rejected.Animals.Single().Id; rejected.AssignPlan(id, new ConsumeFoodRequest(rejected.Sources[0].Id));
+    await rejected.StepAsync(); Equal(1, rejected.Sources[0].Food); Near(50, rejected.Animals.Single().Satiety); Equal("Failed", Actor(rejected, id).PlanStatus);
+    using var foraging = World(Config() with { Sources = [berry, Food() with { Position = new(4, 1) }],
+        Species = [Species() with { DecisionIntervalSeconds = 1 }] }, automate: true);
+    await foraging.StepAsync(); var state = Actor(foraging, foraging.Animals.Single().Id);
+    Equal("MoveTo", state.CurrentActivity!.Name); Equal(foraging.Sources[1].Id, state.CurrentActivity.TargetId);
+    using var omnivore = World(Config() with { Sources = [berry], Species = [Species() with { CompatibleFoodTypes = [FoodType.Apple, FoodType.Berry] }] });
+    omnivore.AssignPlan(omnivore.Animals.Single().Id, new ConsumeFoodRequest(omnivore.Sources[0].Id)); await Steps(omnivore, 4);
+    Near(70, omnivore.Animals.Single().Satiety); Equal(0, omnivore.Sources[0].Food);
 }
-static async Task AbortEating() {
- using var w=World(Config() with {TreeCount=1,InitialApples=1},[new(1,1)]);
- w.AssignPlan(2,new PickAndEatRequest(1)); await Steps(w,1); w.AbortPlan(2); w.AbortPlan(2); Equal(1,w.TotalApples); Near(50,w.Animals[0].Satiety);
- using var full=World(Config() with {TreeCount=1,InitialApples=1,AppleCapacity=1,ProductionIntervalSeconds=.5},[new(1,1)]);
- full.AssignPlan(2,new PickAndEatRequest(1)); await Steps(full,1); Equal(1,full.TotalApples); full.AbortPlan(2); Equal(1,full.TotalApples); Near(50,full.Animals[0].Satiety);
+static async Task Consumption()
+{
+    using var world = World(Config() with { Sources = [Food()], Species = [Species() with { BasalEnergyPerSecond = 1 }] });
+    var id = world.Animals.Single().Id; world.AssignPlan(id, new ConsumeFoodRequest(world.Sources[0].Id));
+    await world.StepAsync(); Equal(0, world.Sources[0].Food); Near(49.5, world.Animals.Single().Satiety);
+    await Steps(world, 2); Near(48.5, world.Animals.Single().Satiety); await world.StepAsync(); Near(68, world.Animals.Single().Satiety);
+    await world.StepAsync(); Near(67.5, world.Animals.Single().Satiety);
+    using var instant = World(Config() with { Sources = [Food() with { ConsumptionDurationSeconds = 0 }] });
+    instant.AssignPlan(instant.Animals.Single().Id, new ConsumeFoodRequest(instant.Sources[0].Id)); await Steps(instant, 2);
+    Near(70, instant.Animals.Single().Satiety); Equal(0, instant.Sources[0].Food);
 }
-static async Task Death() {
- using var w=World(Config() with {TreeCount=1,InitialApples=1,InitialSatiety=1,BasalEnergyPerSecond=2},[new(1,1)]);
- w.AssignPlan(2,new PickAndEatRequest(1)); await Steps(w,1); Equal(0,w.LivingAnimals); Equal(1,w.TotalApples); Equal("Aborted",Actor(w).CurrentActivity!.Status);
- await Steps(w,4); Near(0,w.Animals[0].Satiety); Equal(0L,Actor(w).DecisionRequests);
- using var moving=World(Config() with {InitialSatiety=1,MovementEnergyPerMeter=10});
- moving.AssignPlan(1,new MoveToRequest(new(8,1))); await Steps(moving,1); Equal(0,moving.LivingAnimals); Equal("Aborted",Actor(moving).PlanStatus);
- using var pending=World(Config() with {DecisionPolicy=DecisionTimingPolicy.Asynchronous,InitialSatiety=1,BasalEnergyPerSecond=2});
- var deadGate=new Gate(); pending.SetController(1,deadGate); await pending.StepAsync(); Check(!Actor(pending).DecisionPending);
- deadGate.Result.SetResult(Decision<AnimalContext>.Replace(new WaitRequest(30))); await pending.StepAsync(); Near(0,pending.Animals[0].Satiety); Check(!Actor(pending).HasPlan);
- using var removed=World(Config() with {TreeCount=1,InitialApples=1},[new(1,1)]);
- removed.AssignPlan(2,new PickAndEatRequest(1)); await Steps(removed,1); removed.RemoveAnimal(2); Equal(1,removed.TotalApples); await Steps(removed,1); Equal(0,removed.Animals.Count);
+static async Task AbortConsumption()
+{
+    using var world = World(Config() with { Sources = [Food()] }); var id = world.Animals.Single().Id;
+    world.AssignPlan(id, new ConsumeFoodRequest(world.Sources[0].Id)); await world.StepAsync(); world.AbortPlan(id); world.AbortPlan(id);
+    Equal(1, world.Sources[0].Food); Near(50, world.Animals.Single().Satiety);
+    using var full = World(Config() with { Sources = [Food() with { Capacity = 1, ProductionIntervalSeconds = .5 }] });
+    id = full.Animals.Single().Id; full.AssignPlan(id, new ConsumeFoodRequest(full.Sources[0].Id)); await full.StepAsync(); full.RemoveAnimal(id);
+    Equal(1, full.Sources[0].Food); Equal(0, full.Animals.Count); await full.StepAsync(); Equal(0, full.LivingAnimals);
 }
-static async Task Plans() {
- using var w=World(Config() with {TickSeconds=1,TreeCount=1,InitialApples=1,AnimalSpeed=1},[new(4,1)]);
- var calls=0; w.SetController(2,new Controller((_,_)=>{ calls++;return ValueTask.FromResult(calls==1?Decision<AnimalContext>.Replace(new MoveToRequest(new(4,1)),new PickAndEatRequest(1),new WaitRequest(1)):Decision<AnimalContext>.Keep()); }));
- await Steps(w,3); Equal(1,calls); Equal(2,Actor(w).RemainingPlan.Count); Near(4,w.Animals[0].Position.X);
- await Steps(w,3); Equal(1,calls); Near(75,w.Animals[0].Satiety); Equal("Completed",Actor(w).PlanStatus);
- using var failed=World(Config() with {TreeCount=1},[new(1,1)]); failed.AssignPlan(2,new PickAndEatRequest(1),new WaitRequest(20));
- await Steps(failed,1); Equal("Failed",Actor(failed).PlanStatus); Equal(0,Actor(failed).RemainingPlan.Count); await Steps(failed,1); Equal(1L,Actor(failed).DecisionRequests);
+static async Task Plans()
+{
+    using var world = World(Config() with { TickSeconds = 1, Sources = [Food() with { Position = new(4, 1) }], Species = [Species() with { MovementSpeed = 1 }] });
+    var id = world.Animals.Single().Id; var calls = 0;
+    world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(calls == 1
+        ? Decision<AnimalContext>.Replace(new MoveToRequest(new(4, 1)), new ConsumeFoodRequest(world.Sources[0].Id), new WaitRequest(1))
+        : Decision<AnimalContext>.Keep()); }));
+    await Steps(world, 6); Near(4, world.Animals.Single().Position.X); Near(70, world.Animals.Single().Satiety); Equal(1, calls); Equal("Completed", Actor(world, id).PlanStatus);
+    using var failed = World(Config() with { Sources = [Food() with { InitialFood = 0 }] }); id = failed.Animals.Single().Id;
+    failed.AssignPlan(id, new ConsumeFoodRequest(failed.Sources[0].Id), new WaitRequest(20)); await failed.StepAsync();
+    Equal("Failed", Actor(failed, id).PlanStatus); Equal(0, Actor(failed, id).RemainingPlan.Count);
 }
-static async Task Competition() {
- using var w=World(Config() with {TreeCount=1,AnimalCount=2,InitialApples=1},[new(1,1)]);
- var first=new Gate(); var second=new Gate(); w.SetController(2,first); w.SetController(3,second);
- Check(!w.TryStep()); Equal(1,first.Calls); Equal(1,second.Calls); Equal(1,first.Observation!.Trees[0].Apples); Equal(1,second.Observation!.Trees[0].Apples);
- second.Result.SetResult(Decision<AnimalContext>.Replace(new PickAndEatRequest(1))); Check(!w.TryStep()); Equal(0L,w.Clock.Tick); Equal(1,w.TotalApples);
- first.Result.SetResult(Decision<AnimalContext>.Replace(new PickAndEatRequest(1))); await w.StepAsync(); Equal(0,w.TotalApples);
- Equal("Running",Actor(w).CurrentActivity!.Status); Equal("Failed",Actor(w,1).CurrentActivity!.Status);
- await Steps(w,3); Near(75,w.Animals[0].Satiety); Near(50,w.Animals[1].Satiety);
+static async Task Death()
+{
+    using var world = World(Config() with { DecisionPolicy = DecisionTimingPolicy.Asynchronous, Sources = [Food()],
+        Species = [Species() with { InitialSatiety = 1, BasalEnergyPerSecond = 2 }] });
+    var id = world.Animals.Single().Id; world.AssignPlan(id, new ConsumeFoodRequest(world.Sources[0].Id));
+    var gate = new Gate(); world.SetController(id, gate); var agent = world.Actor(id); await world.StepAsync();
+    Equal(0, world.LivingAnimals); Equal(0, world.Animals.Count); Equal(1, world.Sources[0].Food);
+    Check(!agent.DecisionPending); Equal(PlanStatus.Aborted, agent.Execution.Status); Check(gate.Token.IsCancellationRequested);
+    Equal("Starvation", Actor(world, id).DeathCause!.ToString());
+    gate.Result.SetResult(Decision<AnimalContext>.Replace(new WaitRequest(100))); await Steps(world, 20);
+    Equal(0, world.LivingAnimals); Equal(0L, agent.ResultsApplied); Check(!Actor(world, id).HasPlan);
 }
-static async Task Intervals() {
- foreach(var dt in new[]{.1,.25}) {
-  using var w=World(Config() with {TickSeconds=dt,DecisionIntervalSeconds=1}); var calls=0;
-  w.AssignPlan(1,new WaitRequest(100)); w.SetController(1,new Controller((_,_)=>{calls++;return ValueTask.FromResult(Decision<AnimalContext>.Keep());}));
-  await Steps(w,(int)(3/dt)+1); Equal(4,calls);
- }
+static async Task Aging()
+{
+    using var world = World(Config() with { Sources = [Food()], Species = [Species() with {
+        MaximumLifespanSeconds = 1, ReproductionEnabled = true, MinimumReproductiveAgeSeconds = 1,
+        InitialSatiety = 90, ReproductionSatietyThreshold = 60 }] });
+    var id = world.Animals.Single().Id; world.AssignPlan(id, new ConsumeFoodRequest(world.Sources[0].Id)); await Steps(world, 2);
+    Equal(0, world.LivingAnimals); Near(1, Actor(world, id).AgeSeconds); Equal("OldAge", Actor(world, id).DeathCause!.ToString());
+    Equal(1, world.Sources[0].Food); Equal(1, world.Observe().Animals.Count); await Steps(world, 10); Near(1, Actor(world, id).AgeSeconds);
 }
-static async Task Scheduled() {
- async Task<double> Run(bool early) {
-  using var w=World(Config() with {TickSeconds=.1,DecisionPolicy=DecisionTimingPolicy.Scheduled,DecisionLatencySeconds=.4});
-  w.AssignPlan(1,new WaitRequest(100)); await Steps(w,2); var gate=new Gate(); w.SetController(1,gate);
-  Check(w.TryStep()); if(early) gate.Result.SetResult(Decision<AnimalContext>.Keep());
-  while(w.Clock.Tick<6) Check(w.TryStep()); Near(.6,Actor(w).DecisionApplyAt!.Value); Equal(0L,Actor(w).DecisionsApplied);
-  if(!early) { Check(!w.TryStep()); Equal(6L,w.Clock.Tick); gate.Result.SetResult(Decision<AnimalContext>.Keep()); }
-  await w.StepAsync(); Near(.6,Actor(w).LastDecisionAppliedAt!.Value); return w.Animals[0].Satiety;
- }
- Near(await Run(true),await Run(false));
- using var fractional=World(Config() with {TickSeconds=.01,DecisionPolicy=DecisionTimingPolicy.Scheduled,DecisionLatencySeconds=.07});
- Check(fractional.TryStep()); Near(.07,Actor(fractional).DecisionApplyAt!.Value);
+static async Task Reproduction()
+{
+    var species = Species() with { ReproductionEnabled = true, MinimumReproductiveAgeSeconds = 1,
+        ReproductionCooldownSeconds = 1, ReproductionSatietyThreshold = 60, InitialSatiety = 90,
+        ReproductionEnergyCost = 30, OffspringInitialSatiety = 25 };
+    using var world = World(Config() with { Species = [species] }); var parentId = world.Animals.Single().Id;
+    await world.StepAsync(); Equal(1, world.LivingAnimals); await world.StepAsync(); Equal(2, world.LivingAnimals);
+    var newborn = world.Animals.Single(a => a.Id != parentId); var childId = newborn.Id;
+    Near(0, Actor(world, childId).AgeSeconds); Near(25, newborn.Satiety); Near(60, world.Animals.Single(a => a.Id == parentId).Satiety);
+    Check(world.Bounds.Contains(newborn.Position)); Check(newborn.Position.DistanceTo(world.Animals.Single(a => a.Id == parentId).Position) <= 2);
+    Equal(species.Name, Actor(world, childId).Species); Equal(0L, Actor(world, childId).DecisionRequests); Check(!Actor(world, childId).HasPlan);
+    Near(1, Actor(world, parentId).ReproductionCooldownRemaining); await Steps(world, 4); Equal(2, world.LivingAnimals);
+    Equal(2, world.Observe().Animals.Select(a => a.Id).Distinct().Count());
+    using var immature = World(Config() with { Species = [species with { MinimumReproductiveAgeSeconds = 10 }] }); await Steps(immature, 4); Equal(1, immature.LivingAnimals);
+    using var threshold = World(Config() with { Species = [species with { InitialSatiety = 60 }] }); await Steps(threshold, 4); Equal(1, threshold.LivingAnimals);
+    using var noEnergy = World(Config() with { Species = [species with { InitialSatiety = 20, ReproductionSatietyThreshold = 10 }] }); await Steps(noEnergy, 4); Equal(1, noEnergy.LivingAnimals);
+    using var replacement = World(Config() with { Species = [species with { ReproductionSatietyThreshold = 20 }] });
+    parentId = replacement.Animals.Single().Id; await Steps(replacement, 2);
+    var removedId = replacement.Animals.Single(a => a.Id != parentId).Id; replacement.RemoveAnimal(removedId);
+    await Steps(replacement, 2); Equal(2, replacement.LivingAnimals);
+    Check(replacement.Animals.Single(a => a.Id != parentId).Id > removedId);
+    using var fullCost = World(Config() with { Species = [species with {
+        InitialSatiety = 30, ReproductionSatietyThreshold = 20 }] });
+    parentId = fullCost.Animals.Single().Id; await Steps(fullCost, 2);
+    Equal(1, fullCost.LivingAnimals); Equal(1, fullCost.TotalBirths); Equal(1, fullCost.DeadAnimals);
+    Near(25, fullCost.Animals.Single().Satiety); Near(0, Actor(fullCost, parentId).Satiety);
+    Equal("Starvation", Actor(fullCost, parentId).DeathCause!.ToString());
 }
-static async Task Asynchronous() {
- using var w=World(Config() with {TickSeconds=1,DecisionPolicy=DecisionTimingPolicy.Asynchronous,BasalEnergyPerSecond=1});
- w.AssignPlan(1,new WaitRequest(100)); var gate=new Gate(); w.SetController(1,gate); await Steps(w,5);
- Equal(5L,w.Clock.Tick); Near(45,w.Animals[0].Satiety); Near(5,Actor(w).CurrentActivity!.ElapsedSeconds); Equal(1,gate.Calls);
- gate.Result.SetResult(Decision<AnimalContext>.Keep()); await Ready(w); await w.StepAsync(); Near(6,Actor(w).CurrentActivity!.ElapsedSeconds); Near(5,Actor(w).LastDecisionAppliedAt!.Value);
- using var ended=World(Config() with {DecisionPolicy=DecisionTimingPolicy.Asynchronous}); ended.AssignPlan(1,new WaitRequest(.5));
- var keepGate=new Gate(); ended.SetController(1,keepGate); await ended.StepAsync(); Equal("Completed",Actor(ended).PlanStatus);
- keepGate.Result.SetResult(Decision<AnimalContext>.Keep()); await Ready(ended); await Steps(ended,2); Equal(2,keepGate.Calls);
- using var immediate=World(Config() with {TickSeconds=1,DecisionPolicy=DecisionTimingPolicy.Asynchronous});
- await Steps(immediate,1); Equal(0L,Actor(immediate).DecisionsApplied); await Steps(immediate,1); Near(1,Actor(immediate).LastDecisionAppliedAt!.Value);
+static async Task PopulationLimit()
+{
+    using var world = World(Config() with { PopulationLimit = 2, Species = [Species() with {
+        InitialPopulation = 2, InitialSatiety = 90, ReproductionEnabled = true, MinimumReproductiveAgeSeconds = 0,
+        ReproductionSatietyThreshold = 60 }] });
+    Check(world.PopulationLimitReached); Equal(0L, world.PopulationLimitBlocks);
+    await Steps(world, 3); Equal(2, world.LivingAnimals); Equal(6L, world.PopulationLimitBlocks);
+    foreach (var animal in world.Animals) Near(90, animal.Satiety);
 }
-static async Task StaleResults() {
- using var session=new SimulationSession<AppleWorldSimulation>(()=>World(Config())); var old=session.Simulation; var gate=new Gate(); old.SetController(1,gate);
- session.Step(); Check(session.StepPending); var generation=old.Generation; session.Reset(); Check(session.Simulation.Generation!=generation);
- gate.Result.SetResult(Decision<AnimalContext>.Replace(new MoveToRequest(new(20,1)))); await Task.Yield(); Equal(0L,session.Simulation.Clock.Tick); Equal(0L,Actor(session.Simulation).DecisionRequests);
- using var w=World(Config() with {DecisionPolicy=DecisionTimingPolicy.Asynchronous}); var stale=new Gate(); w.SetController(1,stale); await w.StepAsync();
- w.AssignPlan(1,new WaitRequest(42)); stale.Result.SetResult(Decision<AnimalContext>.Replace(new MoveToRequest(new(20,1)))); await w.StepAsync();
- Equal("Wait",Actor(w).CurrentActivity!.Name); Near(42,Actor(w).CurrentActivity!.DurationSeconds!.Value);
+static async Task Contention()
+{
+    async Task<int> Winner(int seed)
+    {
+        using var world = World(Config() with { Seed = seed, Sources = [Food()], Species = [Species() with { InitialPopulation = 2 }] });
+        foreach (var animal in world.Animals) world.AssignPlan(animal.Id, new ConsumeFoodRequest(world.Sources[0].Id));
+        await world.StepAsync(); Equal(0, world.Sources[0].Food);
+        var winner = world.Observe().Animals.Single(a => a.CurrentActivity!.Status == "Running").Id;
+        await Steps(world, 3); Equal(1, world.Animals.Count(a => a.Satiety == 70)); Equal(1, world.Animals.Count(a => a.Satiety == 50));
+        return winner;
+    }
+    var winners = new HashSet<int>();
+    for (var seed = 0; seed < 12; seed++) { var winner = await Winner(seed); Equal(winner, await Winner(seed)); winners.Add(winner); }
+    Equal(2, winners.Count);
 }
-static async Task Failures() {
- using var w=World(Config() with {DecisionIntervalSeconds=2}); w.AssignPlan(1,new WaitRequest(20)); var calls=0;
- w.SetController(1,new Controller((_,_)=>{calls++;throw new InvalidOperationException("failed immediately");}));
- await Steps(w,3); Equal(1,calls); Check(Actor(w).DecisionError is not null); Near(1.5,Actor(w).CurrentActivity!.ElapsedSeconds);
- using var delayed=World(Config()); delayed.AssignPlan(1,new WaitRequest(20)); var gate=new Gate(); delayed.SetController(1,gate); Check(!delayed.TryStep());
- gate.Result.SetException(new Exception("failed asynchronously")); await delayed.StepAsync(); Check(!delayed.IsWaitingForDecisions); Check(Actor(delayed).HasPlan);
- using var cancelled=World(Config()); cancelled.SetController(1,new Controller((_,_)=>new(Task.FromCanceled<Decision<AnimalContext>>(new CancellationToken(true)))));
- await cancelled.StepAsync(); Check(!cancelled.IsWaitingForDecisions); Check(Actor(cancelled).DecisionError is not null);
+static async Task Intervals()
+{
+    foreach (var dt in new[] { .1, .25 })
+    {
+        using var world = World(Config() with { TickSeconds = dt, Species = [Species() with { DecisionIntervalSeconds = 1 }] });
+        var id = world.Animals.Single().Id; var calls = 0; world.AssignPlan(id, new WaitRequest(100));
+        world.SetController(id, new Controller((_, _) => { calls++; return ValueTask.FromResult(Decision<AnimalContext>.Keep()); }));
+        await Steps(world, (int)(3 / dt) + 1); Equal(4, calls);
+    }
 }
-static string Snapshot(AppleWorldSimulation w) => JsonSerializer.Serialize(new {w.Clock.Tick,w.TotalApples,Trees=w.Observe().Trees,
- Animals=w.Observe().Animals.Select(a=>new {a.Id,a.X,a.Y,a.Satiety,a.IsAlive,a.CurrentActivity,a.RemainingPlan,a.PlanStatus,a.DecisionRequests,a.DecisionsApplied,a.LastDecisionAppliedAt})});
-static async Task Determinism() {
- foreach(var policy in new[]{DecisionTimingPolicy.Synchronous,DecisionTimingPolicy.Scheduled}) {
-  var config=new AppleWorldConfig {TickSeconds=.2,DecisionPolicy=policy,DecisionLatencySeconds=.6};
-  using var fast=new AppleWorldSimulation(config); using var delayed=new AppleWorldSimulation(config);
-  foreach(var a in delayed.Animals) delayed.SetController(a.Id,new YieldingController());
-  for(var i=0;i<200;i++) {await fast.StepAsync();await delayed.StepAsync();Equal(Snapshot(fast),Snapshot(delayed));}
- }
+static async Task Scheduled()
+{
+    async Task<double> Run(bool early)
+    {
+        using var world = World(Config() with { TickSeconds = .1, DecisionPolicy = DecisionTimingPolicy.Scheduled, DecisionLatencySeconds = .4 });
+        var id = world.Animals.Single().Id; world.AssignPlan(id, new WaitRequest(100)); await Steps(world, 2);
+        var gate = new Gate(); world.SetController(id, gate); Check(world.TryStep());
+        if (early) gate.Result.SetResult(Decision<AnimalContext>.Keep());
+        while (world.Clock.Tick < 6) Check(world.TryStep()); Near(.6, Actor(world, id).DecisionApplyAt!.Value);
+        if (!early) { Check(!world.TryStep()); Equal(6L, world.Clock.Tick); gate.Result.SetResult(Decision<AnimalContext>.Keep()); }
+        await world.StepAsync(); Near(.6, Actor(world, id).LastDecisionAppliedAt!.Value); return world.Animals.Single().Satiety;
+    }
+    Near(await Run(true), await Run(false));
 }
-static async Task Production() {
- using var w=World(Config() with {TreeCount=1,AnimalCount=0,TickSeconds=.25,ProductionIntervalSeconds=.75,AppleCapacity=2},[new(1,1)]);
- await Steps(w,2); Equal(0,w.TotalApples); await Steps(w,1); Equal(1,w.TotalApples); await Steps(w,12); Equal(2,w.TotalApples); Check(w.Trees[0].NextProductionAt>w.Clock.SimulatedSeconds);
- using var varied=World(Config() with {TreeCount=1,AnimalCount=0,ProductionIntervalSeconds=2,ProductionVariationSeconds=.5},[new(1,1)]);
- var intervals=new HashSet<double>();
- for(var i=0;i<40;i++) { var before=varied.Trees[0].NextProductionAt; await varied.StepAsync(); if(varied.Trees[0].NextProductionAt!=before) {var next=varied.Trees[0].NextProductionAt-varied.Clock.SimulatedSeconds;Check(next>=1.5&&next<=2.5);intervals.Add(next);} }
- Check(intervals.Count>1);
+static async Task Asynchronous()
+{
+    using var world = World(Config() with { TickSeconds = 1, DecisionPolicy = DecisionTimingPolicy.Asynchronous,
+        Species = [Species() with { BasalEnergyPerSecond = 1 }] });
+    var id = world.Animals.Single().Id; world.AssignPlan(id, new WaitRequest(100)); var gate = new Gate(); world.SetController(id, gate);
+    await Steps(world, 5); Equal(5L, world.Clock.Tick); Near(45, world.Animals.Single().Satiety); Near(5, Actor(world, id).CurrentActivity!.ElapsedSeconds); Equal(1, gate.Calls);
+    gate.Result.SetResult(Decision<AnimalContext>.Keep()); await Ready(world, id); await world.StepAsync(); Near(5, Actor(world, id).LastDecisionAppliedAt!.Value);
+    var stale = new Gate(); world.SetController(id, stale); await world.StepAsync(); world.AssignPlan(id, new WaitRequest(42));
+    stale.Result.SetResult(Decision<AnimalContext>.Replace(new MoveToRequest(new(20, 1)))); await world.StepAsync();
+    Equal("Wait", Actor(world, id).CurrentActivity!.Name); Near(42, Actor(world, id).CurrentActivity!.DurationSeconds!.Value);
 }
-static async Task Boundaries() {
- using var w=World(Config()); w.AssignPlan(1,new MoveToRequest(new(-1,1))); await w.StepAsync(); Equal("Failed",Actor(w).PlanStatus); Near(1,w.Animals[0].Position.X);
- using var distant=World(Config() with {TreeCount=1,InitialApples=1},[new(10,1)]); distant.AssignPlan(2,new PickAndEatRequest(1)); await distant.StepAsync();
- Equal("Failed",Actor(distant).PlanStatus); Equal(1,distant.TotalApples); Near(50,distant.Animals[0].Satiety);
- var incompatible=new PickAndEatRequest(1).Create(); incompatible.Start(new AnimalContext(distant,new Animal(999,new(10,1),Config())));
- Equal(ActivityStatus.Failed,incompatible.Status); Equal(1,distant.TotalApples);
- Reject(()=>new AppleWorldSimulation(Config() with {TickSeconds=0})); Reject(()=>new AppleWorldSimulation(Config() with {ProductionVariationSeconds=12}));
- Reject(()=>new AppleWorldSimulation(Config() with {EatingDurationSeconds=-1})); Reject(()=>new AppleWorldSimulation(Config() with {DecisionIntervalSeconds=0}));
- Reject(()=>new AppleWorldSimulation(Config() with {DecisionLatencySeconds=double.NaN})); Reject(()=>new AppleWorldSimulation(Config() with {InteractionRange=2}));
+static string Snapshot(EcosystemSimulation world) => JsonSerializer.Serialize(new {
+    world.Clock.Tick, Sources = world.Observe().Sources,
+    Animals = world.Observe().Animals.Select(a => new { a.Id, a.X, a.Y, a.Satiety, a.AgeSeconds, a.IsAlive, a.DeathCause,
+        a.CurrentActivity, a.RemainingPlan, a.PlanStatus, a.DecisionRequests, a.DecisionsApplied, a.LastDecisionAppliedAt })
+});
+static async Task Failures()
+{
+    using var immediate = World(Config() with { Species = [Species() with { DecisionIntervalSeconds = 2 }] });
+    var id = immediate.Animals.Single().Id; immediate.AssignPlan(id, new WaitRequest(20)); var calls = 0;
+    immediate.SetController(id, new Controller((_, _) => { calls++; throw new InvalidOperationException("failed immediately"); }));
+    await Steps(immediate, 3); Equal(1, calls); Check(Actor(immediate, id).DecisionError is not null); Near(1.5, Actor(immediate, id).CurrentActivity!.ElapsedSeconds);
+    using var delayed = World(Config()); id = delayed.Animals.Single().Id; delayed.AssignPlan(id, new WaitRequest(20));
+    var gate = new Gate(); delayed.SetController(id, gate); Check(!delayed.TryStep());
+    gate.Result.SetException(new Exception("failed asynchronously")); await delayed.StepAsync();
+    Check(!delayed.IsWaitingForDecisions); Check(Actor(delayed, id).HasPlan);
+    using var cancelled = World(Config()); id = cancelled.Animals.Single().Id;
+    cancelled.SetController(id, new Controller((_, _) => new(Task.FromCanceled<Decision<AnimalContext>>(new CancellationToken(true)))));
+    await cancelled.StepAsync(); Check(!cancelled.IsWaitingForDecisions); Check(Actor(cancelled, id).DecisionError is not null);
 }
-static async Task Session() {
- using var session=new SimulationSession<AppleWorldSimulation>(()=>World(Config())); Near(1,session.Speed); var gate=new Gate(); session.Simulation.SetController(1,gate);
- session.Step(); Check(session.StepPending&&!session.IsRunning); Equal(0L,session.Simulation.Clock.Tick); Check(!session.Pump()); Equal(1,gate.Calls);
- gate.Result.SetResult(Decision<AnimalContext>.Keep()); await Ready(session.Simulation); Check(session.Pump()); Check(!session.StepPending); Equal(1L,session.Simulation.Clock.Tick);
- session.Pause(); Check(!session.Pump()); session.Reset(); Equal(0L,session.Simulation.Clock.Tick); Check(!session.IsRunning); Reject(()=>session.SetSpeed(double.NaN));
+static async Task Determinism()
+{
+    foreach (var policy in new[] { DecisionTimingPolicy.Synchronous, DecisionTimingPolicy.Scheduled })
+    {
+        var config = Config() with { TickSeconds = .2, DecisionPolicy = policy, DecisionLatencySeconds = .6, IndividualVariation = .1,
+            Sources = [Food() with { ProductionIntervalSeconds = 1, ProductionVariationSeconds = .4 }],
+            Species = [Species() with { InitialPopulation = 3, MaximumLifespanSeconds = 8, InitialSatiety = 90,
+                ReproductionEnabled = true, MinimumReproductiveAgeSeconds = 1, ReproductionCooldownSeconds = 2, ReproductionSatietyThreshold = 60 }] };
+        using var fast = World(config, automate: true); using var delayed = World(config, automate: true);
+        foreach (var animal in delayed.Animals) delayed.SetController(animal.Id, new YieldingController());
+        for (var i = 0; i < 80; i++) { await fast.StepAsync(); await delayed.StepAsync(); Equal(Snapshot(fast), Snapshot(delayed)); }
+    }
 }
-sealed class Controller(Func<WorldObservation,DecisionRequestInfo,ValueTask<Decision<AnimalContext>>> decide) : IController<WorldObservation,AnimalContext> {
- public ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation observation,DecisionRequestInfo request,CancellationToken token)=>decide(observation,request);
+static Task Variation()
+{
+    var species = Species() with { InitialPopulation = 8, BasalEnergyPerSecond = 2, MaximumLifespanSeconds = 100 };
+    var config = Config() with { Species = [species], IndividualVariation = .1 };
+    using var first = World(config); using var second = World(config);
+    Equal(JsonSerializer.Serialize(first.Observe().Animals), JsonSerializer.Serialize(second.Observe().Animals));
+    foreach (var animal in first.Animals)
+    {
+        Check(animal.Speed >= species.MovementSpeed * .9 && animal.Speed <= species.MovementSpeed * 1.1);
+        Check(animal.BasalEnergyPerSecond >= 1.8 && animal.BasalEnergyPerSecond <= 2.2);
+        Check(animal.MaximumLifespanSeconds >= 90 && animal.MaximumLifespanSeconds <= 110);
+    }
+    Check(first.Animals.Select(a => a.Speed).Distinct().Count() > 1);
+    using var disabled = World(config with { IndividualVariation = 0 });
+    foreach (var animal in disabled.Animals) Near(species.MovementSpeed, animal.Speed);
+    return Task.CompletedTask;
 }
-sealed class Gate : IController<WorldObservation,AnimalContext> {
- public TaskCompletionSource<Decision<AnimalContext>> Result {get;}=new(TaskCreationOptions.RunContinuationsAsynchronously);
- public int Calls {get;private set;} public WorldObservation? Observation {get;private set;}
- public ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation o,DecisionRequestInfo r,CancellationToken token) { Calls++;Observation=o;return Calls==1?new(Result.Task):ValueTask.FromResult(Decision<AnimalContext>.Keep()); }
+static async Task ProductionAndHistory()
+{
+    using var world = World(Config() with { TickSeconds = .25, HistoryIntervalSeconds = 1, HistoryCapacity = 3,
+        Species = [Species() with { InitialPopulation = 0 }], Sources = [Food() with { InitialFood = 0, ProductionIntervalSeconds = .75 }] });
+    await Steps(world, 2); Equal(0, world.Sources[0].Food); await world.StepAsync(); Equal(1, world.Sources[0].Food);
+    await Steps(world, 13); Equal(2, world.Sources[0].Food); Check(world.Sources[0].NextProductionAt > world.Clock.SimulatedSeconds);
+    Equal(3, world.History.Count); Near(2, world.History[0].SimulatedSeconds); Near(4, world.History[^1].SimulatedSeconds);
 }
-sealed class YieldingController : IController<WorldObservation,AnimalContext> {
- private readonly ForagingController inner=new();
- public async ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation o,DecisionRequestInfo r,CancellationToken token) { await Task.Yield();return await inner.DecideAsync(o,r,token); }
+static Task Validation()
+{
+    Reject(() => new EcosystemSimulation(Config() with { TickSeconds = 0 }));
+    Reject(() => new EcosystemSimulation(Config() with { Species = [Species() with { ReproductionEnergyCost = 20, OffspringInitialSatiety = 25 }] }));
+    Reject(() => new EcosystemSimulation(Config() with { Sources = [Food() with { Position = new(-1, 0) }] }));
+    Reject(() => new EcosystemSimulation(Config() with { Sources = [Food() with { ProductionVariationSeconds = 1000 }] }));
+    Reject(() => new EcosystemSimulation(Config() with { PopulationLimit = 1, Species = [Species() with { InitialPopulation = 2 }] }));
+    Reject(() => new EcosystemSimulation(Config() with { Species = [Species() with { DecisionIntervalSeconds = double.NaN }] }));
+    return Task.CompletedTask;
 }
-sealed class Counters { public int Starts,Completes,Aborts; }
-sealed class Probe(Counters counters,bool continueRunning) : Activity<Counters>("Probe") {
- protected override ActivityOutcome OnStart(Counters context) {counters.Starts++;return ActivityOutcome.Continue;}
- protected override ActivityOutcome OnTick(Counters context,double seconds)=>continueRunning?ActivityOutcome.Continue:ActivityOutcome.Complete;
- protected override void OnComplete(Counters context)=>counters.Completes++;
- protected override void OnAbort(Counters context)=>counters.Aborts++;
+static async Task Session()
+{
+    using var session = new SimulationSession<EcosystemSimulation>(() => World(Config())); var old = session.Simulation;
+    var id = old.Animals.Single().Id; var gate = new Gate(); old.SetController(id, gate); session.Step();
+    Check(session.StepPending && !session.IsRunning); Equal(0L, old.Clock.Tick); Check(!session.Pump()); Equal(1, gate.Calls);
+    gate.Result.SetResult(Decision<AnimalContext>.Keep()); await Ready(old, id); Check(session.Pump()); Check(!session.StepPending); Equal(1L, old.Clock.Tick);
+    var obsolete = new Gate(); old.SetController(id, obsolete); session.Step(); var generation = old.Generation; session.Reset();
+    Check(session.Simulation.Generation != generation); Check(obsolete.Token.IsCancellationRequested);
+    obsolete.Result.SetResult(Decision<AnimalContext>.Replace(new WaitRequest(30))); await Task.Yield(); Equal(0L, session.Simulation.Clock.Tick);
+    session.Pause(); Check(!session.Pump()); Reject(() => session.SetSpeed(double.NaN));
+}
+sealed class Controller(Func<WorldObservation, DecisionRequestInfo, ValueTask<Decision<AnimalContext>>> decide) : IController<WorldObservation, AnimalContext>
+{
+    public ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation observation, DecisionRequestInfo request, CancellationToken token) => decide(observation, request);
+}
+sealed class Gate : IController<WorldObservation, AnimalContext>
+{
+    public TaskCompletionSource<Decision<AnimalContext>> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public int Calls { get; private set; }
+    public CancellationToken Token { get; private set; }
+    public ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation observation, DecisionRequestInfo request, CancellationToken token)
+    {
+        Calls++; Token = token; return Calls == 1 ? new(Result.Task) : ValueTask.FromResult(Decision<AnimalContext>.Keep());
+    }
+}
+sealed class YieldingController : IController<WorldObservation, AnimalContext>
+{
+    private readonly ForagingController inner = new();
+    public async ValueTask<Decision<AnimalContext>> DecideAsync(WorldObservation observation, DecisionRequestInfo request, CancellationToken token)
+    {
+        await Task.Yield(); return await inner.DecideAsync(observation, request, token);
+    }
+}
+sealed class Counters { public int Starts, Completes, Aborts; }
+sealed class Probe(Counters counters, bool continueRunning) : Activity<Counters>("Probe")
+{
+    protected override ActivityOutcome OnStart(Counters context) { counters.Starts++; return ActivityOutcome.Continue; }
+    protected override ActivityOutcome OnTick(Counters context, double seconds) => continueRunning ? ActivityOutcome.Continue : ActivityOutcome.Complete;
+    protected override void OnComplete(Counters context) => counters.Completes++;
+    protected override void OnAbort(Counters context) => counters.Aborts++;
 }

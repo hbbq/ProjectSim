@@ -1,0 +1,33 @@
+{
+  "experiment": "PopulationDynamics",
+  "seed": 42,
+  "width": 12,
+  "height": 10,
+  "sources": [
+    { "position": { "x": 4, "y": 5 } },
+    {
+      "kind": "BerryBush",
+      "foodType": "Berry",
+      "position": { "x": 8, "y": 5 },
+      "productionIntervalSeconds": 4
+    }
+  ],
+  "species": [
+    { "name": "Species A", "initialPopulation": 3 },
+    {
+      "name": "Species B",
+      "initialPopulation": 3,
+      "compatibleFoodTypes": ["Apple", "Berry"],
+      "movementSpeed": 1.6,
+      "basalEnergyPerSecond": 0.35,
+      "movementEnergyPerMeter": 0.08,
+      "maxSatiety": 120,
+      "initialSatiety": 100,
+      "hungerThreshold": 95,
+      "minimumReproductiveAgeSeconds": 40,
+      "reproductionCooldownSeconds": 55,
+      "reproductionSatietyThreshold": 85,
+      "maximumLifespanSeconds": 300
+    }
+  ]
+}

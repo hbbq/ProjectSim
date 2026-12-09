@@ -1,32 +1,31 @@
 # Verification
 
-Use proportionate semantic checks and a few practical experiments; this is an experimental project without backward compatibility requirements.
+From `D:/SC/BQ/ProjectSim`:
 
-```powershell
-# From D:/SC/BQ/ProjectSim
+~~~powershell
 dotnet build ProjectSim.sln
 dotnet run --project tests/ProjectSim.Tests
 ./scripts/verify.ps1
-```
+~~~
 
-The executable C# harness uses no external test packages. It checks lifecycle effects once, persistent movement/energy, eating reservation/completion/refund, death/removal, plan transitions/failure, deterministic contention, independent decision intervals, all three timing policies, stale results after reset/replacement, faults/cancellation, deterministic modes, production, boundaries and pending single-step controls. Asynchronous gates use `TaskCompletionSource`; assertions concern simulated boundaries rather than narrow wall-clock deadlines.
+The dependency-free executable test harness covers timed activities and plans, compatible food selection, reservation and abort, starvation and natural death, pending-decision cleanup, newborn timing and identity, reproduction cost, the population limit, seeded contention, all three decision timing policies, seeded variation and sampled history.
 
-`verify.ps1` builds, runs focused tests and executes Abundant, Starvation and Competition for 2,000 ticks (200 simulated seconds at their configured 0.1-second resolution). Results overwrite `artifacts/*-result.json`. Delayed demonstration presets are intentionally excluded from batch runs; their wall delays are for interactive exploration.
+`verify.ps1` builds, runs the harness and executes Abundant ecosystem, Limited ecosystem, Apple competition and Mixed food sources for 3,000 ticks each. It writes results to `artifacts/*-result.json`. Use `-Ticks` to change the run length.
 
-For the viewer, use **the shared BQ-managed instance**:
+Use the BQ-managed instance for viewer checks:
 
-```powershell
+~~~powershell
 # From D:/SC/BQ
-./bq.ps1 start projectsim
+./bq.ps1 restart projectsim
 ./bq.ps1 status projectsim -Json
 # From ProjectSim
 npm ci --ignore-scripts
 npm run test:browser
 ./scripts/api-smoke.ps1
-```
+~~~
 
-Playwright uses installed Microsoft Edge and Node 22+, without downloading browsers. `PROJECTSIM_URL` can override the default loopback URL. Checks cover normal playback/inspection/configuration and all three delayed policies, including concurrent requests, scheduled late-result waiting, inspection/pause/reset while waiting, and a synchronous single step that waits then advances once. Screenshots overwrite `artifacts/viewer-activities.png` and `artifacts/viewer-decisions.png`. The browser suite resets the world to the abundant preset, paused at tick zero with speed 1x.
+The Playwright check uses installed Microsoft Edge. It exercises both experiments, the map and historical graphs, source and animal inspection, births during accelerated playback, editable world/species/resource parameters, and pausing and resetting during a Scheduled decision wait. It writes `artifacts/viewer-population.png`. Both smoke scripts leave Mixed food sources paused at tick zero and 1×. Use `PROJECTSIM_URL` for the browser check or `-BaseUrl` for the API check to override the loopback address.
 
-The API is `GET /api/state`, `GET /api/presets`, `POST /api/control` (`start`, `pause`, `step`, `speed`; optional multiplier 0.1..100), and `POST /api/reset` with typed configuration. `executionState`, `stepPending` and `isWaitingForDecisions` distinguish user pause from decision synchronization. Parameter edits/reset replace the world and invalidate pending work. Invalid configuration returns HTTP 400 without replacing it.
+The API exposes `GET /api/state`, `GET /api/presets`, `POST /api/control` (start, pause, step and speed) and `POST /api/reset` (typed ecosystem config). An invalid config returns HTTP 400 and preserves the active world.
 
-See [experiment results](experiment-results.md) for measured outcomes and the final verification record.
+See the [experiment results](experiment-results.md) for the observed outcomes and verification record.

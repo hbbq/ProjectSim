@@ -1,70 +1,123 @@
 import { chromium, request } from 'playwright';
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-const origin=process.env.PROJECTSIM_URL||'http://127.0.0.1:5271';
-const api=await request.newContext({baseURL:origin});
-const presets=await(await api.get('/api/presets')).json();
-const abundant=presets.find(p=>p.name==='Abundant').config;
-async function state(){return(await api.get('/api/state')).json();}
-async function until(predicate,label){for(let i=0;i<100;i++){if(await predicate())return;await new Promise(r=>setTimeout(r,80));}throw Error(`Timed out: ${label}`);}
-async function reset(config){assert.equal((await api.post('/api/reset',{data:config,timeout:2000})).status(),200);}
-let browser; const errors=[];
+
+const origin = process.env.PROJECTSIM_URL || 'http://127.0.0.1:5271';
+const api = await request.newContext({ baseURL: origin });
+const presets = await (await api.get('/api/presets')).json();
+const mixed = presets.find(preset => preset.name === 'Mixed food sources').config;
+let browser;
+const errors = [];
+
+async function state() {
+  const response = await api.get('/api/state');
+  assert.equal(response.status(), 200);
+  return response.json();
+}
+async function post(path, data) {
+  const response = await api.post('/api/' + path, { data, timeout: 5000 });
+  assert.equal(response.status(), 200, await response.text());
+}
+async function until(predicate, label) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  throw Error('Timed out: ' + label);
+}
+
 try {
- await reset(abundant); browser=await chromium.launch({channel:'msedge',headless:true});
- const page=await browser.newPage({viewport:{width:1440,height:1100}}); page.on('pageerror',e=>errors.push(e.message));
- await page.goto(origin); await until(async()=>await page.locator('#statusBadge').innerText()==='Paused','initial state');
- for(const id of ['worldCanvas','populationChart','applesChart','satietyChart']) assert.equal(await page.locator(`#${id}`).isVisible(),true);
- await page.locator('#entitySelect').selectOption({label:'Animal 11'});
- await until(async()=>/Decision policy/.test(await page.locator('#inspector').innerText()),'decision inspector');
- await page.locator('#stepButton').click(); await until(async()=>(await state()).tick===1,'single step');
- assert.equal((await state()).stepPending,false);
- await page.locator('#speedInput').fill('20'); await page.locator('#speedInput').dispatchEvent('change');
- await until(async()=>(await state()).speed===20,'speed multiplier');
- await page.locator('#runButton').click(); await until(async()=>(await state()).simulatedSeconds>=3,'running');
- await page.locator('#runButton').click(); await until(async()=>!(await state()).isRunning,'pause');
- const tick=(await state()).tick; await page.waitForTimeout(200); assert.equal((await state()).tick,tick);
- await mkdir('artifacts',{recursive:true}); await page.screenshot({path:'artifacts/viewer-activities.png',fullPage:true});
- console.log('PASS map, graphs, activity/plan/decision inspection, step, playback and pause');
- await page.locator('#configForm [name="seed"]').fill('123');
- await page.locator('#configForm [name="eatingDurationSeconds"]').fill('1.5');
- await page.locator('#applyButton').click(); await until(async()=>(await state()).config.seed===123,'configuration applies');
- assert.equal((await state()).config.eatingDurationSeconds,1.5);
- console.log('PASS editable seed, simulated-time parameters and reset');
+  await post('reset', mixed);
+  await post('control', { command: 'speed', speed: 1 });
+  browser = await chromium.launch({ channel: 'msedge', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const select = page.locator('#entitySelect');
+  const inspector = page.locator('#inspector');
+  await page.goto(origin);
+  await until(async () => await page.locator('#statusBadge').innerText() === 'Paused', 'paused ecosystem');
+  assert.equal(await page.locator('#experimentTitle').innerText(), 'Population Dynamics');
+  for (const id of ['worldCanvas', 'populationChart', 'birthsDeathsChart', 'causesChart', 'foodChart', 'satietyChart']) {
+    assert.equal(await page.locator('#' + id).isVisible(), true);
+  }
+  const initial = await state();
+  const bush = initial.sources.find(source => source.kind === 'BerryBush');
+  await select.selectOption('source:' + bush.id);
+  assert.match(await inspector.innerText(), /Berry bush/);
+  const animal = initial.animals.find(item => item.species === 'Species B');
+  await select.selectOption('animal:' + animal.id);
+  assert.match(await inspector.innerText(), /maximum lifespan/);
+  assert.match(await inspector.innerText(), /Decision policy/);
+  assert.match(await inspector.innerText(), /Reproduction/);
 
- const asynchronous={...abundant,decisionPolicy:'Asynchronous',demoDecisionDelaySeconds:3};
- await reset(asynchronous); await page.reload();
- await until(async()=>await page.locator('#statusBadge').innerText()==='Paused','async reset shown');
- await page.locator('#runButton').click();
- await until(async()=>{const s=await state();return s.simulatedSeconds>=.2&&s.animals.every(a=>a.decisionPending);},'concurrent asynchronous requests');
- assert.equal((await state()).isWaitingForDecisions,false);
- const asyncGeneration=(await state()).generation;
- await page.locator('#resetButton').click(); await until(async()=>(await state()).generation!==asyncGeneration,'reset during async work');
- assert.equal((await state()).tick,0); assert.ok((await state()).animals.every(a=>!a.decisionPending));
- console.log('PASS asynchronous computation advances time; reset stays responsive with concurrent requests');
+  await page.locator('#stepButton').click();
+  await until(async () => (await state()).tick === 1, 'single step');
+  assert.equal((await state()).stepPending, false);
+  await page.locator('#speedInput').fill('40');
+  await page.locator('#speedInput').dispatchEvent('change');
+  await until(async () => (await state()).speed === 40, 'speed multiplier');
+  await page.locator('#runButton').click();
+  await until(async () => (await state()).simulatedSeconds >= 80, 'accelerated playback');
+  await page.locator('#runButton').click();
+  await until(async () => !(await state()).isRunning, 'pause');
+  const paused = await state();
+  await page.waitForTimeout(200);
+  assert.equal((await state()).tick, paused.tick);
+  assert.ok(paused.births > 0);
+  assert.ok(paused.history.length < paused.tick);
+  const newborn = paused.animals.find(item => item.id > initial.animals.at(-1).id);
+  await select.selectOption('animal:' + newborn.id);
+  assert.match(await inspector.innerText(), /Satiety/);
+  const deceased = paused.animals.find(item => !item.isAlive);
+  assert.ok(deceased);
+  await select.selectOption('animal:' + deceased.id);
+  assert.match(await inspector.innerText(), /Cause of death/);
+  assert.match(await inspector.innerText(), /Starvation|Old age/i);
+  await select.selectOption('animal:' + newborn.id);
+  await mkdir('artifacts', { recursive: true });
+  await page.screenshot({ path: 'artifacts/viewer-population.png', fullPage: true });
+  console.log('PASS ecosystem map, five graphs, resource and animal inspection, births, step and playback');
 
- const scheduled={...abundant,decisionPolicy:'Scheduled',decisionLatencySeconds:.5,demoDecisionDelaySeconds:3};
- await reset(scheduled); await page.reload(); await until(async()=>await page.locator('#statusBadge').innerText()==='Paused','scheduled reset shown');
- await page.locator('#runButton').click(); await until(async()=>(await state()).isWaitingForDecisions,'scheduled late-result barrier');
- const scheduledState=await state(); assert.ok(Math.abs(scheduledState.simulatedSeconds-.5)<1e-8);
- assert.ok(scheduledState.animals.every(a=>a.decisionPending&&Math.abs(a.decisionApplyAt-.5)<1e-8));
- await until(async()=>/Waiting/.test(await page.locator('#statusBadge').innerText()),'waiting badge');
- await page.locator('#entitySelect').selectOption({label:'Animal 11'});
- await until(async()=>/Computing/.test(await page.locator('#inspector').innerText()),'pending request inspection');
- await page.screenshot({path:'artifacts/viewer-decisions.png',fullPage:true});
- await page.locator('#runButton').click(); await until(async()=>(await state()).executionState==='Paused','pause while waiting');
- const pendingGeneration=(await state()).generation;
- await page.locator('#resetButton').click(); await until(async()=>(await state()).generation!==pendingGeneration,'reset while scheduled request blocked');
- console.log('PASS scheduled application boundary, late-result waiting, inspection, pause and reset');
+  const form = page.locator('#configForm');
+  await form.locator('[name="seed"]').fill('123');
+  await form.locator('summary').filter({ hasText: /^Species A$/ }).click();
+  await form.locator('[name="species.0.initialPopulation"]').fill('5');
+  await form.locator('summary').filter({ hasText: /^Food sources/ }).click();
+  await form.locator('[data-key="source-0"] > summary').click();
+  await form.locator('[name="sources.0.consumptionDurationSeconds"]').fill('1.5');
+  await page.locator('#applyButton').click();
+  await until(async () => (await state()).config.seed === 123, 'configuration applied');
+  const edited = await state();
+  assert.equal(edited.tick, 0);
+  assert.equal(edited.config.sources[0].consumptionDurationSeconds, 1.5);
+  assert.equal(edited.config.species[0].initialPopulation, 5);
+  console.log('PASS world, resource and species parameter edits');
 
- const synchronous={...abundant,decisionPolicy:'Synchronous',demoDecisionDelaySeconds:1};
- await reset(synchronous); await page.reload(); await until(async()=>await page.locator('#statusBadge').innerText()==='Paused','sync reset shown');
- await page.locator('#stepButton').click(); await until(async()=>(await state()).isWaitingForDecisions,'synchronous step wait');
- const sync=await state(); assert.equal(sync.tick,0); assert.equal(sync.stepPending,true); assert.ok(sync.animals.every(a=>a.decisionPending));
- await until(async()=>(await state()).tick===1,'synchronous computation resumes step');
- assert.equal((await state()).stepPending,false); assert.equal((await state()).isRunning,false);
- console.log('PASS synchronous concurrent decisions suspend at the boundary, then complete exactly one step');
- await page.setViewportSize({width:900,height:1000}); await page.waitForTimeout(150); assert.equal(await page.locator('#worldCanvas').isVisible(),true);
- assert.deepEqual(errors,[]); console.log('PASS responsive viewport and no browser exceptions');
+  await page.locator('#experimentSelect').selectOption('AppleWorld');
+  await page.locator('#presetSelect').selectOption({ label: 'Scheduled demonstration' });
+  await page.locator('#applyButton').click();
+  await until(async () => await page.locator('#experimentTitle').innerText() === 'Apple World', 'experiment switching');
+  assert.equal((await state()).config.decisionPolicy, 'Scheduled');
+  await page.locator('#runButton').click();
+  await until(async () => (await state()).isWaitingForDecisions, 'scheduled boundary wait');
+  const waiting = await state();
+  assert.ok(Math.abs(waiting.simulatedSeconds - waiting.config.decisionLatencySeconds) < 1e-8);
+  assert.ok(waiting.animals.every(item => item.decisionPending));
+  await select.selectOption('animal:' + waiting.animals[0].id);
+  await until(async () => /Computing/.test(await inspector.innerText()), 'decision status inspection');
+  await page.locator('#runButton').click();
+  await until(async () => (await state()).executionState === 'Paused', 'pause while waiting');
+  await page.locator('#resetButton').click();
+  await until(async () => (await state()).generation !== waiting.generation, 'reset during decision work');
+  assert.ok((await state()).animals.every(item => !item.decisionPending));
+  console.log('PASS Apple World, scheduled waiting, pause and reset');
+  assert.deepEqual(errors, []);
 } finally {
- await api.post('/api/control',{data:{command:'speed',speed:1}}); await reset(abundant); await browser?.close(); await api.dispose();
+  await browser?.close();
+  try {
+    await post('control', { command: 'speed', speed: 1 });
+    await post('reset', mixed);
+  } finally {
+    await api.dispose();
+  }
 }

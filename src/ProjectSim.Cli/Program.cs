@@ -1,5 +1,5 @@
 using System.Text.Json;
-using ProjectSim.AppleWorld;
+using ProjectSim.Ecosystem;
 using ProjectSim.Experiments;
 
 var json = new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -7,7 +7,9 @@ try
 {
     if (args.Contains("--help"))
     {
-        Console.WriteLine("Apple World: --preset <name> | --config <file.json> [--ticks <n>] [--output <result.json>]\nPresets: " + string.Join(", ", AppleWorldPresets.All.Select(p => p.Name)));
+        Console.WriteLine("ProjectSim [--preset <name> | --config <file.json>] [--ticks <n>] [--output <result.json>]");
+        foreach (var group in ExperimentPresets.All.GroupBy(p => p.Config.Experiment))
+            Console.WriteLine($"{group.Key}: {string.Join(", ", group.Select(p => p.Name))}");
         return 0;
     }
     string? Option(string name)
@@ -23,18 +25,23 @@ try
     if (Option("--config") is not null && Option("--preset") is not null) throw new ArgumentException("Choose either --config or --preset.");
     var ticks = int.Parse(Option("--ticks") ?? "2000");
     if (ticks < 0 || ticks > 10000000) throw new ArgumentException("Ticks must be 0..10000000.");
-    var presetName = Option("--preset") ?? "Abundant";
+    var presetName = Option("--preset") ?? ExperimentPresets.Default.Name;
     var config = Option("--config") is string file
-        ? JsonSerializer.Deserialize<AppleWorldConfig>(File.ReadAllText(file), json) ?? throw new ArgumentException("Empty configuration.")
-        : AppleWorldPresets.All.FirstOrDefault(p => p.Name.Equals(presetName, StringComparison.OrdinalIgnoreCase))?.Config ?? throw new ArgumentException("Unknown preset; use --help.");
-    using var world = new AppleWorldSimulation(config);
+        ? JsonSerializer.Deserialize<EcosystemConfig>(File.ReadAllText(file), json) ?? throw new ArgumentException("Empty configuration.")
+        : ExperimentPresets.All.FirstOrDefault(p => p.Name.Equals(presetName, StringComparison.OrdinalIgnoreCase))?.Config ?? throw new ArgumentException("Unknown preset; use --help.");
+    using var world = new EcosystemSimulation(config);
     for (var i = 0; i < ticks; i++) await world.StepAsync();
     var observation = world.Observe();
+    var statistics = world.Statistics;
     var result = new { config, tick = world.Clock.Tick, simulatedSeconds = world.Clock.SimulatedSeconds,
-        world.LivingAnimals, world.DeadAnimals, world.TotalApples, observation.Trees, observation.Animals, world.History, world.Events };
-    var output = JsonSerializer.Serialize(result, json);
-    if (Option("--output") is string destination) File.WriteAllText(destination, output);
-    Console.WriteLine($"Ticks: {world.Clock.Tick}; living: {world.LivingAnimals}; dead: {world.DeadAnimals}; apples: {world.TotalApples}; satiety: {string.Join(", ", world.Animals.Select(a => a.Satiety.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)))}");
+        statistics, world.PopulationLimitBlocks, observation.Sources, observation.Animals, world.History, world.Events };
+    if (Option("--output") is string destination) File.WriteAllText(destination, JsonSerializer.Serialize(result, json));
+    Console.WriteLine(FormattableString.Invariant($"{statistics.SimulatedSeconds:F1} simulated seconds ({statistics.Tick} ticks)"));
+    foreach (var species in statistics.Species)
+        Console.WriteLine(FormattableString.Invariant($"{species.Name}: {species.Living} living, {species.Births} births, {species.Deaths} deaths, mean satiety {species.AverageSatiety:F1}"));
+    Console.WriteLine($"Deaths: {statistics.StarvationDeaths} starvation, {statistics.OldAgeDeaths} old age");
+    Console.WriteLine($"Available food: {string.Join(", ", statistics.Food.Select(food => $"{food.Available} {food.FoodType}"))}");
+    if (statistics.PopulationLimitReached) Console.WriteLine($"Population safety limit {config.PopulationLimit} reached. Blocked reproduction attempts: {world.PopulationLimitBlocks}.");
     return 0;
 }
 catch (Exception ex) when (ex is ArgumentException or IOException or JsonException or FormatException or OverflowException)

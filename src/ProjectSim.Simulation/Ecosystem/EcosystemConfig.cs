@@ -1,0 +1,108 @@
+using System.Text.Json.Serialization;
+using ProjectSim.Domain;
+using ProjectSim.Mechanisms;
+namespace ProjectSim.Ecosystem;
+
+[JsonConverter(typeof(JsonStringEnumConverter<ExperimentKind>))]
+public enum ExperimentKind { AppleWorld, PopulationDynamics }
+[JsonConverter(typeof(JsonStringEnumConverter<FoodType>))]
+public enum FoodType { Apple, Berry }
+[JsonConverter(typeof(JsonStringEnumConverter<FoodSourceKind>))]
+public enum FoodSourceKind { AppleTree, BerryBush }
+
+public sealed record FoodSourceConfig
+{
+    public FoodSourceKind Kind { get; init; } = FoodSourceKind.AppleTree;
+    public FoodType FoodType { get; init; } = FoodType.Apple;
+    public Position Position { get; init; } = new(10,10);
+    public int InitialFood { get; init; } = 8;
+    public int Capacity { get; init; } = 12;
+    public double ProductionIntervalSeconds { get; init; } = 3;
+    public double ProductionVariationSeconds { get; init; } = .5;
+    public double EnergyPerUnit { get; init; } = 24;
+    public double ConsumptionDurationSeconds { get; init; } = 1;
+    public double InteractionRange { get; init; } = 1;
+}
+public sealed record SpeciesDefinition
+{
+    public string Name { get; init; } = "Species A";
+    public int InitialPopulation { get; init; } = 6;
+    public double MovementSpeed { get; init; } = 3;
+    public double BasalEnergyPerSecond { get; init; } = .65;
+    public double MovementEnergyPerMeter { get; init; } = .15;
+    public double MaxSatiety { get; init; } = 90;
+    public double InitialSatiety { get; init; } = 70;
+    public double HungerThreshold { get; init; } = 75;
+    public FoodType[] CompatibleFoodTypes { get; init; } = [FoodType.Apple];
+    public double MinimumReproductiveAgeSeconds { get; init; } = 24;
+    public double ReproductionCooldownSeconds { get; init; } = 30;
+    public double ReproductionSatietyThreshold { get; init; } = 65;
+    public double ReproductionEnergyCost { get; init; } = 30;
+    public double OffspringInitialSatiety { get; init; } = 25;
+    public double MaximumLifespanSeconds { get; init; } = 180;
+    public double DecisionIntervalSeconds { get; init; } = 1;
+    public bool ReproductionEnabled { get; init; } = true;
+}
+public sealed record EcosystemConfig
+{
+    public ExperimentKind Experiment { get; init; } = ExperimentKind.PopulationDynamics;
+    public int Seed { get; init; } = 42;
+    public double Width { get; init; } = 40;
+    public double Height { get; init; } = 30;
+    public double TickSeconds { get; init; } = .1;
+    public int PopulationLimit { get; init; } = 300;
+    public double HistoryIntervalSeconds { get; init; } = 1;
+    public int HistoryCapacity { get; init; } = 2000;
+    public double RestDurationSeconds { get; init; } = 3;
+    public double WaitDurationSeconds { get; init; } = 1;
+    public DecisionTimingPolicy DecisionPolicy { get; init; } = DecisionTimingPolicy.Synchronous;
+    public double DecisionLatencySeconds { get; init; } = 1;
+    public double DemoDecisionDelaySeconds { get; init; }
+    public double DecisionTimeoutWallSeconds { get; init; } = 30;
+    public double IndividualVariation { get; init; } = .08;
+    public FoodSourceConfig[] Sources { get; init; } = [new()];
+    public SpeciesDefinition[] Species { get; init; } = [new()];
+    public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
+    public EcosystemConfig Validate()
+    {
+        static bool In(double x,double min,double max=1000000) => double.IsFinite(x) && x>=min && x<=max;
+        static void Check(bool value,string message) { if(!value) throw new ArgumentException(message); }
+        Check(Enum.IsDefined(Experiment),"Unknown experiment.");
+        Check(In(Width,1,10000)&&In(Height,1,10000)&&In(TickSeconds,.001,60),"Invalid world dimensions or tick duration.");
+        Check(PopulationLimit is >=1 and <=10000 && HistoryCapacity is >=2 and <=10000 && In(HistoryIntervalSeconds,.001),"Invalid population or history limits.");
+        Check(In(RestDurationSeconds,.001)&&In(WaitDurationSeconds,.001)&&In(IndividualVariation,0,.5)&&In(DemoDecisionDelaySeconds,0,120),"Invalid activity duration, variation or demo delay.");
+        ValidateSettings(new(DecisionPolicy,1,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
+        Check(Sources is not null && Sources.Length<=500 && Sources.All(s=>s is not null),"At most 500 sources are supported.");
+        Check(Species is not null && Species.Length is >=1 and <=16 && Species.All(s=>s is not null),"Define 1..16 species.");
+        var bounds=new WorldBounds(Width,Height);
+        foreach(var s in Sources!)
+        {
+            Check(Enum.IsDefined(s.Kind)&&Enum.IsDefined(s.FoodType)&&bounds.Contains(s.Position),"Invalid food source type or position.");
+            Check(s.Capacity is >=1 and <=100000 && s.InitialFood>=0 && s.InitialFood<=s.Capacity,"Food must fit source capacity.");
+            Check(In(s.ProductionIntervalSeconds,.001)&&In(s.ProductionVariationSeconds,0)&&s.ProductionVariationSeconds<s.ProductionIntervalSeconds,"Production variation must be smaller than the positive interval.");
+            Check(In(s.EnergyPerUnit,0)&&In(s.ConsumptionDurationSeconds,0)&&In(s.InteractionRange,0,10000),"Invalid food energy, duration or interaction range.");
+        }
+        var definitions=Species!;
+        Check(definitions.Select(s=>s.Name).Distinct(StringComparer.Ordinal).Count()==definitions.Length,"Species names must be unique.");
+        Check(definitions.Sum(s=>(long)s.InitialPopulation)<=PopulationLimit,"Initial population exceeds safety limit.");
+        foreach(var s in definitions)
+        {
+            Check(!string.IsNullOrWhiteSpace(s.Name)&&s.Name.Length<=80&&s.InitialPopulation>=0,"Invalid species name or population.");
+            Check(In(s.MovementSpeed,0,10000)&&In(s.BasalEnergyPerSecond,0)&&In(s.MovementEnergyPerMeter,0),"Invalid movement or energy costs.");
+            Check(In(s.MaxSatiety,.001)&&In(s.InitialSatiety,0,s.MaxSatiety)&&In(s.HungerThreshold,0,s.MaxSatiety),"Invalid species satiety.");
+            Check(s.CompatibleFoodTypes is not null&&s.CompatibleFoodTypes.All(Enum.IsDefined),"Invalid compatible food types.");
+            Check(In(s.MinimumReproductiveAgeSeconds,0)&&In(s.ReproductionCooldownSeconds,.001)&&In(s.ReproductionSatietyThreshold,0,s.MaxSatiety),"Invalid reproduction age, cooldown or threshold.");
+            Check(In(s.ReproductionEnergyCost,0,s.MaxSatiety)&&In(s.OffspringInitialSatiety,.001,s.MaxSatiety)&&s.ReproductionEnergyCost>=s.OffspringInitialSatiety,"Reproduction cost must cover offspring satiety.");
+            Check(In(s.MaximumLifespanSeconds,.001),"Lifespan must be positive.");
+            ValidateSettings(DecisionSettings(s));
+        }
+        return this;
+    }
+    public static void ValidateSettings(DecisionSettings settings)
+    {
+        if(!Enum.IsDefined(settings.Policy)||!double.IsFinite(settings.IntervalSeconds)||settings.IntervalSeconds<=0||settings.IntervalSeconds>1000000
+            ||!double.IsFinite(settings.LatencySeconds)||settings.LatencySeconds<0||settings.LatencySeconds>1000000
+            ||!double.IsFinite(settings.TimeoutWallSeconds)||settings.TimeoutWallSeconds<=0||settings.TimeoutWallSeconds>300)
+            throw new ArgumentException("Decision interval must be positive, latency nonnegative, and wall timeout 0..300 seconds (exclusive zero).");
+    }
+}

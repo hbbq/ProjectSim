@@ -1,0 +1,197 @@
+using ProjectSim.Core;
+using ProjectSim.Domain;
+using ProjectSim.Mechanisms;
+namespace ProjectSim.Ecosystem;
+
+public sealed class EcosystemSimulation : ISimulation
+{
+    private static long nextGeneration;
+    private readonly DeterministicRandom random;
+    private readonly DeterministicRandom executionRandom;
+    private readonly List<FoodSource> sources=[];
+    private readonly List<Animal> animals=[];
+    private readonly Dictionary<int,Animal> animalById=[];
+    private readonly List<DecisionAgent<WorldObservation,AnimalContext>> agents=[];
+    private readonly Dictionary<int,DecisionAgent<WorldObservation,AnimalContext>> actorById=[];
+    private readonly List<AnimalState> deadHistory=[];
+    private readonly List<HistorySample> history=[];
+    private readonly List<SimulationEvent> events=[];
+    private readonly Dictionary<string,int> births=[];
+    private readonly Dictionary<string,int> deaths=[];
+    private readonly DecisionCoordinator<WorldObservation,AnimalContext> decisions;
+    private int nextEntityId,starvationDeaths,oldAgeDeaths;
+    private double nextHistoryAt;
+    private bool disposed;
+    public long Generation { get; } = Interlocked.Increment(ref nextGeneration);
+    public EcosystemConfig Config { get; }
+    public SimulationClock Clock { get; }
+    public WorldBounds Bounds { get; }
+    public IReadOnlyList<FoodSource> Sources => sources.AsReadOnly();
+    public IReadOnlyList<Animal> Animals => animals.AsReadOnly();
+    public IReadOnlyList<HistorySample> History => history.AsReadOnly();
+    public IReadOnlyList<SimulationEvent> Events => events.AsReadOnly();
+    public int LivingAnimals => animals.Count;
+    public int DeadAnimals => starvationDeaths+oldAgeDeaths;
+    public int TotalBirths => births.Values.Sum();
+    public int TotalFood => sources.Sum(s=>s.Food);
+    public bool PopulationLimitReached { get; private set; }
+    public long PopulationLimitBlocks { get; private set; }
+    public bool IsWaitingForDecisions => decisions.IsWaiting;
+    public HistorySample Statistics => new(Clock.Tick,Clock.SimulatedSeconds,LivingAnimals,TotalBirths,DeadAnimals,starvationDeaths,oldAgeDeaths,
+        Array.AsReadOnly(Config.Species.Select(s=> {
+            var living=animals.Where(a=>a.Species.Name==s.Name).ToArray();
+            return new SpeciesStatistics(s.Name,living.Length,births[s.Name],deaths[s.Name],living.Length==0?0:living.Average(a=>a.Satiety));
+        }).ToArray()),
+        Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,sources.Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached);
+
+    public EcosystemSimulation(EcosystemConfig config,IReadOnlyList<Position>? animalPositions=null)
+    {
+        config.Validate();
+        Config=config with { Sources=config.Sources.ToArray(),Species=config.Species.Select(s=>s with {CompatibleFoodTypes=s.CompatibleFoodTypes.ToArray()}).ToArray() };
+        Clock=new(config.TickSeconds); Bounds=new(config.Width,config.Height);
+        random=new(config.Seed); executionRandom=new(unchecked(config.Seed^0x51F15EED)); decisions=new(Generation,Log);
+        var initialCount=Config.Species.Sum(s=>s.InitialPopulation);
+        if(animalPositions is not null&&(animalPositions.Count!=initialCount||animalPositions.Any(p=>!Bounds.Contains(p))))
+            throw new ArgumentException("Animal positions must match configured population and lie within bounds.");
+        foreach(var source in Config.Sources) sources.Add(new(++nextEntityId,source,random));
+        var index=0;
+        foreach(var species in Config.Species)
+        {
+            births[species.Name]=0; deaths[species.Name]=0;
+            for(var i=0;i<species.InitialPopulation;i++)
+            {
+                AddAnimal(species,animalPositions?[index]??UniformPosition(),null); index++;
+            }
+        }
+        foreach(var animal in animals.Where(a=>!a.IsAlive).ToArray()) HandleDeath(animal);
+        Log($"World initialized: {Config.Experiment}, seed {Config.Seed}, {Config.DecisionPolicy} decisions.");
+        NotePopulationLimit();
+        RecordHistory();
+    }
+    private Position UniformPosition() => new(random.NextDouble()*Bounds.Width,random.NextDouble()*Bounds.Height);
+    private Animal AddAnimal(SpeciesDefinition species,Position position,double? satiety)
+    {
+        var animal=new Animal(++nextEntityId,position,species,Config.IndividualVariation,random,satiety);
+        animals.Add(animal); animalById.Add(animal.Id,animal);
+        var context=new AnimalContext(this,animal);
+        var execution=new PlanExecutor<AnimalContext>(context,()=>context.IsEligible,message=>Log($"Animal {animal.Id}: {message}"));
+        IController<WorldObservation,AnimalContext> controller=new ForagingController();
+        if(Config.DemoDecisionDelaySeconds>0) controller=new DelayedController(controller,Config.DemoDecisionDelaySeconds);
+        var agent=new DecisionAgent<WorldObservation,AnimalContext>(animal.Id,execution,controller,Config.DecisionSettings(species),()=>context.IsEligible);
+        agents.Add(agent); actorById.Add(animal.Id,agent);
+        return animal;
+    }
+    public DecisionAgent<WorldObservation,AnimalContext> Actor(int id) => actorById.TryGetValue(id,out var actor)?actor:throw new ArgumentException($"No active actor {id}.");
+    internal bool IsActive(Animal animal) => animalById.TryGetValue(animal.Id,out var active)&&ReferenceEquals(active,animal);
+    public void SetController(int actorId,IController<WorldObservation,AnimalContext> controller,DecisionSettings? settings=null)
+    {
+        var actor=Actor(actorId); EcosystemConfig.ValidateSettings(settings??actor.Settings); decisions.Cancel(actor);
+        actor.Controller=controller??throw new ArgumentNullException(nameof(controller)); actor.Settings=settings??actor.Settings;
+        actor.Execution.Reconsider=true; actor.NextDecisionAt=Clock.SimulatedSeconds;
+    }
+    public void AssignPlan(int actorId,params ActivityRequest<AnimalContext>[] plan)
+    {
+        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Replace(plan);
+        actor.Execution.Reconsider=false; actor.NextDecisionAt=Clock.SimulatedSeconds+actor.Settings.IntervalSeconds;
+    }
+    public void AbortPlan(int actorId,string reason="Experiment interruption")
+    {
+        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort(reason); actor.Execution.Reconsider=true;
+    }
+    public void RemoveAnimal(int actorId)
+    {
+        var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.Abort("Actor removed");
+        agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animalById[actorId]); animalById.Remove(actorId);
+    }
+    private AnimalState AnimalSnapshot(Animal a)
+    {
+        var agent=Actor(a.Id); var activity=agent.Execution.Current; var request=agent.LastRequest;
+        var current=activity is null?null:new ActivityState(activity.Name,activity.Status.ToString(),activity.ElapsedSeconds,activity.DurationSeconds,activity.Progress,activity.TargetId,activity.Destination is Position destination?destination:null,activity.Reason);
+        return new(a.Id,a.Species.Name,a.Position.X,a.Position.Y,a.Satiety,a.MaxSatiety,a.IsAlive,a.AgeSeconds,a.MaximumLifespanSeconds,a.Speed,a.BasalEnergyPerSecond,a.Species.MovementEnergyPerMeter,
+            a.Species.HungerThreshold,Array.AsReadOnly(a.Species.CompatibleFoodTypes.ToArray()),a.ReproductionEligible,a.ReproductionCooldownRemaining,a.DeathCause,
+            !a.IsAlive?"Dead":agent.Execution.HasPlan?(activity?.Name??"Plan pending"):"Idle",agent.Execution.HasPlan?activity?.TargetId:null,current,
+            agent.Execution.Status.ToString(),agent.Execution.HasPlan,Array.AsReadOnly(agent.Execution.Remaining.ToArray()),agent.DecisionPending,agent.ResultReady,agent.Settings.Policy,
+            request?.RequestId,request?.RequestedAt,request?.ApplyAt,agent.LastAppliedAt,agent.ComputationMilliseconds,agent.RequestsIssued,agent.ResultsApplied,agent.LastDecisionError);
+    }
+    public WorldObservation Observe() => Observe(includeDead: true);
+
+    private WorldObservation Observe(bool includeDead) => new(
+        Array.AsReadOnly(sources.Select(s=>new FoodSourceState(s.Id,s.Config.Kind,s.FoodType,s.Position.X,s.Position.Y,s.Food,s.Capacity,s.NextProductionAt,s.Config.EnergyPerUnit,s.Config.ConsumptionDurationSeconds,s.Config.InteractionRange)).ToArray()),
+        Array.AsReadOnly(includeDead
+            ? deadHistory.Concat(animals.Select(AnimalSnapshot)).OrderBy(a=>a.Id).ToArray()
+            : animals.Select(AnimalSnapshot).ToArray()),Config.RestDurationSeconds,Config.WaitDurationSeconds);
+
+    public bool TryStep()
+    {
+        ObjectDisposedException.ThrowIf(disposed,this);
+        decisions.PrepareBoundary(agents,Observe(includeDead: false),Clock.SimulatedSeconds,Clock.TickSeconds);
+        if(!decisions.ApplyBoundary(agents,Clock.SimulatedSeconds)) return false;
+        // Draw only after a boundary is ready, so wall-clock waiting cannot change the permutation.
+        var order=animals.ToArray();
+        if(Config.Experiment==ExperimentKind.PopulationDynamics)
+            for(var i=order.Length-1;i>0;i--) { var j=executionRandom.NextInclusive(0,i); (order[i],order[j])=(order[j],order[i]); }
+        foreach(var animal in order) if(animal.IsAlive) Actor(animal.Id).Execution.StartReady();
+        Clock.Advance();
+        foreach(var source in sources) source.Advance(Clock.SimulatedSeconds,random);
+        var parents=new List<Animal>();
+        foreach(var animal in order)
+        {
+            animal.AdvanceMetabolism(Clock.TickSeconds);
+            if(animal.IsAlive) Actor(animal.Id).Execution.Tick(Clock.TickSeconds);
+            if(!animal.IsAlive) HandleDeath(animal);
+            else if(animal.ReproductionEligible) parents.Add(animal);
+        }
+        // Births are committed after every pre-existing actor's update. Newborns first execute next tick.
+        foreach(var parent in parents)
+        {
+            if(LivingAnimals>=Config.PopulationLimit)
+            {
+                PopulationLimitBlocks++; continue;
+            }
+            parent.PayReproduction();
+            var angle=random.NextDouble()*2*Math.PI; var distance=random.NextDouble();
+            var position=Bounds.Clamp(new(parent.Position.X+Math.Cos(angle)*distance,parent.Position.Y+Math.Sin(angle)*distance));
+            var offspring=AddAnimal(parent.Species,position,parent.Species.OffspringInitialSatiety);
+            births[parent.Species.Name]++;
+            Log($"Birth: {parent.Species.Name} animal {offspring.Id}, parent {parent.Id}.");
+            if(!parent.IsAlive) HandleDeath(parent);
+            NotePopulationLimit();
+        }
+        if(Clock.SimulatedSeconds+1e-9>=nextHistoryAt) RecordHistory();
+        return true;
+    }
+    public async ValueTask StepAsync(CancellationToken cancellationToken=default)
+    {
+        while(!TryStep()) await decisions.WaitForRequiredAsync(agents,Clock.SimulatedSeconds,cancellationToken).ConfigureAwait(false);
+    }
+    private void HandleDeath(Animal animal)
+    {
+        var actor=Actor(animal.Id); actor.Execution.Abort($"Actor died of {animal.DeathCause}"); decisions.Cancel(actor);
+        deaths[animal.Species.Name]++;
+        if(animal.DeathCause==DeathCause.Starvation) starvationDeaths++; else oldAgeDeaths++;
+        deadHistory.Add(AnimalSnapshot(animal)); if(deadHistory.Count>1000) deadHistory.RemoveAt(0);
+        Log($"Animal {animal.Id} ({animal.Species.Name}) died of {animal.DeathCause} at age {animal.AgeSeconds:F1}s.");
+        agents.Remove(actor); actorById.Remove(animal.Id); animals.Remove(animal); animalById.Remove(animal.Id);
+    }
+    private void Log(string message)
+    {
+        events.Add(new(Clock.Tick,message)); if(events.Count>200) events.RemoveAt(0);
+    }
+    private void NotePopulationLimit()
+    {
+        if(PopulationLimitReached || LivingAnimals<Config.PopulationLimit) return;
+        PopulationLimitReached=true;
+        Log($"Artificial population safety limit {Config.PopulationLimit} reached; births are blocked while full.");
+    }
+    private void RecordHistory()
+    {
+        history.Add(Statistics); if(history.Count>Config.HistoryCapacity) history.RemoveAt(0);
+        nextHistoryAt=Clock.SimulatedSeconds+Config.HistoryIntervalSeconds;
+    }
+    public void Dispose()
+    {
+        if(disposed) return; disposed=true;
+        foreach(var actor in agents) { decisions.Cancel(actor); actor.Execution.Abort("World reset or disposed"); }
+        decisions.Dispose();
+    }
+}
