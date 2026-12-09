@@ -29,6 +29,6 @@ try {
     Assert ((State).config.width -eq $config.width) 'Invalid reset changed world'
     Write-Output 'PASS API pause, step, start, speed, deterministic reset, invalid configuration'
 } finally {
-    $null = Post control @{command='speed';speed=5}
+    $null = Post control @{command='speed';speed=1}
     $null = Post reset $config
 }

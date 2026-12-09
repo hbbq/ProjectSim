@@ -27,8 +27,8 @@ try
     var config = Option("--config") is string file
         ? JsonSerializer.Deserialize<AppleWorldConfig>(File.ReadAllText(file), json) ?? throw new ArgumentException("Empty configuration.")
         : AppleWorldPresets.All.FirstOrDefault(p => p.Name.Equals(presetName, StringComparison.OrdinalIgnoreCase))?.Config ?? throw new ArgumentException("Unknown preset; use --help.");
-    var world = new AppleWorldSimulation(config);
-    for (var i = 0; i < ticks; i++) world.Step();
+    using var world = new AppleWorldSimulation(config);
+    for (var i = 0; i < ticks; i++) await world.StepAsync();
     var observation = world.Observe();
     var result = new { config, tick = world.Clock.Tick, simulatedSeconds = world.Clock.SimulatedSeconds,
         world.LivingAnimals, world.DeadAnimals, world.TotalApples, observation.Trees, observation.Animals, world.History, world.Events };

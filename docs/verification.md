@@ -1,24 +1,32 @@
 # Verification
 
-Run the complete deterministic and headless checks:
+Use proportionate semantic checks and a few practical experiments; this is an experimental project without backward compatibility requirements.
 
 ```powershell
+# From D:/SC/BQ/ProjectSim
+dotnet build ProjectSim.sln
+dotnet run --project tests/ProjectSim.Tests
 ./scripts/verify.ps1
 ```
 
-This builds the solution, executes the dependency-free C# test harness and runs each checked-in experiment for 2,000 ticks. Change duration with `-Ticks`. Each experiment writes an inspectable JSON snapshot, recent history and events to `artifacts/`. Tests and commands return a nonzero exit code on failure.
+The executable C# harness uses no external test packages. It checks lifecycle effects once, persistent movement/energy, eating reservation/completion/refund, death/removal, plan transitions/failure, deterministic contention, independent decision intervals, all three timing policies, stale results after reset/replacement, faults/cancellation, deterministic modes, production, boundaries and pending single-step controls. Asynchronous gates use `TaskCompletionSource`; assertions concern simulated boundaries rather than narrow wall-clock deadlines.
 
-For browser checks, start the web host in another terminal, then run:
+`verify.ps1` builds, runs focused tests and executes Abundant, Starvation and Competition for 2,000 ticks (200 simulated seconds at their configured 0.1-second resolution). Results overwrite `artifacts/*-result.json`. Delayed demonstration presets are intentionally excluded from batch runs; their wall delays are for interactive exploration.
+
+For the viewer, use **the shared BQ-managed instance**:
 
 ```powershell
+# From D:/SC/BQ
+./bq.ps1 start projectsim
+./bq.ps1 status projectsim -Json
+# From ProjectSim
 npm ci --ignore-scripts
 npm run test:browser
+./scripts/api-smoke.ps1
 ```
 
-The browser suite uses Playwright with the installed Microsoft Edge channel; it requires Node 22+ and Edge. No browser binary download is needed. Set `PROJECTSIM_URL` to test a different local host URL. It changes the test server's world and resets to the abundant preset when complete. Use a disposable local session. Screenshots are saved under `artifacts/`.
+Playwright uses installed Microsoft Edge and Node 22+, without downloading browsers. `PROJECTSIM_URL` can override the default loopback URL. Checks cover normal playback/inspection/configuration and all three delayed policies, including concurrent requests, scheduled late-result waiting, inspection/pause/reset while waiting, and a synchronous single step that waits then advances once. Screenshots overwrite `artifacts/viewer-activities.png` and `artifacts/viewer-decisions.png`. The browser suite resets the world to the abundant preset, paused at tick zero with speed 1x.
 
-The HTTP-only integration checks can also be run with `./scripts/api-smoke.ps1` against the running host.
+The API is `GET /api/state`, `GET /api/presets`, `POST /api/control` (`start`, `pause`, `step`, `speed`; optional multiplier 0.1..100), and `POST /api/reset` with typed configuration. `executionState`, `stepPending` and `isWaitingForDecisions` distinguish user pause from decision synchronization. Parameter edits/reset replace the world and invalidate pending work. Invalid configuration returns HTTP 400 without replacing it.
 
-The web host provides `GET /api/state`, `GET /api/presets`, `POST /api/control` (`command`: `start`, `pause`, `step`, `speed`; optional numeric `speed` from 0.1 to 100), and `POST /api/reset` (a configuration object). Reset and step pause. All commands are synchronized with the worker and snapshots. Invalid parameters return HTTP 400 without replacing the world.
-
-The C# checks cover seeded replay, production scheduling/capacity, energy use/recovery, range and compatibility, simultaneous competition, lifecycle, boundaries and session controls. Browser checks cover rendered world and inspection, transport controls, parameter editing and reset, speed, historical charts and page errors. See the [experiment report](experiment-results.md) for measured outcomes and the final verification record.
+See [experiment results](experiment-results.md) for measured outcomes and the final verification record.

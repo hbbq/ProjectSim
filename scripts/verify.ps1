@@ -7,9 +7,8 @@ try {
     dotnet run --no-build --project tests/ProjectSim.Tests
     if ($LASTEXITCODE -ne 0) { throw 'Tests failed' }
     New-Item -ItemType Directory -Force artifacts | Out-Null
-    foreach ($config in Get-ChildItem experiments/*.json | Sort-Object Name) {
-        $result = Join-Path artifacts ($config.BaseName + '-result.json')
-        dotnet run --no-build --project src/ProjectSim.Cli -- --config $config.FullName --ticks $Ticks --output $result
-        if ($LASTEXITCODE -ne 0) { throw "Experiment $($config.Name) failed" }
+    foreach ($name in @('abundant','starvation','competition')) {
+        dotnet run --no-build --project src/ProjectSim.Cli -- --config "experiments/$name.json" --ticks $Ticks --output "artifacts/$name-result.json"
+        if ($LASTEXITCODE -ne 0) { throw "Experiment $name failed" }
     }
 } finally { Pop-Location }

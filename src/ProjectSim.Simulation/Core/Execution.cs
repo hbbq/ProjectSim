@@ -25,22 +25,29 @@ public sealed class DeterministicRandom(int seed)
         minimum + (int)(NextDouble() * ((long)maximum - minimum + 1));
 }
 
-public interface ISimulation { void Step(); }
+public interface ISimulation : IDisposable { bool TryStep(); }
 
-/// <summary>Presentation-independent pause/reset controls. Pump is called by a host.</summary>
-public sealed class SimulationSession<T>(Func<T> factory) where T : ISimulation
+/// <summary>Speed is simulated seconds per wall-clock second. A blocked single step remains pending.</summary>
+public sealed class SimulationSession<T>(Func<T> factory) : IDisposable where T : ISimulation
 {
     public T Simulation { get; private set; } = factory();
     public bool IsRunning { get; private set; }
-    public double Speed { get; private set; } = 5;
-    public void Start() => IsRunning = true;
-    public void Pause() => IsRunning = false;
+    public bool StepPending { get; private set; }
+    public double Speed { get; private set; } = 1;
+    public void Start() { IsRunning = true; StepPending = false; }
+    public void Pause() { IsRunning = false; StepPending = false; }
     public void SetSpeed(double speed)
     {
         if (!double.IsFinite(speed) || speed < 0.1 || speed > 100) throw new ArgumentOutOfRangeException(nameof(speed));
         Speed = speed;
     }
-    public void Step() { IsRunning = false; Simulation.Step(); }
-    public void Pump() { if (IsRunning) Simulation.Step(); }
-    public void Reset() { Simulation = factory(); IsRunning = false; }
+    public void Step() { IsRunning = false; StepPending = true; Pump(); }
+    public bool Pump()
+    {
+        if (!IsRunning && !StepPending) return false;
+        if (!Simulation.TryStep()) return false;
+        StepPending = false; return true;
+    }
+    public void Reset() { Simulation.Dispose(); Simulation = factory(); IsRunning = false; StepPending = false; }
+    public void Dispose() => Simulation.Dispose();
 }

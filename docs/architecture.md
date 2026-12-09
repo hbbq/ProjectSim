@@ -1,42 +1,79 @@
 # Architecture and execution
 
-The library has five logical levels, represented by namespaces and folders. A single library keeps this first implementation small; dependency direction is a source-level convention, not a dynamic plugin boundary.
+The five logical layers share one library. Dependencies point toward lower layers; there is no plugin framework or compatibility layer.
 
-| Level | Namespace | Responsibility and dependencies |
-| --- | --- | --- |
-| Simulation Core | `ProjectSim.Core` | Tick clock, specified seeded RNG, simulation interface and generic pause/step/reset session; no entity or domain references |
-| Simulation Mechanisms | `ProjectSim.Mechanisms` | Arbitrary `Entity`, action identity, controller contract and action result; no concrete domain references |
-| Domain Mechanisms | `ProjectSim.Domain` | Continuous positions, bounded coordinates, optional spatial and nutrition capabilities; no Apple World references |
-| Concrete Implementations | `ProjectSim.AppleWorld` | Trees, animals, foraging controller, actions, authoritative rules and observable world |
-| Experiments | `ProjectSim.Experiments` | Six presets and checked-in experiment configurations |
+| Layer / namespace | Responsibility |
+| --- | --- |
+| Core | Fixed tick clock, specified seeded RNG, simulation/session controls. No Apple World concepts. |
+| Mechanisms | Arbitrary `Entity`, activity lifecycle, sequential plan executor, async-capable controller contract and decision coordinator. No spatial/life/domain assumptions. |
+| Domain | Continuous positions, inclusive world bounds and optional spatial/nutrition capabilities. |
+| AppleWorld | Entity-owned tree production and animal metabolism/movement; concrete activities and rule-based/delayed controllers; simulation composition. |
+| Experiments | Typed configurations and presets composing Apple World. The settings schema lives beside the concrete rules. |
 
-The typed settings schema lives with the concrete rules; experiments supply configurations to the world constructor. Concrete rules do not depend on the experiment namespace. The web and CLI hosts compose these pieces. No core entity is required to be alive, spatial, intelligent, mobile or actionable. Only `Animal` implements nutrition; a tree is spatial but cannot eat or move. `IController<TObservation,TAction>` separates decision logic from execution. Public entity state is read-only; controllers receive detached read-only snapshots, and all mutation is performed by the simulation.
+An entity need not be alive, spatial, intelligent or actionable. Only Apple World's animal runtimes use animal eligibility rules. Controllers receive detached read-only observations, never authoritative entity/context references. Concrete activity contexts contain the authoritative actor and world; only serialized simulation execution calls them.
 
-## Tick semantics
+## Activities and sequential plans
 
-Tick zero is initialized state. Every call to `Step()` advances exactly one fixed interval:
+An `ActivityRequest<TContext>` is immutable intent; `Create()` produces a new activity instance when that step is reached. `Activity<TContext>` starts Pending, then becomes Running, Completed, Failed or Aborted. Lifecycle methods are guarded; terminal status is set before completion/abort callbacks to prevent duplicate terminal effects.
 
-1. Increment the integer clock; simulated seconds are `tick * tickSeconds`.
-2. In ascending tree ID order, produce at most one apple when due and below capacity. Schedule the next due tick even when full. Initial due times and every subsequent interval use `interval + uniformInteger(-variation,+variation)`.
-3. In ascending animal ID order, subtract basal energy for this tick. Animals reaching zero die immediately, before decisions or food consumption.
-4. Capture one observation and collect one decision from each living animal in ascending ID order.
-5. Resolve those decisions in the same order against current authoritative state. Reject actions that name another actor. Validate compatible living actor, target, range, apple availability and destination bounds. The first valid claimant gets the last apple; later claimants fail and reconsider next tick.
-6. Record history. Death is irreversible; dead animals retain a position, stop acting and incur no further energy loss.
+- `OnStart` validates **current** state. Rejection must have no start effects. Accepted starts may reserve resources. Return Complete for immediate activities.
+- `OnTick(context, simulatedSeconds)` performs ongoing work and returns Continue, Complete or Fail.
+- `OnComplete` applies completion effects once.
+- `OnAbort` compensates for interrupted work. Runtime failure also calls abort cleanup for a previously running activity. There is no generic rollback.
 
-Movement is limited to `speed * tickSeconds`, stops at the requested destination and charges actual distance. Position and energy are committed in the same action; a movement that exhausts energy ends in death at its destination. Moves outside the inclusive bounds, nonfinite coordinates and unsupported actions fail without mutation. Picking succeeds at distance **less than or equal to** the configured range, never greater than one meter. There is no collision or obstacle handling.
+`PlanExecutor<TContext>` owns one current activity and a queue. Completed steps advance automatically at the next boundary; no controller call is needed for transitions. Start failure or runtime failure discards the tail and requests reconsideration. Completion/abort also requests reconsideration. Replacement aborts the old activity and discards its tail; an identical current-plus-remaining request sequence is retained to avoid resetting progress. `Decision.Keep()` explicitly preserves execution. Dead/removed actors abort activities and cancel pending requests.
 
-The specified SplitMix64 sequence avoids reliance on `System.Random` implementation changes. Entity IDs are assigned trees first, then animals. Placement and production share one seeded stream, consumed in defined order. Configuration changes may change the whole sequence. Identical configurations, seeds, initial placements and controller decisions replay identically on the tested runtime. Cross-architecture floating-point bit identity is not promised.
+Apple World's `MoveTo` travels toward a static destination over successive ticks, bounded by speed and coordinates, charging actual distance. It completes when the destination/required range is reached. Resolution can cause a final step to move inside the requested range. Future route or moving-target activities can use the same lifecycle; no pathfinding dependency exists.
 
-## Hosts and extension
+`PickAndEat` checks compatibility, life, tree, distance and availability at start, then removes one apple. It feeds once on successful completion, capped at maximum satiety. Abort returns the reserved apple if the tree still exists and has capacity; otherwise it is discarded. Basal metabolism runs during eating, so an animal can starve before nutrition arrives. `Wait`/`Rest` occupy simulated time without continual decisions.
 
-`AppleWorldSimulation.Step()` has no sleeps, wall-clock access, web dependencies or background work. `SimulationSession<T>` owns pause/start, single-step (which pauses), speed and reset. The web host serializes every read, action and reset under one lock, and uses a background timer solely for pacing. Speed is ticks per real second. A delayed host caps catch-up at 250 ms per timer callback; it slows down relative to wall time rather than changing tick semantics. Reset recreates seed, entities, clock, history and controllers, starts paused and retains playback speed.
+## Tick boundaries and decision timing
 
-To add a controller, implement `IController<WorldObservation,AnimalAction>` and install it with `SetController(animalId, controller)`. Return an existing action; do not mutate state. A controller naming another actor is rejected. For example, a stationary controller can return `new RestAction(actorId)` for every observation. Call `Step()` to execute decisions; `TryExecute()` is a low-level authoritative action entry point for experiments and tests, without a per-tick action budget of its own.
+Tick zero is initialized state. `TryStep()` works at the current boundary t:
 
-To add an entity, derive from the domain-free `Entity`, give it read-only public state, and implement only relevant capabilities. Add its lifecycle and snapshot projection to the concrete simulation, add action types and authoritative validation if needed, and extend the viewer projection. A different experiment can implement `ISimulation` independently and reuse the clock, RNG, session and controller contracts. Extract shared domain behavior only after another concrete requirement justifies it.
+1. Capture one observation for all new requests. In ascending actor ID order, issue requests for eligible actors whose interval is due or whose plan requested reconsideration. A pending request prevents a second request for that actor.
+2. If any due Scheduled/Synchronous request is unfinished, return false. Clock, production, metabolism and activities do not advance. Repeated polls do not duplicate requests.
+3. Freeze eligible ready results, then apply them in ascending actor ID order. Keep the existing plan or replace it. Start activities in ID order, validating each at its actual start. Immediate steps can advance in sequence at this boundary. Competing apple reservations are serialized; one apple cannot feed two actors.
+4. Advance the clock by `tickSeconds`. Trees perform due production. Then, in ID order, each animal consumes basal energy before ticking its own activity; death aborts before that actor performs further work. Activities charge movement or complete eating. Movement deaths also abort/cancel execution.
+5. Record history. A subsequent call starts the next step/request at this new boundary.
 
-## Limits and deferred decisions
+Intervals schedule periodic reconsideration in simulated seconds, not tick counts. Plan completion/failure/abort may request earlier reconsideration. When a pending request occupies a due boundary, a newly available request is considered on the following boundary after its predecessor is applied. The simple policy avoids duplicate concurrent requests and immediate retry loops.
 
-One in-memory world is shared by all viewers. The local development interface has no authentication and binds to loopback by default; there is no persistence, multiplayer or remote control policy. History retains the last 2,000 samples and the event log the last 200 events; the viewer displays the newest 30. CLI exports have the same limits. Production events may displace older death or picking events. Dead animals remain visible and in satiety history at zero.
+| Policy | Application and waiting |
+| --- | --- |
+| Asynchronous | Apply at the first inspected boundary after the request boundary where the result is ready. Simulated time continues meanwhile. Wall-clock computation affects application time; seed-only replay is not guaranteed. |
+| Scheduled | Target `request time + latency`, rounded **up** to a tick boundary (with a small floating-point tolerance). Hold early results. At the target, suspend advancement if a required result is late, then apply at that same simulated boundary. |
+| Synchronous | Start all requests from the shared snapshot, wait for the required batch at the current boundary, then apply in ID order. Computations may run concurrently. Immediate controllers require no background task. |
 
-Ascending ID resolution is deterministic but favors earlier animals under contention. Decisions have global tree knowledge and no memory. Layout uses straight-line travel. There is no spatial index; nearest-tree searches scan all trees. Counts are bounded by configuration validation to keep this first viewer usable. Controllers are trusted C# code; fault isolation and parallel decisions are deferred. Layers share one assembly and are reviewed by convention. There is no generic lifecycle scheduler, DSL, rule engine, plugin loader, inventory, reproduction, genetics, combat, economy, advanced perception, LLM control or human actor control.
+For deterministic successful controllers, Scheduled and Synchronous semantic trajectories do not depend on wall-clock completion order. Wall-time diagnostics and waiting events are observational and need not match. Production jitter uses the specified SplitMix64 sequence; intervals are continuous seeded seconds. Production is quantized: at most one apple per due tree per tick, then the next deadline is scheduled from the observed production boundary, including when full. Coarse tick resolutions can change outcomes.
+
+## Computation, validity and failure
+
+`IController<TObservation,TContext>.DecideAsync` returns a `ValueTask<Decision<TContext>>`. Cheap controllers return immediately. Expensive CPU controllers must offload heavy work (for example with `Task.Run`); asynchronous I/O should await normally. The synchronous portion before the first await must remain short. The coordinator starts every request before applying any result. Its asynchronous helpers produce immutable outcome envelopes and never mutate world/agent state.
+
+Requests carry world generation, actor ID, request ID, observation time, policy and target application time. Results are accepted only from the current outstanding slot for the current generation and eligible actor. Reset/disposal cancels and clears old slots; plan/controller replacement cancels superseded work. No completion callback writes into a world. Cancellation is cooperative and is not the correctness guard. An uncooperative controller can continue computing after cancellation/timeout, but its result cannot alter a reset/replaced world.
+
+Synchronous throws, task faults, cancellation, timeout and missing results are consumed as failed decisions at their eligible boundary. They retain a valid current plan, or leave the actor idle; the next retry is at the configured interval. Default wall timeout is 30 seconds. Timeouts/faults themselves are not guaranteed reproducible. Activity implementations are trusted C# code; there is no sandbox or general exception/transaction recovery framework.
+
+The web worker calls `TryStep()` under a short state lock and **never awaits under that lock**. It polls unfinished work so pause/reset/inspection remain available. A blocked single step remains pending until it can advance one tick. User pause cancels step intent but does not discard an outstanding computation. Reset cancels/disposes the world and starts paused. Playback speed is simulated seconds per real second, independent of tick duration. Blocked/overloaded playback drops catch-up debt; callbacks cap work at 256 ticks to keep controls responsive.
+
+## Add an activity or controller
+
+For an activity, add an immutable request and concrete lifecycle class, using only the capabilities required by its context. Validate before start effects; define compensation explicitly. For example, `WaitRequest(seconds)` creates a duration-based activity, while `MoveToRequest(position, range)` creates a condition-based one. Keep reusable execution machinery in Mechanisms and domain effects in concrete activities/entities.
+
+A minimal controller can return a single activity or a multi-step plan:
+
+```csharp
+public ValueTask<Decision<AnimalContext>> DecideAsync(
+    WorldObservation observation, DecisionRequestInfo request, CancellationToken token)
+    => ValueTask.FromResult(Decision<AnimalContext>.Replace(
+        new MoveToRequest(new Position(10, 5), Range: 1, TreeId: 5),
+        new PickAndEatRequest(5),
+        new WaitRequest(3, "Rest")));
+```
+
+Install it with `world.SetController(actorId, controller)`. Optionally pass `DecisionSettings` to override that actor's policy/interval/latency/timeout independently of the global defaults. Use `Decision.Keep()` to preserve ongoing execution. The ordinary forager keeps movement/eating plans, revisits rest when hungry, and waits/retries when food is absent. New entities derive from `Entity` and opt into relevant capabilities; add concrete lifecycle/projection as needed without expanding the core's assumptions.
+
+## Current limits
+
+One in-memory world is shared by viewers; no persistence or multiplayer. History retains 2,000 ticks; events retain 200 entries and the viewer shows the newest 30. Fixed ID ordering favors earlier actors under contention. Decisions have global tree knowledge, no memory and no generic stale-plan reasoning. Unpaced headless Asynchronous runs may finish before wall-delayed decisions complete; use Scheduled for reproducible headless experiments. Async replay, fairness, fault isolation, branching planning, human/LLM control, perception, inventory, genetics, economy, collision/pathfinding and Godot integration remain deferred. Cross-platform floating-point bit identity is not promised. Layers are enforced by source responsibility rather than separate assemblies.
