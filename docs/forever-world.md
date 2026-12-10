@@ -9,6 +9,32 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## The First Builders
+
+Release `1.0.0-forever.17` introduces format 12. Use the controlled upgrade procedure with a separate copy of the stopped format 11 data.
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.16 --World:IntroduceBuilders=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation preserves the saved identity, timeline, tick, elapsed simulated time, playback speed, both RNGs, existing entities, activities, reservations, inventories and metric deadline. It appends 31 new identities for the material store and 30 sources and names the existing living humans. Their histories and diagnostics keep existing coverage. Earlier lifecycle records retain their original contents.
+
+| Deployed parameter | Setting |
+| --- | --- |
+| Wood trees | 18 trees, eight units each, 30 simulated seconds per unit |
+| Wood replenishment | One unit per 3,600 simulated seconds per tree |
+| Stone deposits | 12 deposits, 12 finite units each, 45 simulated seconds per unit |
+| Source placement | World-seeded placement. Five wood trees and four stone deposits are seeded within 16 m of First Settlement's center, outside its 6 m radius |
+| Material storage | 100 units of wood and stone at (85, 54) |
+| Stone axe | Two wood and two stone, 120 simulated seconds, wood gathering reduced to 15 seconds |
+| Shelter | Twelve wood, four stone and 600 simulated work-seconds, with two occupant slots |
+| Shelter rest | Basal energy and water consumption multiplied by 0.5 during rest inside |
+| Production behavior | 0.65 builder preference per eligible decision, 0.35 seed-and-ID axe preference, 30-second work bouts, dawn and daytime |
+| Planned capacity | Living home inhabitants, counting active projects and completed shelter capacity. One active project per settlement |
+
+Paused preparation starts with zero axes, projects and shelters. The original shared food store remains associated with First Settlement beside the new material store. Validation checks the old checkpoint fields, byte-for-byte journal prefix, Chronicle archive and scheduler, and the new sources and names. The introduction produces a `BuildersIntroduced` event and a metric sample at the upgrade boundary. The first ordinary tool, project and building produce `FirstToolCrafted`, `FirstConstructionProjectInitiated` and `FirstBuildingCompleted` with contributing human names and stable IDs.
+
 ## Individual observability
 
 The observability release uses save format 11. Prepare an independent copy of the format 10 data using the [controlled upgrade procedure](#deliberate-upgrade-and-rollback).

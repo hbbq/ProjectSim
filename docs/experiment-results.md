@@ -1,5 +1,12 @@
 # Experiment 002 · Population Dynamics
 
+## The First Builders · 2026-12-10
+
+- The solution built with zero warnings and errors. All 94 tests passed. A disposable asynchronous scenario with two humans completed a shelter at 584.5 simulated seconds using two axes, conserved supplies and recorded shelter rest. Its source gathering and physiology settings were chosen for the focused scenario. Browser smoke passed against the actual Lab preset, and its presentation fixture covered active construction and occupied shelters.
+- Forever World upgraded to `1.0.0-forever.17` at tick 4,449,548 (444,954.8 simulated seconds) and resumed at 5×. The migration preserved world `e423f55c-b478-4664-897b-e5a8ba14c8c6` and timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. It added material storage 810 and sources 811–840 and named Olle (772), Astrid (775) and Ida (783). The checkpoint comparison passed for existing simulation state. All 25 existing Chronicle reports matched hashes, and scheduler and API usage accounting carried forward. The matched backup, migration comparison and paused browser results are in `artifacts/forever/upgrade-builders-20261210T132126126Z/`.
+- The migrated checkpoint grew from 370,847 to 388,833 bytes (+17,986, 4.9%). In a short local sample of 60 Aquarium reads per version with ten living animals, mean response size grew from 11.3 to 19.0 kB and median response latency was 1.91 and 1.95 ms. Forever sustained approximately 50 ticks per wall second before and after the upgrade at 5×. The detailed viewer's rolling chart buffer starts fresh at restart, so its payload sizes at this boundary reflect different history coverage.
+- Forever resumed during the night. The initial deployed checkpoint had zero tools, projects and shelters. Daylight and ordinary needs determine when inhabitants start production. Lab was left running the First Builders preset at 20×.
+
 ## Individual observability · 2026-12-10
 
 - The solution built cleanly and 89 focused C# checks passed. Lab browser checks exercised living biographies, a disposable death and registry lookup alongside the existing map and Aquarium checks.

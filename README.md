@@ -4,11 +4,11 @@ ProjectSim is a small .NET simulation sandbox. The same viewer and command-line 
 
 ## Environments
 
-[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, and shared food storage near the human spawner. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, 18 wood trees, 12 stone deposits, and shared food and material storage at First Settlement. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
 ## Aquarium Mode
 
-Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows animals, humans, water sources, spawners and inventories on the ground. Plants, carcasses and containers show their available food counts. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, water seeking, scavenging, hunting, fleeing, resting, gathering and hauling food. They can be turned off from the top bar.
+Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows animals, humans, water sources, spawners, inventories on the ground, construction sites and shelters. Resource entities show available quantities and shelter occupants remain visible at their entrance. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, water seeking, scavenging, hunting, fleeing, resting, gathering and hauling food. They can be turned off from the top bar.
 
 Both viewers share original local sprites and client-side position interpolation. Use the detailed viewer to inspect entities, activities, charts and history. Forever World's apple trees produce at intervals of 256 ± 43 simulated seconds and its berry bushes at 245 ± 37 simulated seconds. Persistent metrics are sampled every 600 simulated seconds.
 
@@ -18,17 +18,23 @@ The [Chronicle](http://127.0.0.1:5272/chronicle/) presents Swedish reports, fact
 
 ## Individual histories
 
-Select an animal or its carcass in the detailed viewer and open **Individual history**. The biography shows origin, family links, distance traveled, time in each intention and activity, physiological needs, food, drinks, hunting and resource handling. Search the historical registry by stable ID, species or death cause to find deceased individuals and their final state and recent diagnostics.
+Select an animal or its carcass in the detailed viewer and open **Individual history**. The biography shows origin, family links, distance traveled, time in each intention and activity, physiological needs, food, drinks, hunting and resource handling. Search the historical registry by name, stable ID, species or death cause to find deceased individuals and their final state and recent diagnostics.
 
 Forever World preserves the registry across restarts. Lives already in progress at the observability upgrade show measurements since the upgrade boundary. Lab keeps the registry for the current run. See the [metric definitions and retention settings](docs/forever-world.md#individual-observability).
 
 ## The first humans
 
-Humans carry up to ten apples or berries, aim to keep three units for themselves and sometimes deliver surplus to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover resources through local perception. They flee Species C. On death, the carcass and any carried food remain at the death site for other creatures to use.
+Humans carry up to ten units of food, material and tools. They aim to keep three units of food for themselves and sometimes deliver surplus food to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover food and water through local perception. They flee Species C. On death, the carcass and any carried resources remain at the death site.
 
 Select **The First Humans** in Lab to watch three humans arrive through the asynchronous spawner. Their home is **First Settlement**, centered on the shared storage at (82, 55). Select the settlement to see its storage and inhabitants. Human inspection includes home distance, time away and active return plans.
 
 Both viewers show the simulated day and time. Lighting changes gradually around dawn and dusk. Humans are more inclined to return home at dusk and rest at night, while urgent needs and fleeing can interrupt a trip home.
+
+## The first builders
+
+Select **The First Builders** in Lab to watch named humans gather wood and stone and build shelters through ordinary activities. First Settlement shares a separate 100-unit material store. Humans protect their food reserve and take on production errands during dawn and daylight. A stone axe costs two wood and two stone and halves wood gathering time.
+
+Select a construction site to inspect required and delivered materials and cumulative work. A completed shelter has room for two inhabitants and halves basal energy and water use during shelter rest. The detailed viewer and Aquarium distinguish construction sites from shelters and show occupants beside the entrance. Chronicle records the first tool, project and completed building.
 
 ## Start Lab with BQ
 
@@ -52,6 +58,7 @@ Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population D
 
 | Population Dynamics preset | What to explore |
 | --- | --- |
+| The First Builders | Autonomous material gathering, crafting and shelter construction |
 | Abundant ecosystem | Rapid growth and later food pressure |
 | Limited ecosystem | Slow food renewal and starvation |
 | Apple competition | Two species seeking the same apples |

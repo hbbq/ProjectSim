@@ -299,6 +299,25 @@ async function testForever(page, initial) {
     }
     console.log('PASS expanded world map and plant selection at desktop and mobile widths');
   }
+  if (initial.builders?.sources.length) {
+    const source = initial.builders.sources.find(item => item.resource === 'Wood');
+    await select.selectOption('material:' + source.id);
+    assert.match(await inspector.innerText(), /Wood source|Wood tree/i);
+    assert.match(await inspector.innerText(), /Replenish/i);
+    const materialStorage = initial.containers.find(item => item.kind === 'Storage' && item.inventory.acceptedTypes.includes('Wood'));
+    await select.selectOption('container:' + materialStorage.id);
+    assert.match(await inspector.innerText(), /Material storage/i);
+    const human = initial.animals.find(item => item.displayName);
+    if (human) {
+      await select.selectOption('animal:' + human.id);
+      assert.ok((await inspector.innerText()).includes(human.displayName));
+      const biography = await (await api.get('/api/individuals/' + human.id)).json();
+      assert.equal(biography.displayName, human.displayName);
+    }
+    const aquarium = await (await api.get('/api/aquarium')).json();
+    assert.equal(aquarium.builders.sources.length, initial.builders.sources.length);
+    console.log('PASS Forever World material sources, storage, human names and Aquarium builder feed');
+  }
   console.log('PASS Forever World identity, event and metric history, save status, spawner map and inspector, hidden Lab controls');
 
   if (process.env.PROJECTSIM_DISPOSABLE !== '1') return;
@@ -592,6 +611,125 @@ async function testHumanPresentation(browser, initial) {
   console.log('PASS human inventory and activities, designated storage, shared and dropped storage, resource thoughts, larger map and human Aquarium population');
 }
 
+async function testBuilderPreset(browser) {
+  const presets = await (await api.get('/api/presets')).json();
+  const preset = presets.find(item => item.name === 'The First Builders');
+  assert.ok(preset);
+  await post('reset', preset.config);
+  let snapshot = await state();
+  assert.equal(snapshot.builders.sources.filter(source => source.resource === 'Wood').length, 18);
+  assert.equal(snapshot.builders.sources.filter(source => source.resource === 'Stone').length, 12);
+  assert.equal(snapshot.builders.projects.length, 0);
+  assert.equal(snapshot.builders.shelters.length, 0);
+  await post('control', { command: 'start' });
+  await until(async () => {
+    snapshot = await state();
+    return snapshot.animals.some(animal => animal.human);
+  }, 'First Builders ordinary human spawn');
+  await post('control', { command: 'pause' });
+  snapshot = await state();
+  const human = snapshot.animals.find(animal => animal.human);
+  assert.ok(human.displayName);
+  const materialStore = snapshot.containers.find(container => container.inventory.acceptedTypes.includes('Wood'));
+  assert.ok(materialStore);
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(origin);
+  const select = page.locator('#entitySelect');
+  await select.locator(`option[value="material:${snapshot.builders.sources[0].id}"]`).waitFor({ state: 'attached' });
+  await select.selectOption('material:' + snapshot.builders.sources[0].id);
+  assert.match(await page.locator('#inspector').innerText(), /Available quantity \/ capacity\s+8 \/ 8/);
+  await select.selectOption('container:' + materialStore.id);
+  assert.match(await page.locator('#inspector').innerText(), /Material storage/);
+  await select.selectOption('animal:' + human.id);
+  assert.ok((await page.locator('#inspector').innerText()).includes(human.displayName));
+  await page.screenshot({ path: 'artifacts/viewer-first-builders-lab.png', fullPage: true });
+  const aquarium = await (await api.get('/api/aquarium')).json();
+  assert.equal(aquarium.builders.sources.length, 30);
+  assert.equal(aquarium.animals.find(animal => animal.id === human.id).displayName, human.displayName);
+  await page.goto(origin + '/aquarium/');
+  await page.locator('body[data-ready="true"]').waitFor();
+  await page.screenshot({ path: 'artifacts/aquarium-first-builders-lab.png' });
+  await page.close();
+  console.log('PASS real First Builders Lab preset, material sources/storage, names and Aquarium API');
+}
+
+async function testBuilderPresentation(browser, initial) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const prototype = initial.animals.find(animal => animal.isAlive);
+  const humanConfig = { inventoryCapacity: 10, desiredFoodReserve: 3 };
+  const human = { ...prototype, id: 920001, species: 'Human', displayName: 'Ada', x: 30, y: 30,
+    human: humanConfig, shelterId: 920005, behavior: 'Rest', activity: 'RestInShelter',
+    inventory: { capacity: 10, occupied: 5, available: 5, quantities: { Apple: 1, Wood: 2, Stone: 1, StoneAxe: 1 }, acceptedTypes: ['Apple', 'Wood', 'Stone', 'StoneAxe'] },
+    currentActivity: { name: 'RestInShelter', status: 'Running', elapsedSeconds: 10, durationSeconds: 60 } };
+  const builders = {
+    sources: [
+      { id: 920002, resource: 'Wood', position: { x: 12, y: 12 }, available: 6, capacity: 8, gatherDurationSeconds: 30, replenishmentSeconds: 3600, nextReplenishmentAt: 4000, interactionRange: 1.5 },
+      { id: 920003, resource: 'Stone', position: { x: 18, y: 12 }, available: 9, capacity: 12, gatherDurationSeconds: 45, replenishmentSeconds: null, nextReplenishmentAt: null, interactionRange: 1.5 }
+    ],
+    projects: [{ id: 920004, settlementId: 920010, result: 'Shelter', position: { x: 24, y: 24 },
+      requiredMaterials: { Wood: 12, Stone: 4 }, deliveredMaterials: { Wood: 8, Stone: 4 }, requiredWorkSeconds: 600, completedWorkSeconds: 120 }],
+    shelters: [{ id: 920005, settlementId: 920010, position: { x: 30, y: 30 }, capacity: 2, occupantIds: [920001] }], settlements: []
+  };
+  const container = { id: 920006, kind: 'Storage', position: { x: 35, y: 30 }, interactionRange: 1.5,
+    inventory: { capacity: 100, occupied: 7, available: 93, quantities: { Wood: 5, Stone: 2 }, acceptedTypes: ['Wood', 'Stone'] } };
+  const snapshot = { ...initial, isRunning: false, builders, animals: [human], containers: [container], sources: [], waterSources: [], spawners: [], settlements: [],
+    worldTime: { ...initial.worldTime, darkness: 0 },
+    config: { ...initial.config, width: 48, height: 40, species: [{ ...initial.config.species[0], name: 'Human', human: humanConfig }] } };
+  await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
+  await page.goto(origin);
+  const select = page.locator('#entitySelect');
+  const inspector = page.locator('#inspector');
+  await select.locator('option[value="animal:920001"]').waitFor({ state: 'attached' });
+  await select.selectOption('animal:920001');
+  assert.match(await inspector.innerText(), /Ada/);
+  assert.match(await inspector.innerText(), /Tool possession\s+Stone axe 1/);
+  assert.match(await inspector.innerText(), /Shelter occupancy\s+Inside shelter 920005/);
+  assert.match(await inspector.innerText(), /Personal inventory\s+Apples 1, Wood 2, Stone 1, Stone axe 1/);
+  await select.selectOption('material:920002');
+  assert.match(await inspector.innerText(), /Available quantity \/ capacity\s+6 \/ 8/);
+  await select.selectOption('material:920003');
+  assert.match(await inspector.innerText(), /Finite reserve/);
+  await select.selectOption('project:920004');
+  assert.match(await inspector.innerText(), /Required materials\s+Wood 12, Stone 4/);
+  assert.match(await inspector.innerText(), /Delivered materials\s+Wood 8, Stone 4/);
+  assert.match(await inspector.innerText(), /Completed work\s+120.0 sim s/);
+  assert.match(await inspector.innerText(), /Remaining work\s+480.0 sim s/);
+  await select.selectOption('shelter:920005');
+  assert.match(await inspector.innerText(), /Occupancy \/ capacity\s+1 \/ 2/);
+  assert.match(await inspector.innerText(), /Occupants\s+Ada/);
+  await select.selectOption('container:920006');
+  assert.match(await inspector.innerText(), /Material storage 920006/);
+  const rendered = await page.evaluate(async snapshot => {
+    const { WorldMap } = await import('/world-map.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:900px;height:675px';
+    document.body.append(canvas);
+    const map = new WorldMap(canvas, { aquarium: true });
+    const sprites = [];
+    const labels = [];
+    map.sprite = key => sprites.push(key);
+    const fillText = map.ctx.fillText.bind(map.ctx);
+    map.ctx.fillText = (text, ...args) => { labels.push(text); fillText(text, ...args); };
+    map.update(snapshot);
+    map.draw(performance.now());
+    const person = map.point(snapshot.animals[0], true);
+    const shelter = map.point(snapshot.builders.shelters[0]);
+    map.disconnect();
+    canvas.remove();
+    return { sprites, labels, occupantVisible: Math.hypot(person.x - shelter.x, person.y - shelter.y) > 10 };
+  }, snapshot);
+  for (const sprite of ['wood', 'stone', 'construction', 'shelter', 'materials', 'human']) assert.ok(rendered.sprites.includes(sprite), sprite);
+  assert.ok(rendered.labels.includes('1/2'));
+  assert.equal(rendered.occupantVisible, true);
+  await mkdir('artifacts', { recursive: true });
+  await select.selectOption('project:920004');
+  await page.screenshot({ path: 'artifacts/viewer-builders.png', fullPage: true });
+  await page.close();
+  console.log('PASS material sources, tools, construction progress, shelters, explicit living occupants and persistent names presentation');
+}
+
 async function testAquarium(browser, initial) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   page.on('pageerror', error => errors.push(error.message));
@@ -698,11 +836,15 @@ try {
   await testAquarium(browser, initial);
   await testPredatorPresentation(browser, initial);
   await testHumanPresentation(browser, initial);
+  await testBuilderPresentation(browser, initial);
   if (initial.mode === 'ForeverWorld') {
     await testForever(page, initial);
     await testChronicle(page, initial);
   }
-  else await testLab(page);
+  else {
+    await testLab(page);
+    await testBuilderPreset(browser);
+  }
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();

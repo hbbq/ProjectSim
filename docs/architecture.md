@@ -70,6 +70,16 @@ A settlement is a spatial entity with an identity, radius and associated entity 
 
 The world clock reads the current simulated time and derives the day, normalized time of day, phase and darkness. Configurable phase weights affect humans' spontaneous decisions. ReturnHome persists its selected destination in the existing intention and movement plan. Fleeing and urgent needs retain priority. The two viewers interpolate a shared canvas tint and draw resource counts and thought bubbles above it.
 
+## Production, construction and shelter
+
+Wood and stone use the existing typed inventory and transfer operations. Material sources reserve an available unit and gathering reserves one inventory slot. Replenishment counts reserved wood against capacity. Personal material pickups leave enough room for a human's configured food reserve. Material storage is a regular inventory associated with the settlement and restricted to its inhabitants.
+
+The stone axe recipe reserves its inputs and room for the result. Completion converts the held inputs into the axe. Cancellation returns them to the inventory, including before death drops carried resources. Checkpoints reconstruct reservations from the current activity. A gathering activity retains its start-time duration across a restore.
+
+Construction requests revalidate home, placement and planned capacity at execution. Each settlement can have one current project. Its materials and work are authoritative entity state. Delivery is atomic. Work is applied on each executed interval and can accumulate from several inhabitants. The final work contribution consumes the project and allocates one shelter in the same execution boundary. Delivered materials are committed to the project and embodied in the finished structure.
+
+Shelter occupancy is explicit and restored from each occupant's saved shelter ID. Entry snaps the occupant to the shelter's world position. Moving, other running activities, interrupted shelter rest and death release occupancy. The physiology multiplier is calculated only for active shelter rest and also drives the lifetime threshold measurements for that interval. Names are chosen from a local list using a hash of the world seed and stable ID, independently of both simulation random states.
+
 ## Observation views
 
 The detailed viewer uses `GET /api/state` for inspection, runtime diagnostics and charts. Aquarium Mode at `/aquarium/` polls `GET /api/aquarium` for a compact detached snapshot under the same simulation lock. It includes living animals, source stock, water sources, spawners, inventory containers, playback and bounds. Both views draw the same local SVGs and individual numeric food counts with the shared canvas renderer. Sprite and thought-bubble mappings live in the browser.

@@ -38,6 +38,10 @@ function fruit(ctx, type, x, y, radius) {
 
 function thought(animal, sourceTypes) {
   if (animal.behavior === 'Flee') return 'Flee';
+  if (animal.activity === 'Craft') return 'Craft';
+  if (animal.activity === 'Build' || animal.behavior === 'Construct') return 'Build';
+  if (animal.activity === 'GatherMaterial') return 'Materials';
+  if (animal.activity === 'RestInShelter') return 'Rest';
   if (animal.behavior === 'Hunt') return 'Hunt';
   if (['SeekWater', 'SearchForWater'].includes(animal.behavior)) return 'Water';
   if (['Deposit', 'Withdraw'].includes(animal.activity) || ['Deposit', 'Withdraw'].includes(animal.behavior)) return 'Transport';
@@ -66,6 +70,17 @@ function drawThought(ctx, kind, x, y) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Zz', x, y);
+  } else if (['Craft', 'Build', 'Materials'].includes(kind)) {
+    ctx.strokeStyle = '#795b3e';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x - 3, y + 5);
+    ctx.lineTo(x + 2, y - 4);
+    ctx.stroke();
+    ctx.fillStyle = kind === 'Materials' ? '#9a7951' : '#9aaba7';
+    ctx.fillRect(x - 2, y - 5, 7, 4);
+    ctx.lineCap = 'butt';
   } else if (kind === 'Home') {
     ctx.strokeStyle = '#6d7046';
     ctx.lineWidth = 1.4;
@@ -176,7 +191,7 @@ export class WorldMap {
     this.showThoughts = true;
     this.tracks = new Map();
     this.images = {};
-    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground']) {
+    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground', 'wood', 'stone', 'materials', 'construction', 'shelter']) {
       const img = new Image();
       img.onload = () => {
         if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
@@ -285,7 +300,14 @@ export class WorldMap {
   point(entity, animal = false, now = this.lastFrame) {
     const track = animal && entity.isAlive !== false ? this.tracks.get(entity.id) : null;
     const pos = track ? this.position(track, now) : entity.position ?? entity;
-    return { x: this.ox + pos.x * this.scale, y: this.oy + pos.y * this.scale };
+    const point = { x: this.ox + pos.x * this.scale, y: this.oy + pos.y * this.scale };
+    if (animal && entity.shelterId != null) {
+      const shelter = this.state.builders?.shelters?.find(item => item.id === entity.shelterId);
+      const index = Math.max(0, shelter?.occupantIds?.indexOf(entity.id) ?? 0);
+      point.x += (index % 2 ? 1 : -1) * 11;
+      point.y += 14 + Math.floor(index / 2) * 13;
+    }
+    return point;
   }
 
   invalidate() {
@@ -380,10 +402,38 @@ export class WorldMap {
         halfWidth, label
       });
     }
+    for (const source of state.builders?.sources ?? []) {
+      const pos = this.point(source);
+      const size = source.resource === 'Wood' ? plantSize : plantSize * .85;
+      this.sprite(source.resource === 'Wood' ? 'wood' : 'stone', pos.x, pos.y, size);
+      if (!this.aquarium) sourceLabels.push({ x: pos.x + size * .29, y: pos.y + size * .28,
+        halfWidth: 10, label: String(source.available) });
+    }
+    for (const project of state.builders?.projects ?? []) {
+      const pos = this.point(project);
+      const size = plantSize * 1.2;
+      this.sprite('construction', pos.x, pos.y, size);
+      const required = Object.values(project.requiredMaterials).reduce((total, count) => total + count, 0);
+      const delivered = Object.values(project.deliveredMaterials).reduce((total, count) => total + count, 0);
+      const materialProgress = required ? delivered / required : 1;
+      const workProgress = project.requiredWorkSeconds ? project.completedWorkSeconds / project.requiredWorkSeconds : 1;
+      const progress = clamp((materialProgress + workProgress) / 2, 0, 1);
+      ctx.fillStyle = '#f2e4c4';
+      ctx.fillRect(pos.x - 15, pos.y + size * .37, 30, 4);
+      ctx.fillStyle = '#9b783e';
+      ctx.fillRect(pos.x - 15, pos.y + size * .37, 30 * progress, 4);
+    }
+    for (const shelter of state.builders?.shelters ?? []) {
+      const pos = this.point(shelter);
+      this.sprite('shelter', pos.x, pos.y, plantSize * 1.25);
+      sourceLabels.push({ x: pos.x + plantSize * .4, y: pos.y - plantSize * .2,
+        halfWidth: 13, label: `${shelter.occupantIds.length}/${shelter.capacity}` });
+    }
     for (const container of state.containers ?? []) {
       const pos = this.point(container);
-      const size = animalSize * (container.kind === 'Storage' ? 1.35 : .9);
-      this.sprite(container.kind === 'Storage' ? 'storage' : 'dropped', pos.x, pos.y, size);
+      const size = animalSize * (container.kind === 'DroppedResources' ? .9 : 1.35);
+      const materialStorage = container.kind === 'MaterialStorage' || container.kind === 'Storage' && container.inventory.acceptedTypes.includes('Wood');
+      this.sprite(materialStorage ? 'materials' : container.kind === 'Storage' ? 'storage' : 'dropped', pos.x, pos.y, size);
       const label = String(container.inventory.occupied);
       const halfWidth = Math.max(9, label.length * 3.7 + 4);
       sourceLabels.push({ x: clamp(pos.x + size * .29, halfWidth, width - halfWidth),
@@ -392,7 +442,14 @@ export class WorldMap {
     for (const animal of state.animals) {
       if (animal.isAlive === false) continue;
       const pos = this.point(animal, true, now);
-      const rest = animal.behavior === 'Rest';
+      const rest = animal.behavior === 'Rest' || animal.activity === 'RestInShelter';
+      if (animal.shelterId != null) {
+        ctx.strokeStyle = '#5c9191';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.ellipse(pos.x, pos.y + animalSize * .3, animalSize * .4, 4, 0, 0, fullCircle);
+        ctx.stroke();
+      }
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(this.tracks.get(animal.id)?.angle ?? 0);
