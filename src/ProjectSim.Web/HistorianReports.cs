@@ -12,7 +12,7 @@ internal sealed class HistorianSettings
     public int RequestSpacingSeconds { get; set; } = 60;
     public int RetrySeconds { get; set; } = 300;
     public int MaxAttempts { get; set; } = 3;
-    public int MaxRequestsPerUtcDay { get; set; } = 40;
+    public int MaxRequestsPerUtcDay { get; set; } = 80;
     public int BackfillLimit { get; set; } = 4;
     public int MaxInputCharacters { get; set; } = 500_000;
     public HistorianLevel Period { get; set; } = new("period", 6, 2400)
