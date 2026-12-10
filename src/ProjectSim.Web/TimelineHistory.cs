@@ -2,6 +2,9 @@ using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
+internal sealed record DeceasedIndividual(int Id, string Species, double SimulatedSeconds, string Cause, double AgeSeconds);
+internal sealed record IndividualRegistryPage(IReadOnlyList<DeceasedIndividual> Individuals, long? NextBefore);
+
 internal sealed record HistoryCursor(Guid TimelineId, long Sequence);
 
 internal sealed record HistoryRecord(
@@ -35,18 +38,24 @@ internal sealed class TimelineHistory
     private sealed record Location(long Offset, long PreviousSequence, long PreviousTick, double PreviousSeconds);
     private sealed record Segment(Descriptor Descriptor, Location End, Location[] Index);
     private sealed record View(Segment Active, HistoryRecord[] Recent);
+    private sealed record DeathLocation(DeceasedIndividual Summary, Descriptor Descriptor, Location Previous, long Sequence);
 
     private readonly string directory;
     private readonly Guid worldId;
     private readonly Segment[] ancestors;
+    private readonly object registryGate = new();
+    private readonly Dictionary<int, DeathLocation> deathsById = [];
+    private readonly List<DeathLocation> deaths = [];
     private View view;
 
-    private TimelineHistory(string directory, Guid worldId, Segment[] ancestors, Segment active, HistoryRecord[] recent)
+    private TimelineHistory(string directory, Guid worldId, Segment[] ancestors, Segment active, HistoryRecord[] recent,
+        IEnumerable<DeathLocation>? indexedDeaths = null)
     {
         this.directory = directory;
         this.worldId = worldId;
         this.ancestors = ancestors;
         view = new(active, recent);
+        if (indexedDeaths is not null) IndexDeaths(indexedDeaths);
     }
 
     public Guid TimelineId => Volatile.Read(ref view).Active.Descriptor.TimelineId;
@@ -87,13 +96,14 @@ internal sealed class TimelineHistory
         }
 
         var recent = new Queue<HistoryRecord>(RecentCapacity);
+        var deaths = new List<DeathLocation>();
         var segments = new List<Segment>();
         var lastPosition = new Location(0, 0, 0, 0);
         var suffix = false;
         while (lineage.TryPop(out var branch))
         {
             var start = lastPosition with { Offset = 0 };
-            var scanned = ScanSegment(historyDirectory, branch.Descriptor, start, branch.LastSequence, recent);
+            var scanned = ScanSegment(historyDirectory, branch.Descriptor, start, branch.LastSequence, recent, deaths);
             segments.Add(scanned.Segment);
             lastPosition = scanned.Segment.End;
             suffix = scanned.HasSuffix;
@@ -107,13 +117,13 @@ internal sealed class TimelineHistory
             latest = CreateSegment(historyDirectory, worldId, savedCursor, lastPosition);
         else
             segments.RemoveAt(segments.Count - 1);
-        return new(historyDirectory, worldId, segments.ToArray(), latest, recent.ToArray());
+        return new(historyDirectory, worldId, segments.ToArray(), latest, recent.ToArray(), deaths);
     }
 
     public HistoryRecord Record(long sequence, long tick, double simulatedSeconds, string category, string type,
-        object payload, string? description = null) =>
+        object payload, string? description = null, JsonSerializerOptions? payloadOptions = null) =>
         new(SchemaVersion, worldId, TimelineId, sequence, tick, simulatedSeconds, DateTimeOffset.UtcNow, category, type,
-            JsonSerializer.SerializeToElement(payload, JsonOptions), description);
+            JsonSerializer.SerializeToElement(payload, payloadOptions ?? JsonOptions), description);
 
     // The host serializes writers. Readers see only the prefix published after the complete batch has flushed.
     public async Task AppendAsync(HistoryRecord[] records)
@@ -140,6 +150,7 @@ internal sealed class TimelineHistory
         }
 
         var newIndex = new List<Location>();
+        var newDeaths = new List<DeathLocation>();
         var recent = new Queue<HistoryRecord>(current.Recent);
         var end = active.End;
         await using (var stream = new FileStream(LogPath(directory, TimelineId), FileMode.Open, FileAccess.Write,
@@ -155,6 +166,7 @@ internal sealed class TimelineHistory
                     var record = records[index];
                     var bytes = JsonSerializer.SerializeToUtf8Bytes(record, JsonOptions);
                     if (bytes.Length > MaxRecordBytes) throw new InvalidDataException("History record exceeds the maximum record size.");
+                    AddDeathLocation(newDeaths, active.Descriptor, end, record);
                     await stream.WriteAsync(bytes);
                     await stream.WriteAsync(Newline);
                     end = PositionAfter(record, stream.Position);
@@ -181,7 +193,76 @@ internal sealed class TimelineHistory
             }
         }
         var indices = newIndex.Count == 0 ? active.Index : active.Index.Concat(newIndex).ToArray();
-        Volatile.Write(ref view, new(active with { End = end, Index = indices }, recent.ToArray()));
+        lock (registryGate)
+        {
+            IndexDeaths(newDeaths);
+            Volatile.Write(ref view, new(active with { End = end, Index = indices }, recent.ToArray()));
+        }
+    }
+
+    public JsonElement? ReadDeath(int id)
+    {
+        DeathLocation? location;
+        lock (registryGate) deathsById.TryGetValue(id, out location);
+        if (location is null) return null;
+        using var stream = OpenRead(LogPath(directory, location.Descriptor.TimelineId));
+        stream.Position = location.Previous.Offset;
+        return ReadRecord(location.Descriptor, new LineReader(stream, stream.Position), location.Previous).Payload;
+    }
+
+    public (long Sequence, DeceasedIndividual Summary)[] SearchDeaths(string? search, long before, int limit)
+    {
+        lock (registryGate)
+        {
+            if (int.TryParse(search, out var id))
+                return deathsById.TryGetValue(id, out var match) && match.Sequence < before
+                    ? [(match.Sequence, match.Summary)] : [];
+            var matches = new List<(long, DeceasedIndividual)>(limit);
+            var index = deaths.BinarySearch(new(default!, default!, default!, before), DeathSequenceComparer.Instance);
+            index = (index < 0 ? ~index : index) - 1;
+            for (; index >= 0 && matches.Count < limit; index--)
+            {
+                var location = deaths[index];
+                if (MatchesDeath(location.Summary, search)) matches.Add((location.Sequence, location.Summary));
+            }
+            return matches.ToArray();
+        }
+    }
+
+    public static bool MatchesDeath(DeceasedIndividual individual, string? search) =>
+        string.IsNullOrEmpty(search) || (int.TryParse(search, out var id) ? individual.Id == id :
+            individual.Species.Contains(search, StringComparison.OrdinalIgnoreCase) ||
+            individual.Cause.Contains(search, StringComparison.OrdinalIgnoreCase));
+
+    private sealed class DeathSequenceComparer : IComparer<DeathLocation>
+    {
+        public static readonly DeathSequenceComparer Instance = new();
+        public int Compare(DeathLocation? x, DeathLocation? y) => x!.Sequence.CompareTo(y!.Sequence);
+    }
+
+    private void IndexDeaths(IEnumerable<DeathLocation> locations)
+    {
+        foreach (var location in locations)
+        {
+            deaths.Add(location);
+            deathsById[location.Summary.Id] = location;
+        }
+    }
+
+    private static void AddDeathLocation(List<DeathLocation> locations, Descriptor descriptor, Location previous, HistoryRecord record)
+    {
+        if (record is not { Category: "lifecycle", Type: "Death" }) return;
+        var payload = record.Payload;
+        if (payload.ValueKind != JsonValueKind.Object || !payload.TryGetProperty("id", out var id) ||
+            id.ValueKind != JsonValueKind.Number || !id.TryGetInt32(out var individualId) || individualId <= 0 ||
+            !payload.TryGetProperty("species", out var species) || species.ValueKind != JsonValueKind.String ||
+            !payload.TryGetProperty("death", out var death) || death.ValueKind != JsonValueKind.Object ||
+            !death.TryGetProperty("cause", out var cause) || cause.ValueKind != JsonValueKind.String ||
+            !death.TryGetProperty("ageSeconds", out var age) || age.ValueKind != JsonValueKind.Number ||
+            !age.TryGetDouble(out var ageSeconds) || !double.IsFinite(ageSeconds) || ageSeconds < 0)
+            throw new InvalidDataException($"Invalid individual death at history sequence {record.Sequence}.");
+        locations.Add(new(new(individualId, species.GetString()!, record.SimulatedSeconds, cause.GetString()!, ageSeconds),
+            descriptor, previous, record.Sequence));
     }
 
     public IReadOnlyList<HistoryRecord> RecentEvents(int limit)
@@ -192,8 +273,8 @@ internal sealed class TimelineHistory
 
     public HistoryPage Query(string? category, double? from, double? to, HistoryCursor? after, int limit)
     {
-        if (category is not (null or "event" or "metric"))
-            throw new ArgumentException("History category must be event or metric.", nameof(category));
+        if (category is not (null or "event" or "metric" or "lifecycle"))
+            throw new ArgumentException("History category must be event, metric or lifecycle.", nameof(category));
         if (from is double start && (!double.IsFinite(start) || start < 0) ||
             to is double finish && (!double.IsFinite(finish) || finish < 0) || from > to)
             throw new ArgumentException("Invalid simulated time range.");
@@ -279,7 +360,7 @@ internal sealed class TimelineHistory
     }
 
     private static (Segment Segment, bool HasSuffix) ScanSegment(string directory, Descriptor descriptor,
-        Location start, long lastSequence, Queue<HistoryRecord> recent)
+        Location start, long lastSequence, Queue<HistoryRecord> recent, List<DeathLocation> deaths)
     {
         using var stream = OpenRead(LogPath(directory, descriptor.TimelineId));
         var reader = new LineReader(stream, start.Offset);
@@ -288,6 +369,7 @@ internal sealed class TimelineHistory
         while (location.PreviousSequence < lastSequence)
         {
             var record = ReadRecord(descriptor, reader, location);
+            AddDeathLocation(deaths, descriptor, location, record);
             location = PositionAfter(record, reader.Offset);
             if ((record.Sequence - descriptor.BaseSequence) % IndexStride == 0) index.Add(location);
             RememberEvent(recent, record);
@@ -355,7 +437,7 @@ internal sealed class TimelineHistory
             record.TimelineId != descriptor.TimelineId || previous.PreviousSequence == long.MaxValue ||
             record.Sequence != previous.PreviousSequence + 1 || record.Tick < previous.PreviousTick ||
             !double.IsFinite(record.SimulatedSeconds) || record.SimulatedSeconds < previous.PreviousSeconds ||
-            record.AtUtc == default || record.AtUtc.Offset != TimeSpan.Zero || record.Category is not ("event" or "metric") ||
+            record.AtUtc == default || record.AtUtc.Offset != TimeSpan.Zero || record.Category is not ("event" or "metric" or "lifecycle") ||
             string.IsNullOrWhiteSpace(record.Type) || record.Payload.ValueKind == JsonValueKind.Undefined)
             throw new InvalidDataException($"Invalid record at sequence {record.Sequence} in history timeline {descriptor.TimelineId}.");
     }

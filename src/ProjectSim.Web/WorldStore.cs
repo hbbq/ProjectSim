@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 10;
+    internal const int SaveFormatVersion = 11;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -53,8 +53,8 @@ internal sealed class WorldStore : IDisposable
         var now = DateTimeOffset.UtcNow;
         var id = Guid.NewGuid();
         var journal = TimelineHistory.Create(store.HistoryDirectory, id);
-        await journal.AppendAsync(
-        [
+        var records = new List<HistoryRecord>
+        {
             journal.Record(1, 0, 0, "event", "WorldCreated",
                 new { name = "Forever World", simulation.Config.Seed, applicationVersion = ApplicationVersion, metricsIntervalSeconds },
                 $"Forever World created with seed {simulation.Config.Seed}."),
@@ -62,8 +62,13 @@ internal sealed class WorldStore : IDisposable
                 new { entityTypes = new[] { "appleTree", "berryBush", "animal", "populationSpawner" },
                     species = simulation.Config.Species.Select(s => s.Name).ToArray() },
                 "Introduced apple trees, berry bushes, Species A, Species B, and their population spawners."),
-            journal.Record(3, 0, 0, "metric", "WorldMetrics", WorldMetrics.Sample(simulation))
-        ]);
+            journal.Record(3, 0, 0, "event", "WorldObservabilityIntroduced", WorldMetrics.Definition(simulation))
+        };
+        foreach (var lifecycle in simulation.DrainLifecycleRecords())
+            records.Add(journal.Record(records.Count + 1, lifecycle.Tick, lifecycle.SimulatedSeconds, "lifecycle", lifecycle.Type,
+                IndividualPayload.Lifecycle(lifecycle), payloadOptions: IndividualPayload.JsonOptions));
+        records.Add(journal.Record(records.Count + 1, 0, 0, "metric", "WorldMetrics", WorldMetrics.Sample(simulation)));
+        await journal.AppendAsync(records.ToArray());
         var newWorld = new WorldSave(SaveFormatVersion, id, "Forever World", now, ApplicationVersion, now,
             true, 1, journal.PublishedCursor, metricsIntervalSeconds, metricsIntervalSeconds, simulation.CaptureCheckpoint() with { History = [], Events = [] });
         await store.WriteAsync(newWorld, initial: true);
@@ -71,9 +76,11 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
-        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false, refineBehavior: false, introduceHumans: false, introduceSettlements: false);
+        ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false,
+            refineBehavior: false, introduceHumans: false, introduceSettlements: false, introduceObservability: false);
 
-    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators, bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements)
+    private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators,
+        bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements, bool introduceObservability)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -93,7 +100,8 @@ internal sealed class WorldStore : IDisposable
         }
         else
         {
-            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 : introduceHumans ? 8 : introduceSettlements ? 9 : SaveFormatVersion;
+            var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 :
+                introduceHumans ? 8 : introduceSettlements ? 9 : introduceObservability ? 10 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             if (version is >= 5 and <= 7)
@@ -116,6 +124,9 @@ internal sealed class WorldStore : IDisposable
             save.Simulation is null || !ValidMetricsInterval(save.MetricsIntervalSeconds) ||
             !double.IsFinite(save.NextMetricAt) || save.NextMetricAt < save.Simulation.SimulatedSeconds)
             throw new InvalidDataException("Invalid world metadata or history cursor.");
+        if (version == SaveFormatVersion &&
+            (save.Simulation.Observability is null || save.Simulation.Animals.Any(animal => animal.Individual is null)))
+            throw new InvalidDataException("Missing individual observability in format 11 checkpoint.");
         return save;
     }
 
@@ -129,7 +140,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false, bool introduceObservability = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -144,7 +155,11 @@ internal sealed class WorldStore : IDisposable
             throw new ArgumentException("Human introduction must be prepared as its own upgrade.");
         if (introduceSettlements && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater || refineBehavior || introduceHumans || metricsInterval is not null))
             throw new ArgumentException("Settlement introduction must be prepared as its own upgrade.");
-        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior, introduceWater, refineBehavior, introduceHumans, introduceSettlements);
+        if (introduceObservability && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater ||
+            refineBehavior || introduceHumans || introduceSettlements || metricsInterval is not null))
+            throw new ArgumentException("Observability introduction must be prepared as its own upgrade.");
+        var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior,
+            introduceWater, refineBehavior, introduceHumans, introduceSettlements, introduceObservability);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -205,6 +220,20 @@ internal sealed class WorldStore : IDisposable
         var sequence = history.PublishedCursor.Sequence;
         var tick = simulation.Clock.Tick;
         var seconds = simulation.Clock.SimulatedSeconds;
+        var addObservability = previous.Simulation.Observability is null;
+        if (addObservability)
+        {
+            var observed = simulation.CaptureCheckpoint();
+            var observedAnimals = observed.Animals.ToDictionary(animal => animal.Id, animal => animal.Individual);
+            previous = previous with
+            {
+                Simulation = previous.Simulation with
+                {
+                    Observability = observed.Observability,
+                    Animals = previous.Simulation.Animals.Select(animal => animal with { Individual = observedAnimals[animal.Id] }).ToArray()
+                }
+            };
+        }
         var records = new List<HistoryRecord>();
         if (history.TimelineId != previous.HistoryCursor.TimelineId)
             records.Add(history.Record(++sequence, tick, seconds, "event", "TimelineForked",
@@ -319,6 +348,14 @@ internal sealed class WorldStore : IDisposable
                     humans = simulation.Config.Species.Where(species => species.Human is not null)
                         .Select(species => new { species.Name, species.Human }).ToArray() },
                 "Introduced a day/night cycle derived from elapsed simulated time and configurable human daily behavior weights."));
+        }
+        if (addObservability)
+        {
+            migration ??= "Migrated to format 11. New measurements begin at the saved boundary. Existing identities, ages and origins carry forward.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "WorldObservabilityIntroduced",
+                WorldMetrics.Definition(simulation), "Introduced individual histories and simulated-time measurements."));
+            // Close existing counters and provide a zero boundary only for newly instrumented series.
+            records.Add(history.Record(++sequence, tick, seconds, "metric", "WorldMetrics", WorldMetrics.Sample(simulation)));
         }
         var nextMetricAt = previous.NextMetricAt;
         var metricsIntervalSeconds = metricsInterval ?? previous.MetricsIntervalSeconds;

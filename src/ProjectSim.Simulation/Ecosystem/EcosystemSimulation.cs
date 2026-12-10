@@ -108,12 +108,13 @@ public sealed partial class EcosystemSimulation : ISimulation
         RecordHistory();
     }
     private Position UniformPosition() => new(random.NextDouble()*Bounds.Width,random.NextDouble()*Bounds.Height);
-    private Animal AddAnimal(SpeciesDefinition species,Position position,double? satiety,AnimalOrigin origin=AnimalOrigin.Initial, int? homeSettlementId=null)
+    private Animal AddAnimal(SpeciesDefinition species,Position position,double? satiety,AnimalOrigin origin=AnimalOrigin.Initial, int? homeSettlementId=null, int? parentId=null, int? spawnerId=null)
     {
         var animal=new Animal(checked(++nextEntityId),position,species,Config.IndividualVariation,random,satiety,
             origin==AnimalOrigin.NaturalBirth?species.Hydration.OffspringInitialHydration:null) { Origin=origin };
         SetHome(animal, homeSettlementId);
         RegisterAnimal(animal);
+        StartIndividual(animal, parentId, spawnerId);
         return animal;
     }
     private void RegisterAnimal(Animal animal)
@@ -134,7 +135,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         Config.ValidateActorSettings(settings);
         var context=new EcosystemActorContext(this,actor);
-        var execution=new PlanExecutor<EcosystemActorContext>(context,()=>context.IsEligible,message=>Log($"{kind} {actor.Id}: {message}"));
+        var execution=new PlanExecutor<EcosystemActorContext>(context,()=>context.IsEligible,message=> { Log($"{kind} {actor.Id}: {message}"); RecordActorDiagnostic(actor.Id, message); });
         var agent=new DecisionAgent<WorldObservation,EcosystemActorContext>(actor.Id,execution,controller,settings,()=>context.IsEligible,
             actor is Animal animal ? decision => ApplyAnimalDecision(animal, execution, decision) : null);
         agents.Add(agent); actorById.Add(actor.Id,agent);
@@ -180,6 +181,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.ForceAbort("Actor removed");
         DropInventory(animal);
         agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animal); animalById.Remove(actorId);
+        individuals.Remove(actorId); nextDiagnosticAt.Remove(actorId);
         RemoveSpentCarcasses();
     }
     private AnimalState AnimalSnapshot(Animal a, IReadOnlyList<DetectedEntity>? detected = null)
@@ -233,7 +235,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             return "Population safety limit reached";
         }
         var species=Config.Species.Single(s=>s.Name==config.Species);
-        var animal=AddAnimal(species,SpawnPosition(spawner.Position,config.SpawnRadius),null,AnimalOrigin.Spawned,ConfiguredHome(config)?.Id);
+        var animal=AddAnimal(species,SpawnPosition(spawner.Position,config.SpawnRadius),null,AnimalOrigin.Spawned,ConfiguredHome(config)?.Id, spawnerId: spawner.Id);
         spawner.TotalSpawned++; spawned[species.Name]++;
         Log($"Spawn: {species.Name} animal {animal.Id}, spawner {spawner.Id}.");
         NotePopulationLimit();
@@ -285,13 +287,19 @@ public sealed partial class EcosystemSimulation : ISimulation
                 actor.Execution.Reconsider=false;
                 continue;
             }
+            AccumulateIndividualInterval(animal, Clock.SimulatedSeconds - Clock.TickSeconds, Clock.TickSeconds);
             animal.AdvanceMetabolism(Clock.TickSeconds);
-            if(animal.IsAlive) actor.Execution.Tick(Clock.TickSeconds);
+            if(animal.IsAlive)
+            {
+                AccumulateActivityTime(animal, actor.Execution.Current, Clock.TickSeconds);
+                actor.Execution.Tick(Clock.TickSeconds);
+            }
             if(!animal.IsAlive) HandleDeath(animal);
             else
             {
                 UpdateHomePresence(animal);
                 UpdateBehaviorAfterActivity(animal, actor.Execution);
+                SampleIndividual(animal);
                 if(animal.ReproductionEligible) parents.Add(animal);
             }
         }
@@ -306,7 +314,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             parent.PayReproduction();
             var angle=random.NextDouble()*2*Math.PI; var distance=random.NextDouble();
             var position=Bounds.Clamp(new(parent.Position.X+Math.Cos(angle)*distance,parent.Position.Y+Math.Sin(angle)*distance));
-            var offspring=AddAnimal(parent.Species,position,parent.Species.OffspringInitialSatiety,AnimalOrigin.NaturalBirth,parent.HomeSettlementId);
+            var offspring=AddAnimal(parent.Species,position,parent.Species.OffspringInitialSatiety,AnimalOrigin.NaturalBirth,parent.HomeSettlementId, parentId: parent.Id);
             births[parent.Species.Name]++;
             Log($"Birth: {parent.Species.Name} animal {offspring.Id}, parent {parent.Id}.");
             if(!parent.IsAlive) HandleDeath(parent);
@@ -320,8 +328,13 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         while(!TryStep()) await decisions.WaitForRequiredAsync(agents,Clock.SimulatedSeconds,cancellationToken).ConfigureAwait(false);
     }
-    private void HandleDeath(Animal animal)
+    private void HandleDeath(Animal animal, int? attackerId = null)
     {
+        var finalActivity = Actor(animal.Id).Execution.Current;
+        var finalIntention = animal.Behavior.Kind;
+        var finalActivityName = finalActivity?.Name;
+        var finalActivityStatus = finalActivity?.Status.ToString();
+        var finalActivityReason = finalActivity?.Reason;
         var actor=Actor(animal.Id); actor.Execution.ForceAbort($"Actor died of {animal.DeathCause}"); decisions.Cancel(actor);
         deaths[animal.Species.Name]++;
         switch (animal.DeathCause)
@@ -332,6 +345,10 @@ public sealed partial class EcosystemSimulation : ISimulation
             case DeathCause.Dehydration: dehydrationDeaths++; break;
         }
         AddCarcass(animal);
+        RecordIndividualDeath(animal, new(Clock.SimulatedSeconds, animal.AgeSeconds, animal.DeathCause!.Value,
+            animal.Position, animal.Satiety, animal.Hydration, finalIntention, finalActivityName, attackerId,
+            carcasses.LastOrDefault(carcass => carcass.AnimalId == animal.Id)?.Id, animal.HomeSettlementId, finalActivityStatus, finalActivityReason, animal.MaxSatiety,
+            animal.Species.Hydration.MaxHydration, animal.Species.HungerThreshold, animal.Species.Hydration.ThirstThreshold));
         DropInventory(animal);
         animal.Behavior = AnimalBehaviorState.None;
         deadHistory.Add(AnimalSnapshot(animal)); if(deadHistory.Count>1000) deadHistory.RemoveAt(0);

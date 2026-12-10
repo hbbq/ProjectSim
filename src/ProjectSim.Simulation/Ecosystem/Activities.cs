@@ -51,7 +51,8 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
     protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds)
     {
         if (!TryResolveDestination(context, out var destination)) return ActivityOutcome.Fail;
-        context.Animal.MoveTowards(destination, seconds, context.World.Bounds, request.Mode);
+        var traveled = context.Animal.MoveTowards(destination, seconds, context.World.Bounds, request.Mode);
+        context.World.RecordDistance(context.Animal, traveled);
         remainingDistance = context.Animal.Position.DistanceTo(destination);
         if (!context.IsEligible) { Reason = "Actor died"; return ActivityOutcome.Fail; }
         return remainingDistance <= request.Range ? ActivityOutcome.Complete : ActivityOutcome.Continue;
@@ -101,17 +102,15 @@ public sealed class AttackActivity(int preyId) : Activity<EcosystemActorContext>
     {
         var settings = (context.Actor as Animal)?.Species.Predator;
         duration = settings?.AttackRecoverySeconds;
-        if (!context.IsEligible || settings is null ||
-            context.Animal.Satiety >= context.Animal.Species.HungerThreshold ||
-            context.World.DetectablePrey(context.Animal, preyId) is not { } prey ||
-            prey.Position.DistanceTo(context.Animal.Position) > settings.AttackRange)
+        var rejection = context.World.AttackRejection(context.Actor as Animal, preyId);
+        if (rejection is not null)
         {
-            context.World.RecordInvalidatedAttack();
-            Reason = "No eligible prey in attack range or hunter is satiated";
+            context.World.RecordInvalidatedAttack(context.Actor as Animal, rejection.Value);
+            Reason = rejection.Value.ToString();
             return ActivityOutcome.Fail;
         }
-
-        Reason = context.World.TryAttack(prey, settings.AttackSuccessProbability)
+        var prey = context.World.DetectablePrey(context.Animal, preyId)!;
+        Reason = context.World.TryAttack(context.Animal, prey, settings!.AttackSuccessProbability)
             ? "Prey killed"
             : "Attack missed";
         return ActivityOutcome.Continue;
@@ -156,6 +155,7 @@ public sealed class ConsumeFoodActivity(int sourceId) : Activity<EcosystemActorC
         if(!reserved) return;
         reserved = false;
         source!.ReleaseReservation(returnFood: false);
+        context.World.RecordMeal(context.Animal, source.FoodType);
         context.Animal.Feed(source.Config.EnergyPerUnit);
         context.Animal.Hydrate(source.Config.HydrationPerUnit);
     }

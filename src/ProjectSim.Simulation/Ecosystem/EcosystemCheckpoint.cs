@@ -15,7 +15,7 @@ public sealed record EcosystemCheckpoint(
     WaterSourceCheckpoint[]? WaterSources = null, int DehydrationDeaths = 0, long CompletedDrinks = 0,
     long AttackProbabilityFailures = 0, long AttackEligibilityFailures = 0,
     InventoryContainerCheckpoint[]? Storages = null, ResourceActivityTotals? ResourceTotals = null,
-    SettlementCheckpoint[]? Settlements = null);
+    SettlementCheckpoint[]? Settlements = null, ObservabilityCheckpoint? Observability = null);
 
 public sealed record WaterSourceCheckpoint(int Id);
 public sealed record SettlementCheckpoint(int Id, int[] AssociatedEntityIds);
@@ -27,7 +27,7 @@ public sealed record AnimalCheckpoint(
     int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
     double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
     ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null,
-    int? HomeSettlementId = null, double? AwayFromHomeSince = null);
+    int? HomeSettlementId = null, double? AwayFromHomeSince = null, IndividualHistory? Individual = null);
 
 public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
 
@@ -89,7 +89,7 @@ public sealed partial class EcosystemSimulation
             sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
                 a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture(),
-                a.HomeSettlementId, a.AwayFromHomeSince)).ToArray(),
+                a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id))).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray(),
@@ -100,7 +100,8 @@ public sealed partial class EcosystemSimulation
             storages.Select(container => new InventoryContainerCheckpoint(container.Id, container.Inventory.Capture()))
                 .Concat(droppedResources.Select(container => new InventoryContainerCheckpoint(container.Id,
                     container.Inventory.Capture(), container.Position, container.Inventory.Capacity))).ToArray(), ResourceTotals,
-            settlements.Select(settlement => new SettlementCheckpoint(settlement.Id, settlement.AssociatedEntityIds.ToArray())).ToArray());
+            settlements.Select(settlement => new SettlementCheckpoint(settlement.Id, settlement.AssociatedEntityIds.ToArray())).ToArray(),
+            new(ObservabilityTotals, lifecycleRecords.Select(record => record with { Individual = DetachIndividual(record.Individual) }).ToArray()));
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -157,6 +158,7 @@ public sealed partial class EcosystemSimulation
         Require(saved.Tick >= 0 && double.IsFinite(saved.SimulatedSeconds) &&
             saved.SimulatedSeconds == saved.Tick * Clock.TickSeconds, "Tick and simulated time disagree.");
         Clock.Restore(saved.Tick);
+        RestoreObservability(saved.Observability);
         Require(saved.LastAllocatedEntityId >= 0 && saved.LastAllocatedEntityId < int.MaxValue, "Invalid last allocated identity.");
         nextEntityId = saved.LastAllocatedEntityId;
         random.State = saved.WorldRandomState;
@@ -286,6 +288,7 @@ public sealed partial class EcosystemSimulation
                 else
                     restored.Behavior = RestoreBehavior(animal, home);
                 RegisterAnimal(restored);
+                RestoreIndividual(restored, animal.Individual);
                 RestoreActor(Actor(id), actor, restored);
             }
             else

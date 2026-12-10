@@ -144,6 +144,17 @@ internal sealed class HistorianArchive
                 source.End > report.End && !HistorianPeriod.SameBoundary(source.End, report.End) ||
                 source.Start >= source.End)
                 throw new InvalidDataException("A chronicle source report reference is invalid.");
+        if (report.PreviousReport is { } previous)
+        {
+            var previousKey = FormattableString.Invariant(
+                $"{world.WorldId:N}/{world.TimelineId:N}/{previous.Level}/{previous.Start:R}/{previous.End:R}");
+            if (previous.Revision < 1 || previous.Level != report.Level ||
+                !double.IsFinite(previous.Start) || previous.Start < 0 || !double.IsFinite(previous.End) ||
+                previous.Start >= previous.End || !HistorianPeriod.SameBoundary(previous.End, report.Start) ||
+                !HistorianPeriod.SameBoundary(previous.End - previous.Start, report.End - report.Start) ||
+                previous.Id != Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(previousKey))))
+                throw new InvalidDataException("A chronicle preceding report reference is invalid.");
+        }
     }
 
     private static HistorianReport ReadFile(string path)

@@ -82,6 +82,7 @@ public sealed record EcosystemConfig
     public StorageConfig[] Storages { get; init; } = [];
     public SettlementConfig[] Settlements { get; init; } = [];
     public WorldClockConfig DayNight { get; init; } = new();
+    public IndividualDiagnosticsConfig Diagnostics { get; init; } = new();
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
     public EcosystemConfig Validate()
     {
@@ -97,6 +98,7 @@ public sealed record EcosystemConfig
         Check(Spawners is not null && Spawners.Length<=500 && Spawners.All(s=>s is not null),"At most 500 spawners are supported.");
         var bounds=new WorldBounds(Width,Height);
         Carcass?.Validate();
+        Diagnostics.Validate();
         Check(WaterSources is not null && WaterSources.Length <= 500 && WaterSources.All(source => source is not null), "At most 500 water sources are supported.");
         foreach (var source in WaterSources!) source.Validate(bounds);
         Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&

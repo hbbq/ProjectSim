@@ -53,6 +53,11 @@ async function testLab(page) {
   assert.match(await inspector.innerText(), /Plant food detection/);
   assert.match(await inspector.innerText(), /Detected entities/);
   assert.match(await page.locator('#animalStatus').innerText(), /Behavior.*Activity/s);
+  await inspector.getByRole('button', { name: 'Open individual history', exact: true }).click();
+  await until(async () => /Full lifetime measurements/.test(await page.locator('#individualBiography').innerText()), 'living biography');
+  assert.match(await page.locator('#individualBiography').innerText(), /Distance traveled/);
+  assert.match(await page.locator('#individualBiography').innerText(), /Intention durations/);
+  assert.match(await page.locator('#individualBiography').innerText(), /Activity durations/);
 
   await page.locator('#stepButton').click();
   await until(async () => (await state()).tick === 1, 'single step');
@@ -85,6 +90,14 @@ async function testLab(page) {
   assert.ok(paused.animals.every(item => item.isAlive));
   const carcass = paused.sources.find(item => item.kind === 'Carcass' && item.animalId);
   assert.ok(carcass, 'a death leaves a carcass with the original identity');
+  await page.locator('#individualSearch').fill(String(carcass.animalId));
+  await page.locator('#individualSearchForm button').click();
+  await until(async () => await page.locator('#individualSearchResults li').count() > 0, 'historical individual search');
+  await page.locator('#individualSearchResults li button').first().click();
+  await until(async () => /Death record/.test(await page.locator('#individualBiography').innerText()), 'death biography');
+  assert.match(await page.locator('#individualBiography').innerText(), /Deceased/);
+  assert.match(await page.locator('#individualBiography').innerText(), /Final satiety/);
+  assert.match(await page.locator('#individualBiography').innerText(), /Recent diagnostic history/);
   assert.equal(await select.locator(`option[value="animal:${carcass.animalId}"]`).count(), 0);
   assert.ok((await (await api.get('/api/aquarium')).json()).animals.every(item => item.id !== carcass.animalId));
   await select.selectOption('animal:' + newborn.id);

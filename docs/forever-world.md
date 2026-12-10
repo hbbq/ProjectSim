@@ -9,6 +9,34 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Individual observability
+
+The observability release uses save format 11. Prepare an independent copy of the format 10 data using the [controlled upgrade procedure](#deliberate-upgrade-and-rollback).
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.15 --World:IntroduceObservability=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+Preparation carries forward the existing identities, origins and birth times derived from saved ages. Parentage, spawn source and birth location are unavailable for pre-upgrade lives where the previous format never stored them. Each living individual starts a partial-life measurement window at the migration boundary. New individuals receive full-life coverage. Earlier deceased individuals and earlier quantities remain unavailable as biographies. The prior statistics, timeline, reports and schedule are preserved. An observability introduction event and an initial metric sample document the new definition at the cutover. The existing periodic sample deadline carries forward.
+
+The detailed viewer opens living biographies from an animal's inspector and deceased biographies from the registry or a carcass. `GET /api/individuals/{id}` returns the biography when known. `GET /api/individuals?search=Species%20A&limit=30` searches deaths by ID, species or cause. Pass the returned `nextBefore` as `before` to continue a search. The latest entries appear first. `GET /api/history?category=lifecycle` provides structured birth, spawn and death records on the visible timeline. A death includes the last physiology, intention and activity, attacker and carcass identities where applicable, home, cumulative measurements and diagnostic window.
+
+### Measurement definitions
+
+| Measurement | Definition |
+| --- | --- |
+| Observed, intention and activity seconds | Individual-seconds of simulated execution. Each elapsed interval contributes to the current intention. The running activity accumulates only when executed. The two distributions overlap. |
+| Hungry, thirsty and critical reserve seconds | Time below the configured hunger or thirst threshold, or below a diagnostic fraction of maximum satiety or hydration. Basal decline is integrated to the threshold crossing. Movement, nutrition and reproduction change reserves at their existing execution boundaries. |
+| Distance and home presence | Actual movement in meters. Home and away seconds use the position at the start of each interval with an assigned home. |
+| Food and drink | Completed resource units by food type, completed drinks and effective hydration gained from drinks after the reserve cap. Food's hydration is excluded from the drink measure. |
+| Hunting | A rejected attempt records the first failed existing validation. A valid attempt records a probability miss or a kill. The existing aggregate failure counters retain their prior meaning. |
+| Resources | Gathered, deposited and withdrawn units by type in each biography. World transfer counters group completed transfers by storage entity, direction, food type and daylight phase. |
+| Population and turnover | Per-species sampled living counts and cumulative natural births, artificial spawns and deaths. Turnover between consecutive samples is births plus spawns plus deaths, alongside the sampled net population change. Death series with both species and cause start at instrumentation. |
+| Daylight | Elapsed exposures split at dawn, day, dusk and night boundaries. Completed events and quantities belong to their completion phase. Sampled population, food stock and reserves are arithmetic summaries of instantaneous observations grouped by the sample's recorded phase. |
+
+Set `diagnostics` in the ecosystem configuration for Lab experiments. The defaults retain up to 128 entries from the last 300 simulated seconds, sample every 10 seconds, and mark critical reserves below ten percent of maximum. Entries capture position, reserves, intentions, activity starts, ends and reasons, and up to eight detected threats. Intervening activity records share the same bound, so a busy individual can retain a shorter span. Living diagnostic windows persist in the checkpoint. Deaths keep a frozen window in the timeline journal. Full deceased biographies load from disk on demand.
+
 ## Settlements and the day/night cycle
 
 The settlement release uses save format 10. Prepare the backed-up format 9 world on a separate working copy using the controlled upgrade procedure below.
@@ -254,10 +282,11 @@ Automatic restore requires a readable and compatible primary save. For diagnosis
 The `data/history/` directory holds one append-only JSON Lines file and one parent descriptor per timeline. Each metrics or event record carries `schemaVersion`, `worldId`, `timelineId`, `sequence`, `tick`, `simulatedSeconds`, `atUtc`, `category`, `type` and a structured `payload`. `description` is optional. The world snapshot holds its cursor and current aggregate state. The journal stores previous samples and significant changes separately.
 
 - **Periodic metrics.** The first sample is at creation. The initialization default is 60 simulated seconds and the current Forever World interval is 600. Set `World:MetricsIntervalSeconds` at initialization, upgrade preparation or startup to a value from 1 to 86,400 simulated seconds. The configured interval persists with the checkpoint, and a startup override records the change. The `WorldMetrics` payload contains stable metric IDs, dimensions and values. It includes `population.living`, `population.natural_births`, `population.spawned`, `population.deaths`, `food.available`, `animal.average_satiety`, `animal.average_age_seconds` and `entity.count`. Population totals include species dimensions, deaths also include cause totals, and food and entity counts use food and entity types. Satiety and age averages use living animals and omit empty groups. Since save format 3, per-species metrics include `animal.behavior.resting`, `animal.behavior.wandering`, `animal.behavior.socializing`, `animal.behavior.foraging` and `animal.activity.eating`. Eating is counted from the running consumption activity and can overlap with Forage. Older journal samples retain the metrics recorded when they were written.
-- **Significant world events.** Creation, introduction of content, species falling to zero or returning at a tick boundary, configuration, playback changes, upgrades, migrations and timeline forks use structured event types. Routine births, deaths and spawns contribute to cumulative metrics.
-- **Runtime diagnostics.** The viewer's 720 rolling chart samples, 200 recent simulation messages and 1,000 recent dead animals are bounded in memory and start fresh after a restart. High-frequency activity and decision messages stay in this category.
+- **Significant world events.** Creation, introduction of content, species falling to zero or returning at a tick boundary, configuration, playback changes, upgrades, migrations and timeline forks use structured event types.
+- **Lifecycle records.** Routine births, deaths and artificial spawns use the lifecycle category and contribute to cumulative metrics. The deceased registry follows the visible timeline.
+- **Runtime diagnostics.** The viewer's 720 rolling chart samples, 200 recent simulation messages and 1,000 recent dead-animal snapshots are bounded in memory and start fresh after a restart. Individual diagnostic windows and death biographies have their own persistence.
 
-For retrieval, `GET /api/history` returns `timelineId`, `records` and `nextCursor`. Use `category=event` or `category=metric` to select a stream, and inclusive `from` and `to` simulated seconds to restrict the range. `limit` accepts 1–1,000 and defaults to 200. Pass `after=<timelineId>:<sequence>` from the last nonempty response to continue. Keep a cursor per filter. An empty page has a null next cursor, so keep the previous one for subsequent polling. Sample queries:
+For retrieval, `GET /api/history` returns `timelineId`, `records` and `nextCursor`. Use `category=event`, `category=metric` or `category=lifecycle` to select a stream, and inclusive `from` and `to` simulated seconds to restrict the range. `limit` accepts 1–1,000 and defaults to 200. Pass `after=<timelineId>:<sequence>` from the last nonempty response to continue. Keep a cursor per filter. An empty page has a null next cursor, so keep the previous one for subsequent polling. Sample queries:
 
 ~~~text
 /api/history?category=metric&from=600&to=3600&limit=100
@@ -280,6 +309,8 @@ Open the [Chronicle](http://127.0.0.1:5272/chronicle/) from the detailed viewer.
 All levels enable metrics and events and default to Swedish with reasoning effort `none`. A report waits for its required sources. Monthly uses complete, non-overlapping weekly intervals inside the month and daily reports at the edges. Chronicle lists missing, failed, disabled and outdated dependencies. A whole required interval with no saved journal observations is recorded as unavailable and can be passed over. That gap is carried into higher reports.
 
 Each level independently aggregates its complete journal range. Counter deltas describe their observed sample boundaries. Samples at an exact end can close a counter interval. Missing dimensions, history gaps, sampling intervals and resets are disclosed in the evidence. Each selected source contributes its structured narrative when it fits. The request keeps at least an excerpt and the exact source revision within the configured input limit, or fails locally if required inputs cannot fit.
+
+Reports include population turnover, daylight summaries, configuration and instrumentation boundaries, and compact recorded death cohorts and lifecycle examples. Measurements from older periods keep their original definitions and coverage. Within a period that crosses a definition change, the evidence lists the boundary for comparison. An immediately preceding report of the same level can supply up to 6,000 characters of background when available and within the request budget. Its revision is tracked separately from required sources. Hypotheses must state their supporting evidence, plausible mechanisms and missing information.
 
 ### Credentials and configuration
 

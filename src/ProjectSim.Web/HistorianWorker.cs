@@ -356,6 +356,7 @@ internal sealed class HistorianWorker : BackgroundService
 
         var period = work.Period;
         HistorianEvidence evidence;
+        HistorianSource? previousReport;
         string input;
         try
         {
@@ -375,7 +376,7 @@ internal sealed class HistorianWorker : BackgroundService
             if (coverage.Any(item => item.State == "history_unavailable"))
                 evidence = evidence with { Limitations = [.. evidence.Limitations,
                     "Intervals marked history_unavailable have no saved journal observations. This includes gaps within required source reports."] };
-            input = BuildInput(period, saved, evidence, coverage, sources, stoppingToken);
+            input = BuildInput(period, saved, evidence, coverage, sources, stoppingToken, out previousReport);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
@@ -440,7 +441,7 @@ internal sealed class HistorianWorker : BackgroundService
         var report = new HistorianReport(period.Id, world.WorldId, world.TimelineId, level.Id, period.Start, period.End,
             evidence.AtUtcStart, evidence.AtUtcEnd, DateTimeOffset.UtcNow, result.Model, settings.Language, level.ReasoningEffort,
             level.MaxOutputTokens, level.Instructions, level.IncludeMetrics, level.IncludeEvents, level.SourceLevels,
-            result.InputTokens, result.OutputTokens, result.Narrative, evidence, sourceReferences, coverage, work.Revision);
+            result.InputTokens, result.OutputTokens, result.Narrative, evidence, sourceReferences, coverage, work.Revision, previousReport);
         lock (gate)
         {
             archive.Write(report);
@@ -454,10 +455,33 @@ internal sealed class HistorianWorker : BackgroundService
 
 
     private string BuildInput(HistorianPeriod period, HistorianBoundary saved, HistorianEvidence evidence,
-        HistorianCoverage[] coverage, HistorianReportSummary[] sources, CancellationToken token)
+        HistorianCoverage[] coverage, HistorianReportSummary[] sources, CancellationToken token,
+        out HistorianSource? previousReport)
     {
+        previousReport = null;
         var sourceIds = sources.Select(source => new { source.Id, source.Level, source.Start, source.End, source.Revision });
-        var facts = JsonSerializer.Serialize(new { world, period, persistedThrough = saved, evidence, sourceCoverage = coverage, sourceIds },
+        var wireStatistics = evidence.Statistics.Where(statistic => !IsUnchangedCompleteCounter(statistic)).ToArray();
+        var zeroCounters = evidence.Statistics.Where(IsUnchangedCompleteCounter).ToArray();
+        var omittedCounters = zeroCounters.Length;
+        var wireEvidence = new
+        {
+            evidence.AtUtcStart, evidence.AtUtcEnd, evidence.HasEvidence, evidence.Sampling,
+            statistics = wireStatistics.Select(ProjectMetric),
+            zeroCounterSeries = zeroCounters.GroupBy(statistic => statistic.Metric).Select(group => new
+                { metric = group.Key, dimensions = group.Select(statistic => statistic.Dimensions) }),
+            evidence.Events,
+            limitations = evidence.Limitations.Append($"Request projection lists {omittedCounters} fully observed zero-delta counters compactly in zeroCounterSeries. Each listed series has a start baseline, an exact-end reading, no missing samples and no resets. Their observed interval total is zero. Full factual aggregation is preserved in the archived report."),
+            evidence.StartApplicationVersion, evidence.PopulationBalances, evidence.LifecycleCounts,
+            evidence.SelectedIndividuals, evidence.DefinitionChanges,
+            daylightStatistics = evidence.DaylightStatistics?.Select(ProjectMetric), evidence.IndividualDeathAggregates,
+            metricDefinitions = new
+            {
+                counter = "Cumulative observed quantity. Delta covers its stated observed interval. Null means unavailable.",
+                simulatedTimeCounter = "Cumulative simulated individual-seconds. Deltas measure elapsed exposure weighted by living individuals.",
+                sampled = "Instantaneous measurements. Average is an arithmetic sample mean."
+            }
+        };
+        var facts = JsonSerializer.Serialize(new { world, period, persistedThrough = saved, evidence = wireEvidence, sourceCoverage = coverage, sourceIds },
             HistorianJson.Options);
         var input = new StringBuilder(facts.Length + 100);
         input.Append(facts);
@@ -488,9 +512,62 @@ internal sealed class HistorianWorker : BackgroundService
             input.AppendLine(content);
         }
         if (compacted > 0) input.AppendLine($"{compacted} source narratives were reduced to summaries or excerpts to fit the input limit.");
+        HistorianReportSummary? previous;
+        lock (gate)
+            previous = archive.Latest.Values.FirstOrDefault(report => report.Level == period.Level &&
+                HistorianPeriod.SameBoundary(report.End, period.Start) &&
+                HistorianPeriod.SameBoundary(report.End - report.Start, period.End - period.Start));
+        if (previous is not null)
+        {
+            token.ThrowIfCancellationRequested();
+            HistorianReport? report;
+            try { report = ReadReport(previous.Id, previous.Revision); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+            {
+                report = null;
+            }
+            if (report is not null)
+            {
+                var context = JsonSerializer.Serialize(new { previous.Id, previous.Level, previous.Start,
+                    previous.End, previous.Revision, report.Narrative }, HistorianJson.Options);
+                var allowanceForContext = Math.Min(6000, settings.MaxInputCharacters - input.Length - 200);
+                if (context.Length > allowanceForContext)
+                    context = JsonSerializer.Serialize(new { previous.Id, previous.Level, previous.Start,
+                        previous.End, previous.Revision, previous.Title, previous.Summary,
+                        report.Narrative.QuestionsWorthInvestigating }, HistorianJson.Options);
+                if (context.Length <= allowanceForContext)
+                {
+                    input.AppendLine("Optional preceding report of the same level. Background for follow-up only. Its observations are outside this report's factual interval.");
+                    input.AppendLine(context);
+                    previousReport = new(previous.Id, previous.Level, previous.Start, previous.End, previous.Revision);
+                }
+            }
+        }
         if (input.Length > settings.MaxInputCharacters)
             throw new InvalidDataException("Evidence exceeds the configured historian input limit.");
         return input.ToString();
+
+        bool IsUnchangedCompleteCounter(HistorianMetricSummary statistic) => statistic.Kind == "counter" &&
+            statistic.Delta == 0 && statistic.CounterResets == 0 && statistic.MissingSamples == 0 &&
+            statistic.BaselineSeconds <= period.Start && statistic.ObservedToSeconds == period.End;
+    }
+
+    private static object ProjectMetric(HistorianMetricSummary statistic)
+    {
+        if (statistic.Kind == "counter")
+            return new
+            {
+                statistic.Metric, statistic.Dimensions,
+                kind = statistic.Metric.EndsWith("_seconds", StringComparison.Ordinal) ? "simulated_time_counter" : "counter",
+                statistic.Delta, statistic.CounterResets, statistic.MissingSamples,
+                statistic.ObservedFromSeconds, statistic.ObservedToSeconds, statistic.BaselineSeconds
+            };
+        return new
+        {
+            statistic.Metric, statistic.Dimensions, statistic.Kind, statistic.SampleCount, statistic.MissingSamples,
+            statistic.Initial, statistic.Final, statistic.Minimum, statistic.Maximum, statistic.Average,
+            statistic.ObservedFromSeconds, statistic.ObservedToSeconds
+        };
     }
 
     private HistorianPeriod[] Candidates(double persisted, bool historical, int take, HistorianDependencies dependencies)

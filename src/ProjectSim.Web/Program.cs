@@ -43,7 +43,8 @@ try
                     builder.Configuration.GetValue("World:IntroduceWater", false),
                     builder.Configuration.GetValue("World:RefineBehavior", false),
                     builder.Configuration.GetValue("World:IntroduceHumans", false),
-                    builder.Configuration.GetValue("World:IntroduceSettlements", false));
+                    builder.Configuration.GetValue("World:IntroduceSettlements", false),
+                    builder.Configuration.GetValue("World:IntroduceObservability", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -80,6 +81,11 @@ try
     app.UseStaticFiles();
     app.MapGet("/api/state", (ExperimentHost simulation) => simulation.Read());
     app.MapGet("/api/aquarium", (ExperimentHost simulation) => simulation.ReadAquarium());
+    app.MapGet("/api/individuals/{id:int}", (ExperimentHost simulation, int id) =>
+        simulation.ReadIndividual(id) is { } individual ? Results.Ok(individual) :
+            Results.NotFound(new { error = "Individual records are unavailable for this identity." }));
+    app.MapGet("/api/individuals", (ExperimentHost simulation, string? search, long? before, int? limit) =>
+        simulation.SearchIndividuals(search, before, Math.Clamp(limit ?? 30, 1, 100)));
     app.MapPost("/api/control", (ControlRequest request, ExperimentHost simulation) =>
     {
         try { return Results.Ok(simulation.Control(request)); }
@@ -103,7 +109,7 @@ try
             historian.Backfill(request));
         app.MapGet("/api/history", (string? category, double? from, double? to, string? after, int? limit) =>
         {
-            if (category is not (null or "event" or "metric") ||
+            if (category is not (null or "event" or "metric" or "lifecycle") ||
                 from is double fromValue && (!double.IsFinite(fromValue) || fromValue < 0) ||
                 to is double toValue && (!double.IsFinite(toValue) || toValue < 0) ||
                 from > to || limit is < 1 or > 1000)
@@ -153,7 +159,7 @@ catch (Exception ex) when (isForever && ex is IOException or UnauthorizedAccessE
 
 public sealed record ControlRequest(string Command, double? Speed);
 
-internal sealed class ExperimentHost : IDisposable
+internal sealed partial class ExperimentHost : IDisposable
 {
     private readonly object gate = new();
     private readonly SemaphoreSlim saveGate = new(1, 1);
@@ -199,7 +205,11 @@ internal sealed class ExperimentHost : IDisposable
             initial = null;
             return next;
         });
-        if (restored is null) return;
+        if (restored is null)
+        {
+            RecordLifecycle(session.Simulation);
+            return;
+        }
         worldId = restored.Id;
         worldName = restored.Name;
         worldCreatedAtUtc = restored.CreatedAtUtc;
@@ -312,7 +322,7 @@ internal sealed class ExperimentHost : IDisposable
             {
                 case "start": session.Start(); break;
                 case "pause": session.Pause(); accumulatedSeconds = 0; break;
-                case "step": session.Step(); accumulatedSeconds = 0; break;
+                case "step": session.Step(); RecordLifecycle(session.Simulation); accumulatedSeconds = 0; break;
             }
             if (store is not null)
             {
@@ -406,6 +416,9 @@ internal sealed class ExperimentHost : IDisposable
         {
             config = next;
             session.Reset();
+            pendingDeaths.Clear();
+            labLifeSequence = 0;
+            RecordLifecycle(session.Simulation);
             accumulatedSeconds = 0;
             return Snapshot();
         }
@@ -416,7 +429,12 @@ internal sealed class ExperimentHost : IDisposable
         lock (gate)
         {
             if (stopping) return;
-            if (session.StepPending) { session.Pump(); accumulatedSeconds = 0; return; }
+            if (session.StepPending)
+            {
+                if (session.Pump()) RecordLifecycle(session.Simulation);
+                accumulatedSeconds = 0;
+                return;
+            }
             if (!session.IsRunning) { accumulatedSeconds = 0; return; }
             var tickSeconds = session.Simulation.Clock.TickSeconds;
             accumulatedSeconds = Math.Min(accumulatedSeconds + Math.Min(elapsedSeconds, .25) * session.Speed,
@@ -426,6 +444,7 @@ internal sealed class ExperimentHost : IDisposable
             {
                 if (!session.Pump()) { accumulatedSeconds = 0; break; }
                 accumulatedSeconds -= tickSeconds;
+                RecordLifecycle(session.Simulation);
                 if (timeline is not null) RecordTickHistory(session.Simulation);
             }
         }
@@ -460,7 +479,13 @@ internal sealed class ExperimentHost : IDisposable
                     session.Simulation.CaptureCheckpoint() with { History = [], Events = [] });
             }
             await timeline!.AppendAsync(historyBatch);
-            lock (gate) pendingHistory.RemoveRange(0, historyBatch.Length);
+            lock (gate)
+            {
+                pendingHistory.RemoveRange(0, historyBatch.Length);
+                foreach (var record in historyBatch)
+                    if (record is { Category: "lifecycle", Type: "Death" })
+                        pendingDeaths.Remove(record.Payload.GetProperty("id").GetInt32());
+            }
             await store.WriteAsync(snapshot);
             Volatile.Write(ref persistedHistorianBoundary, new(snapshot.Simulation.SimulatedSeconds, snapshot.SavedAtUtc));
             lock (gate)

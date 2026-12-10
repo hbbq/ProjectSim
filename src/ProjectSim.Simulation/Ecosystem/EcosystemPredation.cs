@@ -78,22 +78,37 @@ public sealed partial class EcosystemSimulation
 
 
 
-    internal bool TryAttack(Animal prey, double probability)
+    internal AttackRejectionReason? AttackRejection(Animal? hunter, int preyId)
+    {
+        if (hunter is null || !hunter.IsAlive || !IsActive(hunter)) return AttackRejectionReason.HunterUnavailable;
+        if (hunter.Species.Predator is not { } settings) return AttackRejectionReason.HunterCannotAttack;
+        if (hunter.Satiety >= hunter.Species.HungerThreshold) return AttackRejectionReason.HunterSatiated;
+        if (!animalById.TryGetValue(preyId, out var prey) || !prey.IsAlive) return AttackRejectionReason.PreyUnavailable;
+        if (!IsPrey(hunter, prey)) return AttackRejectionReason.IncompatiblePrey;
+        if (!Within(hunter.Position, prey.Position, hunter.Species.Perception.Prey)) return AttackRejectionReason.PreyUndetectable;
+        if (hunter.Position.DistanceTo(prey.Position) > settings.AttackRange) return AttackRejectionReason.PreyOutOfRange;
+        return null;
+    }
+
+    internal bool TryAttack(Animal hunter, Animal prey, double probability)
     {
         if (executionRandom.NextDouble() >= probability)
         {
+            RecordHunt(hunter, "Missed");
             attackProbabilityFailures++;
             failedAttacks++;
             return false;
         }
+        RecordHunt(hunter, "Successful");
         successfulAttacks++;
         prey.KillByPredation();
-        HandleDeath(prey);
+        HandleDeath(prey, hunter.Id);
         return true;
     }
 
-    internal void RecordInvalidatedAttack()
+    internal void RecordInvalidatedAttack(Animal? hunter, AttackRejectionReason reason)
     {
+        if (hunter is not null) RecordHunt(hunter, "Rejected." + reason);
         attackEligibilityFailures++;
         failedAttacks++;
     }

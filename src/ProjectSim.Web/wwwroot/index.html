@@ -68,6 +68,16 @@
         <select id="entitySelect" class="selection" aria-label="Select an entity"><option value="">Select an entity</option></select>
         <div id="inspector" aria-live="polite">Click an entity on the map or choose one above.</div>
       </section>
+      <section class="panel" id="individualHistory">
+        <h2>Individual histories</h2>
+        <form id="individualSearchForm" class="individual-search">
+          <label for="individualSearch">Search deceased individuals by ID or species</label>
+          <div><input id="individualSearch" type="search" maxlength="100" placeholder="ID or species"><button type="submit">Search</button></div>
+        </form>
+        <p id="individualSearchStatus" class="hint" role="status"></p>
+        <ul id="individualSearchResults" class="individual-results"></ul>
+        <div id="individualBiography" aria-live="polite"><p class="hint">Open a living individual's history from the entity inspector, or search the historical registry.</p></div>
+      </section>
       <section class="panel" id="experimentSetup" hidden>
         <h2>Experiment setup</h2>
         <label class="selector-label" for="experimentSelect">Experiment</label>

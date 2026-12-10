@@ -3,7 +3,20 @@ using System.Text.Json;
 internal sealed record HistorianEvidence(
     DateTimeOffset? AtUtcStart, DateTimeOffset? AtUtcEnd, bool HasEvidence,
     HistorianSampling Sampling, HistorianMetricSummary[] Statistics,
-    HistorianEventReference[] Events, string[] Limitations, string? StartApplicationVersion);
+    HistorianEventReference[] Events, string[] Limitations, string? StartApplicationVersion,
+    HistorianPopulationBalance[]? PopulationBalances = null,
+    HistorianLifecycleCount[]? LifecycleCounts = null, HistorianEventReference[]? SelectedIndividuals = null,
+    HistorianDefinitionChange[]? DefinitionChanges = null, HistorianMetricSummary[]? DaylightStatistics = null,
+    HistorianDeathAggregate[]? IndividualDeathAggregates = null);
+
+internal sealed record HistorianPopulationBalance(string Species, double FromSeconds, double ToSeconds,
+    decimal? InitialPopulation, decimal? FinalPopulation, decimal? NaturalBirths, decimal? ArtificialSpawns,
+    decimal? Deaths, decimal? LargestTurnover, double? TurnoverFromSeconds, double? TurnoverToSeconds);
+internal sealed record HistorianLifecycleCount(string Type, string Species, string? Cause, int Count);
+internal sealed record HistorianDefinitionChange(string Type, double SimulatedSeconds, JsonElement Payload);
+internal sealed record HistorianDeathAggregate(string Species, string? Cause, int Count, double? MinimumAgeSeconds,
+    double? MaximumAgeSeconds, double? AverageAgeSeconds, int FullLifetimeRecords, int PartialLifetimeRecords,
+    double? RecordedLifetimeObservedSeconds, double? RecordedLifetimeHungrySeconds, double? RecordedLifetimeThirstySeconds);
 
 internal sealed record HistorianSampling(
     int MetricSamples, double? FirstSampleSeconds, double? LastSampleSeconds,
@@ -14,7 +27,7 @@ internal sealed record HistorianMetricSummary(
     int SampleCount, int MissingSamples, decimal? Initial, decimal? Final,
     decimal? Minimum, decimal? Maximum, decimal? Average, decimal? Delta,
     int CounterResets, double? ObservedFromSeconds, double? ObservedToSeconds,
-    double? BaselineSeconds);
+    double? BaselineSeconds, string? Measurement = null);
 
 internal sealed record HistorianEventReference(
     string Id, string Type, double SimulatedSeconds, DateTimeOffset AtUtc,
@@ -30,7 +43,11 @@ internal static class HistorianFacts
         "human.population.natural_births", "human.population.spawned", "human.population.deaths",
         "water.drinks_completed", "hunting.attacks_succeeded", "hunting.attacks_failed",
         "hunting.attacks_failed_probability", "hunting.attacks_failed_eligibility",
-        "resources.gathered", "resources.consumed", "resources.deposited", "resources.withdrawn"
+        "resources.gathered", "resources.consumed", "resources.deposited", "resources.withdrawn",
+        "animal.observed_seconds", "animal.hungry_seconds", "animal.thirsty_seconds",
+        "animal.critical_reserve_seconds", "animal.critical_satiety_seconds", "animal.critical_hydration_seconds",
+        "food.consumed", "water.hydration_received",
+        "hunting.attacks_rejected", "storage.transferred"
     };
 
     public static HistorianEvidence Build(TimelineHistory history, double start, double end,
@@ -41,12 +58,20 @@ internal static class HistorianFacts
 
         var summaries = new Dictionary<string, MetricAccumulator>(StringComparer.Ordinal);
         var selectedEvents = new List<HistoryRecord>();
+        var selectedIndividuals = new List<HistoryRecord>();
+        var lifecycleCounts = new Dictionary<(string Type, string Species, string? Cause), int>();
+        var deathAggregates = new Dictionary<(string Species, string? Cause), DeathAccumulator>();
+        var populations = new Dictionary<string, PopulationAccumulator>(StringComparer.Ordinal);
+        var daylightSummaries = new Dictionary<string, MetricAccumulator>(StringComparer.Ordinal);
+        var phaseSamples = new Dictionary<string, int>(StringComparer.Ordinal);
+        var definitionChanges = new List<HistorianDefinitionChange>();
         var limitations = new List<string>();
         var metricSamples = 0;
         var eventCount = 0;
         var malformedMetrics = 0;
         var oversizedEvents = 0;
         var historyGaps = 0;
+        var definitionBoundaryCount = 0;
         double? firstSample = null;
         double? lastSample = null;
         double? maximumGap = null;
@@ -58,6 +83,11 @@ internal static class HistorianFacts
         var versionRecord = history.LatestAtOrBefore("event", start, "ApplicationUpgraded") ??
             history.LatestAtOrBefore("event", start, "WorldCreated");
         var startVersion = ReadVersion(versionRecord);
+        foreach (var type in new[] { "WorldObservabilityIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
+        {
+            var definitionBaseline = history.LatestAtOrBefore("event", start, type);
+            if (definitionBaseline is not null) AddDefinitionChange(definitionBaseline);
+        }
         HistoryCursor? cursor = null;
         while (true)
         {
@@ -73,12 +103,30 @@ internal static class HistorianFacts
                     firstUtc = firstUtc is null || record.AtUtc < firstUtc ? record.AtUtc : firstUtc;
                     if (record.Category == "event")
                     {
+                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced")
+                        {
+                            AddDefinitionChange(record);
+                        }
                         if (record.Type == "HistoryGap") historyGaps++;
                         if (events)
                         {
                             eventCount++;
                             SelectEvent(record, selectedEvents);
                         }
+                    }
+                    if (events && record.Category == "lifecycle")
+                    {
+                        var species = ReadString(record.Payload, "species") ?? "unknown";
+                        var cause = ReadCause(record.Payload);
+                        var key = (record.Type, species, cause);
+                        lifecycleCounts[key] = lifecycleCounts.GetValueOrDefault(key) + 1;
+                        if (record.Type == "Death")
+                        {
+                            if (!deathAggregates.TryGetValue((species, cause), out var aggregate))
+                                deathAggregates.Add((species, cause), aggregate = new());
+                            aggregate.Add(record.Payload);
+                        }
+                        SelectIndividual(record, selectedIndividuals, species, cause);
                     }
                 }
                 if (metrics && record.Category == "metric" && record.Type == "WorldMetrics")
@@ -135,10 +183,41 @@ internal static class HistorianFacts
                 record.SimulatedSeconds, record.AtUtc, record.Description, payload);
         }).ToArray();
         if (oversizedEvents > 0) limitations.Add($"{oversizedEvents} event payloads exceed the input limit. Their event identities, types, descriptions and timestamps are retained.");
+        if (lifecycleCounts.Count > 0)
+            limitations.Add("Lifecycle counts cover recorded events in this interval. Selected individual records contain at most two examples per lifecycle kind, species and cause, with 24 examples overall. Deaths take priority, with the shortest and longest recorded lifespans retained within each group. Examples contain at most six recent diagnostic entries and bounded fields. Earlier unrecorded biographies remain unavailable.");
+        if (deathAggregates.Count > 0)
+            limitations.Add("IndividualDeathAggregates summarizes individuals who died within this interval. RecordedLifetime exposure totals cover each individual's instrumented life, which can begin before this report. FullLifetimeRecords and PartialLifetimeRecords distinguish coverage. These totals describe the deceased cohort and must not be used as period-wide population exposure.");
+        if (definitionChanges.Count > 0)
+            limitations.Add("DefinitionChanges identifies recorded instrumentation, configuration and application boundaries, including the latest known boundary of each type before this period. Period-wide summaries can cross these boundaries. Compare measurements within compatible definitions, and retrieve narrower intervals for comparisons across a changed definition. Newly introduced cumulative counters begin at instrumentation, with absent earlier fields left unknown. Daylight dimensions on elapsed-time and consumption counters describe the phase when the measurement accumulated.");
+        if (definitionBoundaryCount > definitionChanges.Count)
+            limitations.Add($"Definition context is limited to 50 boundaries. {definitionBoundaryCount - definitionChanges.Count} older in-period boundaries were omitted.");
+        if (populations.Count > 0)
+            limitations.Add("Population balance uses matching observed sample boundaries. Turnover is natural births plus artificial spawns plus deaths between consecutive complete counter samples. Intervals with missing or decreasing counters have unknown turnover. Stable sampled population can coexist with turnover between samples.");
+        if (daylightSummaries.Count > 0)
+            limitations.Add("DaylightStatistics groups instantaneous samples using the recorded active world.daylight_phase indicator. Phase averages are arithmetic sample means. Phase exposure counters in Statistics measure accumulated simulated time. Historical samples without a recorded phase remain ungrouped.");
         limitations.Add("UTC timestamps identify available journal observations. Exact UTC times of simulated period boundaries are unavailable unless a record exists there. The visible timeline lineage supplies all evidence.");
-        return new(firstUtc, lastUtc, metricSamples > 0 || eventCount > 0,
+        return new(firstUtc, lastUtc, metricSamples > 0 || eventCount > 0 || lifecycleCounts.Count > 0,
             new(metricSamples, firstSample, lastSample, maximumGap, eventCount, eventCount - selectedEvents.Count),
-            statistics, eventReferences, limitations.ToArray(), startVersion);
+            statistics, eventReferences, limitations.ToArray(), startVersion,
+            populations.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value.Summarize(pair.Key)).ToArray(),
+            lifecycleCounts.OrderBy(pair => pair.Key.Species, StringComparer.Ordinal).ThenBy(pair => pair.Key.Type, StringComparer.Ordinal)
+                .ThenBy(pair => pair.Key.Cause, StringComparer.Ordinal).Select(pair => new HistorianLifecycleCount(pair.Key.Type, pair.Key.Species, pair.Key.Cause, pair.Value)).ToArray(),
+            selectedIndividuals.Select(record => new HistorianEventReference($"{record.TimelineId}:{record.Sequence}", record.Type,
+                record.SimulatedSeconds, record.AtUtc, record.Description, CompactIndividual(record.Payload))).ToArray(),
+            definitionChanges.ToArray(), daylightSummaries.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Value.Summarize(phaseSamples[pair.Value.Phase!])).ToArray(),
+            deathAggregates.OrderBy(pair => pair.Key.Species, StringComparer.Ordinal).ThenBy(pair => pair.Key.Cause, StringComparer.Ordinal)
+                .Select(pair => pair.Value.Summarize(pair.Key.Species, pair.Key.Cause)).ToArray());
+
+        void AddDefinitionChange(HistoryRecord record)
+        {
+            if (definitionChanges.Any(change => change.Type == record.Type && change.SimulatedSeconds == record.SimulatedSeconds)) return;
+            definitionBoundaryCount++;
+            if (definitionChanges.Count == 50) definitionChanges.RemoveAt(3);
+            var payload = record.Payload.GetRawText().Length <= EventPayloadLimit ? record.Payload.Clone() :
+                JsonSerializer.SerializeToElement(new { omitted = true, reason = "Retrieve this configuration boundary for complete settings." });
+            definitionChanges.Add(new(record.Type, record.SimulatedSeconds, payload));
+        }
 
         void AddMetricRecord(HistoryRecord record, bool isBaseline)
         {
@@ -148,6 +227,13 @@ internal static class HistorianFacts
                 return;
             }
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var populationPoints = new Dictionary<string, Dictionary<string, decimal>>(StringComparer.Ordinal);
+            var activePhases = record.Payload.EnumerateArray().Where(point => TryReadPoint(point, out var metric,
+                out var dimensions, out var value) && metric == "world.daylight_phase" && value == 1 && dimensions.ContainsKey("daylightPhase"))
+                .Select(point => point.GetProperty("dimensions").GetProperty("daylightPhase").GetString()!).ToArray();
+            var phase = activePhases.Length == 1 ? activePhases[0] : null;
+            if (phase is not null && !isBaseline && record.SimulatedSeconds < end)
+                phaseSamples[phase] = phaseSamples.GetValueOrDefault(phase) + 1;
             foreach (var point in record.Payload.EnumerateArray())
             {
                 if (!TryReadPoint(point, out var metric, out var dimensions, out var value))
@@ -161,6 +247,13 @@ internal static class HistorianFacts
                     malformedMetrics++;
                     continue;
                 }
+                if (metric is "population.living" or "population.natural_births" or "population.spawned" or "population.deaths" &&
+                    (dimensions.Count == 0 || dimensions.Count == 1 && dimensions.ContainsKey("species")))
+                {
+                    var species = dimensions.GetValueOrDefault("species") ?? "all species";
+                    if (!populationPoints.TryGetValue(species, out var values)) populationPoints.Add(species, values = []);
+                    values[metric] = value;
+                }
                 if (!summaries.TryGetValue(key, out var accumulator))
                 {
                     accumulator = new(metric, dimensions, Counters.Contains(metric));
@@ -168,8 +261,177 @@ internal static class HistorianFacts
                 }
                 if (isBaseline) accumulator.SetBaseline(record.SimulatedSeconds, value);
                 else accumulator.Add(record.SimulatedSeconds, value, start, end);
+                if (phase is not null && !isBaseline && record.SimulatedSeconds < end &&
+                    metric != "world.daylight_phase" && !Counters.Contains(metric) && !dimensions.ContainsKey("daylightPhase"))
+                {
+                    var phaseDimensions = new SortedDictionary<string, string>(dimensions.ToDictionary(pair => pair.Key, pair => pair.Value), StringComparer.Ordinal)
+                        { ["daylightPhase"] = phase };
+                    var phaseKey = JsonSerializer.Serialize(new { metric, dimensions = phaseDimensions });
+                    if (!daylightSummaries.TryGetValue(phaseKey, out var phaseAccumulator))
+                        daylightSummaries.Add(phaseKey, phaseAccumulator = new(metric, phaseDimensions, false));
+                    phaseAccumulator.Add(record.SimulatedSeconds, value, start, end);
+                }
+            }
+            foreach (var (species, values) in populationPoints)
+            {
+                if (!populations.TryGetValue(species, out var accumulator)) populations.Add(species, accumulator = new());
+                accumulator.Add(record.SimulatedSeconds, values);
             }
         }
+    }
+
+    private static string? ReadString(JsonElement payload, string name) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
+    private static string? ReadCause(JsonElement payload) => ReadString(payload, "cause") ??
+        (payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("death", out var death)
+            ? ReadString(death, "cause") : null);
+
+    private static void SelectIndividual(HistoryRecord record, List<HistoryRecord> selected, string species, string? cause)
+    {
+        var group = selected.Where(item => item.Type == record.Type && ReadString(item.Payload, "species") == species &&
+            ReadCause(item.Payload) == cause).ToArray();
+        if (group.Length >= 2)
+        {
+            if (record.Type != "Death") return;
+            var extremes = group.Append(record).OrderBy(Age).ToArray();
+            var middle = extremes[1];
+            if (middle == record) return;
+            selected.Remove(middle);
+        }
+        if (selected.Count >= 24)
+        {
+            if (record.Type != "Death") return;
+            var ordinary = selected.FindIndex(item => item.Type != "Death");
+            if (ordinary < 0) return;
+            selected.RemoveAt(ordinary);
+        }
+        selected.Add(record);
+
+        static double Age(HistoryRecord item) => item.Payload.TryGetProperty("death", out var death) &&
+            death.ValueKind == JsonValueKind.Object && death.TryGetProperty("ageSeconds", out var age) && age.TryGetDouble(out var value)
+                ? value : 0;
+    }
+
+    private static JsonElement CompactIndividual(JsonElement payload)
+    {
+        if (payload.ValueKind != JsonValueKind.Object) return JsonSerializer.SerializeToElement(new { unavailable = true });
+        var fields = new Dictionary<string, object?>();
+        foreach (var name in new[] { "id", "species", "position", "simulatedSeconds", "birthSimulatedSeconds",
+            "birthPosition", "origin", "parentIds", "parentageKnown", "spawnerId", "cause", "death", "lifetime" })
+            if (payload.TryGetProperty(name, out var value))
+                fields[name] = name == "lifetime" ? CompactLifetime(value) : value.GetRawText().Length <= 3000 ? value.Clone() :
+                    JsonSerializer.SerializeToElement(new { omitted = true, reason = "Retrieve this lifecycle record for complete detail." });
+        if (payload.TryGetProperty("diagnostics", out var diagnostics) && diagnostics.ValueKind == JsonValueKind.Array)
+            fields["diagnostics"] = diagnostics.EnumerateArray().TakeLast(6)
+                .Where(entry => entry.GetRawText().Length <= 600).Select(entry => entry.Clone()).ToArray();
+        var compact = JsonSerializer.SerializeToElement(fields);
+        if (compact.GetRawText().Length <= 8000) return compact;
+        fields["diagnostics"] = new { omitted = true, reason = "Retrieve this lifecycle record for recent diagnostics." };
+        return JsonSerializer.SerializeToElement(fields);
+    }
+
+    private static JsonElement CompactLifetime(JsonElement lifetime)
+    {
+        if (lifetime.ValueKind != JsonValueKind.Object || lifetime.GetRawText().Length <= 3000) return lifetime.Clone();
+        var fields = new Dictionary<string, object?> { ["compacted"] = true };
+        foreach (var field in lifetime.EnumerateObject())
+        {
+            if (field.Value.ValueKind == JsonValueKind.Array)
+            {
+                fields[field.Name + "Count"] = field.Value.GetArrayLength();
+                fields[field.Name] = field.Value.EnumerateArray().Take(16).Select(value => value.Clone()).ToArray();
+            }
+            else if (field.Value.GetRawText().Length <= 1500) fields[field.Name] = field.Value.Clone();
+        }
+        return JsonSerializer.SerializeToElement(fields);
+    }
+
+    private static double? ReadNumber(JsonElement payload, string property) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(property, out var number) &&
+        number.TryGetDouble(out var value) && double.IsFinite(value) ? value : null;
+
+    private sealed class DeathAccumulator
+    {
+        private int count;
+        private int ageCount;
+        private double ageSum;
+        private double? minimumAge;
+        private double? maximumAge;
+        private int full;
+        private int partial;
+        private double? observed;
+        private double? hungry;
+        private double? thirsty;
+
+        public void Add(JsonElement individual)
+        {
+            count++;
+            if (individual.TryGetProperty("death", out var death) && ReadNumber(death, "ageSeconds") is double age)
+            {
+                ageCount++;
+                ageSum += age;
+                minimumAge = Math.Min(minimumAge ?? age, age);
+                maximumAge = Math.Max(maximumAge ?? age, age);
+            }
+            if (!individual.TryGetProperty("lifetime", out var lifetime)) return;
+            if (lifetime.TryGetProperty("fullLifetime", out var coverage))
+            {
+                if (coverage.ValueKind == JsonValueKind.True) full++;
+                if (coverage.ValueKind == JsonValueKind.False) partial++;
+            }
+            if (ReadNumber(lifetime, "observedSeconds") is double seconds) observed = (observed ?? 0) + seconds;
+            if (ReadNumber(lifetime, "hungrySeconds") is double hunger) hungry = (hungry ?? 0) + hunger;
+            if (ReadNumber(lifetime, "thirstySeconds") is double thirst) thirsty = (thirsty ?? 0) + thirst;
+        }
+
+        public HistorianDeathAggregate Summarize(string species, string? cause) => new(species, cause, count,
+            minimumAge, maximumAge, ageCount == 0 ? null : ageSum / ageCount, full, partial, observed, hungry, thirsty);
+    }
+
+    private sealed class PopulationAccumulator
+    {
+        private sealed record Reading(double Seconds, decimal? Living, decimal? Births, decimal? Spawns, decimal? Deaths);
+        private Reading? first;
+        private Reading? previous;
+        private decimal? largestTurnover;
+        private double? turnoverFrom;
+        private double? turnoverTo;
+        private bool continuousBirths = true;
+        private bool continuousSpawns = true;
+        private bool continuousDeaths = true;
+
+        public void Add(double seconds, Dictionary<string, decimal> values)
+        {
+            if (previous?.Seconds == seconds) return;
+            var current = new Reading(seconds, Get("population.living"), Get("population.natural_births"),
+                Get("population.spawned"), Get("population.deaths"));
+            first ??= current;
+            if (previous is { } before)
+            {
+                continuousBirths &= Change(before.Births, current.Births) is not null;
+                continuousSpawns &= Change(before.Spawns, current.Spawns) is not null;
+                continuousDeaths &= Change(before.Deaths, current.Deaths) is not null;
+                var turnover = Change(before.Births, current.Births) + Change(before.Spawns, current.Spawns) + Change(before.Deaths, current.Deaths);
+                if (turnover is not null && (largestTurnover is null || turnover > largestTurnover))
+                {
+                    largestTurnover = turnover;
+                    turnoverFrom = before.Seconds;
+                    turnoverTo = seconds;
+                }
+            }
+            previous = current;
+            decimal? Get(string name) => values.TryGetValue(name, out var value) ? value : null;
+        }
+
+        public HistorianPopulationBalance Summarize(string species) => new(species, first!.Seconds, previous!.Seconds,
+            first.Living, previous.Living, continuousBirths ? Change(first.Births, previous.Births) : null,
+            continuousSpawns ? Change(first.Spawns, previous.Spawns) : null,
+            continuousDeaths ? Change(first.Deaths, previous.Deaths) : null, largestTurnover, turnoverFrom, turnoverTo);
+
+        private static decimal? Change(decimal? initial, decimal? final) =>
+            initial is not null && final >= initial ? final - initial : null;
     }
 
     private static bool TryReadPoint(JsonElement point, out string metric,
@@ -220,6 +482,7 @@ internal static class HistorianFacts
 
     private sealed class MetricAccumulator(string metric, IReadOnlyDictionary<string, string> dimensions, bool counter)
     {
+        public string? Phase => dimensions.GetValueOrDefault("daylightPhase");
         private int samples;
         private int counterReadings;
         private int resets;
@@ -280,6 +543,10 @@ internal static class HistorianFacts
             metric, dimensions, counter ? "counter" : "sampled", samples, totalSamples - samples,
             initial, final, minimum, maximum, samples == 0 ? null : sum / samples,
             counter && counterReadings >= 2 ? delta : null, resets,
-            observedFrom, observedTo, baselineSeconds);
+            observedFrom, observedTo, baselineSeconds,
+            metric.EndsWith("_seconds", StringComparison.Ordinal) && counter
+                ? "Accumulated simulated individual-seconds. Counter deltas measure elapsed exposure, weighted by living individuals, within each dimension."
+                : counter ? "Cumulative observed quantity. Use deltas over the stated observed interval."
+                : "Recorded instantaneous value. Average is an arithmetic sample mean.");
     }
 }

@@ -1,5 +1,13 @@
 # Experiment 002 · Population Dynamics
 
+## Individual observability · 2026-12-10
+
+- The solution built cleanly and 89 focused C# checks passed. Lab browser checks exercised living biographies, a disposable death and registry lookup alongside the existing map and Aquarium checks.
+- A disposable format 10 copy migrated at the same tick, with exact checkpoint comparison after excluding the newly added fields. The journal prefix matched byte for byte. After 339.9 simulated seconds, a checkpoint with nine survivors was 372 KB, up from 88 KB immediately after migration. A sampled surviving profile held 53 diagnostic entries. The early death carried four entries in its 2.6 KB journal payload. Both biographies matched exactly after a BQ restart.
+- Three pairs of 100,000-tick synchronous command-line runs used the same saved Forever configuration and seed. Median elapsed wall time rose from 2.37 s to 2.68 s, about 13%. Existing trajectories, final state and outcomes matched after normalizing the expected attack diagnostic wording and variable computation timings.
+- One migration-boundary metric sample grew from about 10.4 KB to 47.6 KB. At the existing 600-second cadence, this adds about 5.4 MB per simulated day before lifecycle records. Checkpoint diagnostic windows have fixed time and entry bounds per survivor. The journal grows with samples and lifecycle activity.
+- Forever World was upgraded to `1.0.0-forever.16` at tick 4,386,255 and resumed at 5×. All ten living identities and the timeline carried across, and all 25 existing Chronicle reports matched their stopped backup hashes. The first regular metric sample was saved at the preserved deadline of tick 4,389,638 with 451 points. The matched rollback pair and validation records are under `artifacts/forever/upgrade-observability-20261210T125950666Z/`. Paused Forever World browser checks passed, and both BQ services reported ready after resuming.
+
 ## Strict historian dependencies · 2026-12-10
 
 Release 1.0.0-forever.15 cut over at tick 3,700,415, simulated second 370,041.5. The world ID and timeline continued in format 10. Comparison against the stopped backup found an identical simulation checkpoint, an unchanged journal prefix and one ApplicationUpgraded event at sequence 1,120. The copied Chronicle archive and scheduler files matched the backup byte for byte. The one published period report remained at revision 1. The affected report count was zero. The matched backup is under artifacts/forever/upgrade-historian-dependencies-20261210T091043337Z/before/.

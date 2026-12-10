@@ -18,6 +18,9 @@ let busy = false;
 const worldMap = new WorldMap($('worldCanvas'), { drawOverlays: drawWorldOverlays });
 let draft = null;
 let networkFailed = false;
+let biographyRequest = 0;
+let registryRequest = 0;
+let registryBefore = null;
 
 const worldFields = [
   ['seed', 'Seed', -2147483648, 2147483647, true],
@@ -123,6 +126,7 @@ async function refresh() {
   state = await request('/api/state');
   if (form.dataset.generation !== String(state.generation)) {
     selected = '';
+    clearIndividualHistory();
     if (state.mode !== 'ForeverWorld') {
       presets ??= await request('/api/presets');
       draft = clone(state.config);
@@ -634,6 +638,14 @@ function renderInspector() {
     : kind === 'settlement' ? entity.name
     : `${kind === 'spawner' ? 'Spawner' : 'Animal'} ${entity.id} · ${entity.species}`;
   panel.append(title);
+  if (kind === 'animal' || kind === 'source' && entity.animalId != null) {
+    const historyButton = document.createElement('button');
+    historyButton.type = 'button';
+    historyButton.className = 'individual-link';
+    historyButton.textContent = kind === 'animal' ? 'Open individual history' : `Open history of individual ${entity.animalId}`;
+    historyButton.onclick = () => openIndividual(kind === 'animal' ? entity.id : entity.animalId, true);
+    panel.append(historyButton);
+  }
   let rows;
   if (kind === 'settlement') {
     const associated = (entity.associatedEntityIds ?? []).map(id => {
@@ -785,6 +797,238 @@ function renderInspector() {
   }
   panel.append(details);
 }
+function clearIndividualHistory() {
+  biographyRequest++;
+  registryRequest++;
+  registryBefore = null;
+  $('individualSearchResults').replaceChildren();
+  $('individualSearchStatus').textContent = '';
+  $('individualBiography').replaceChildren();
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = "Open a living individual's history from the entity inspector, or search the historical registry.";
+  $('individualBiography').append(note);
+}
+function individualLink(id) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'individual-link';
+  button.textContent = String(id);
+  button.setAttribute('aria-label', `Open history of individual ${id}`);
+  button.onclick = () => openIndividual(id);
+  return button;
+}
+function historyDetails(container, rows) {
+  const details = document.createElement('div');
+  details.className = 'details';
+  for (const [label, value] of rows) {
+    const name = document.createElement('span');
+    name.textContent = label;
+    const content = document.createElement('strong');
+    if (value instanceof Node) content.append(value);
+    else content.textContent = value == null ? 'Unavailable' : String(value);
+    details.append(name, content);
+  }
+  container.append(details);
+}
+function individualReferences(ids, emptyText) {
+  const references = document.createElement('span');
+  references.className = 'individual-references';
+  for (const id of ids ?? []) references.append(individualLink(id));
+  if (!references.childNodes.length) references.textContent = emptyText;
+  return references;
+}
+function historySection(container, title, open = false) {
+  const details = document.createElement('details');
+  details.open = open;
+  const summary = document.createElement('summary');
+  summary.textContent = title;
+  details.append(summary);
+  container.append(details);
+  return details;
+}
+function duration(value) {
+  if (value == null) return 'Unavailable';
+  if (value < 60) return `${format(value)} s`;
+  if (value < 3600) return `${format(value / 60)} min`;
+  if (value < 86400) return `${format(value / 3600)} h`;
+  return `${format(value / 86400, 2)} d`;
+}
+function distribution(container, title, values, observedSeconds) {
+  const section = historySection(container, title);
+  const list = document.createElement('div');
+  list.className = 'individual-distribution';
+  for (const [name, seconds] of Object.entries(values ?? {}).sort((left, right) => right[1] - left[1])) {
+    const row = document.createElement('div');
+    const label = document.createElement('span');
+    label.textContent = name;
+    const value = document.createElement('strong');
+    value.textContent = `${duration(seconds)} · ${format(observedSeconds > 0 ? seconds / observedSeconds * 100 : 0)}%`;
+    const bar = document.createElement('progress');
+    bar.max = Math.max(1, observedSeconds);
+    bar.value = seconds;
+    bar.setAttribute('aria-label', `${name}, ${duration(seconds)}`);
+    row.append(label, value, bar);
+    list.append(row);
+  }
+  if (!list.childNodes.length) list.textContent = 'No elapsed time recorded.';
+  section.append(list);
+}
+function resourceTotals(values) {
+  return Object.entries(values ?? {}).map(([type, count]) => `${type} ${format(count, 0)}`).join(', ') || '0 units';
+}
+function renderBiography(individual) {
+  const panel = $('individualBiography');
+  panel.replaceChildren();
+  const heading = document.createElement('div');
+  heading.className = 'biography-actions';
+  const title = document.createElement('h3');
+  title.textContent = `${individual.species} · ${individual.id}`;
+  const refresh = document.createElement('button');
+  refresh.type = 'button';
+  refresh.textContent = 'Refresh';
+  refresh.onclick = () => openIndividual(individual.id);
+  heading.append(title, refresh);
+  panel.append(heading);
+  const death = individual.death;
+  const lifetime = individual.lifetime;
+  const age = death?.ageSeconds ?? individual.ageSeconds;
+  const birthPosition = individual.birthPosition;
+  historyDetails(panel, [
+    ['Status', death ? 'Deceased' : 'Living'],
+    ['Birth origin', { Initial: 'Initial population', NaturalBirth: 'Natural birth', Spawned: 'Artificial spawn' }[individual.origin] ?? individual.origin ?? 'Unavailable'],
+    ['Born / spawned at', individual.birthSimulatedSeconds == null ? null : `${format(individual.birthSimulatedSeconds)} sim s`],
+    ...(birthPosition ? [['Birth position', `${format(birthPosition.x)}, ${format(birthPosition.y)} m`]] : []),
+    [death ? 'Lifespan' : 'Age', duration(age)],
+    ['Parents', individualReferences(individual.parentIds, lifetime?.fullLifetime ? 'None recorded' : 'Unavailable before instrumentation')],
+    ...(individual.spawnerId == null ? [] : [['Spawner ID', individual.spawnerId]]),
+    ['Natural offspring', individualReferences(lifetime?.offspringIds, lifetime?.fullLifetime ? 'None' : 'None recorded since instrumentation')],
+    ['Home settlement', death?.homeSettlementId ?? individual.homeSettlementId ?? 'None recorded']
+  ]);
+  const coverage = document.createElement('p');
+  coverage.className = 'hint';
+  coverage.textContent = lifetime
+    ? `${lifetime.fullLifetime ? 'Full lifetime measurements' : 'Measurements since instrumentation'} from ${format(lifetime.instrumentedSinceSeconds)} sim s. Observed ${duration(lifetime.observedSeconds)}. ${lifetime.fullLifetime ? '' : 'Earlier quantities and family references may be unavailable.'} Intention and activity durations can overlap.`
+    : 'Lifetime measurements unavailable.';
+  panel.append(coverage);
+  if (lifetime) {
+    historyDetails(panel, [
+      ['Distance traveled', `${format(lifetime.distanceTraveled)} m`],
+      ['Time hungry', duration(lifetime.hungrySeconds)],
+      ['Time thirsty', duration(lifetime.thirstySeconds)],
+      ['Critical satiety', duration(lifetime.criticalSatietySeconds)],
+      ['Critical hydration', duration(lifetime.criticalHydrationSeconds)],
+      ['Food consumed', resourceTotals(lifetime.foodConsumed)],
+      ['Completed drinks', lifetime.completedDrinks],
+      ['Hydration received', format(lifetime.hydrationReceived)],
+      ...(death?.homeSettlementId != null || individual.homeSettlementId != null
+        ? [['At home / away', `${duration(lifetime.homeSeconds)} / ${duration(lifetime.awaySeconds)}`]] : [])
+    ]);
+    distribution(panel, 'Intention durations', lifetime.intentionSeconds, lifetime.observedSeconds);
+    distribution(panel, 'Activity durations', lifetime.activitySeconds, lifetime.observedSeconds);
+    const handling = historySection(panel, 'Resource handling and hunting');
+    historyDetails(handling, [
+      ['Gathered', resourceTotals(lifetime.gathered)],
+      ['Deposited', resourceTotals(lifetime.deposited)],
+      ['Withdrawn', resourceTotals(lifetime.withdrawn)],
+      ...Object.entries(lifetime.huntingOutcomes ?? {}).map(([outcome, count]) => [`Hunt · ${outcome}`, count])
+    ]);
+  }
+  if (death) {
+    const section = historySection(panel, 'Death record', true);
+    historyDetails(section, [
+      ['Died at', `${format(death.simulatedSeconds)} sim s`],
+      ['Cause', death.cause],
+      ['Position', death.position ? `${format(death.position.x)}, ${format(death.position.y)} m` : null],
+      ['Final satiety', `${format(death.satiety)}${death.maxSatiety == null ? '' : ` of ${format(death.maxSatiety)}`}`],
+      ['Final hydration', `${format(death.hydration)}${death.maxHydration == null ? '' : ` of ${format(death.maxHydration)}`}`],
+      ['Final intention', death.intention ?? 'None'],
+      ['Final activity', [death.activity, death.activityStatus, death.activityReason].filter(Boolean).join(' · ') || 'None'],
+      ...(death.attackerId == null ? [] : [['Attacker', individualReferences([death.attackerId], '')]]),
+      ...(death.carcassId == null ? [] : [['Carcass ID', death.carcassId]])
+    ]);
+  }
+  const diagnostics = individual.diagnostics ?? [];
+  const section = historySection(panel, `Recent diagnostic history (${diagnostics.length})`);
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = diagnostics.length ? 'Simulated times, newest first. Samples and transitions cover the retained diagnostic window.' : 'No diagnostic history available.';
+  section.append(note);
+  const list = document.createElement('ol');
+  list.className = 'events individual-diagnostics';
+  for (const entry of [...diagnostics].reverse()) {
+    const item = document.createElement('li');
+    const time = document.createElement('time');
+    time.textContent = `${format(entry.simulatedSeconds)} s`;
+    const description = document.createElement('span');
+    const position = entry.position ? `(${format(entry.position.x)}, ${format(entry.position.y)})` : '';
+    const hunger = entry.criticalSatiety ? ' · critical satiety' : entry.hungry ? ' · hungry' : '';
+    const thirst = entry.criticalHydration ? ' · critical hydration' : entry.thirsty ? ' · thirsty' : '';
+    description.textContent = `${entry.kind ?? 'Sample'} ${position} · satiety ${format(entry.satiety)}, hydration ${format(entry.hydration)} · ${entry.intention ?? 'None'} / ${entry.activity ?? 'None'}${hunger}${thirst}${entry.reason ? ` · ${entry.reason}` : ''}`;
+    item.append(time, description);
+    if (entry.threatIds?.length) {
+      const threats = document.createElement('div');
+      threats.append(document.createTextNode('Perceived threats '), individualReferences(entry.threatIds, ''));
+      item.append(threats);
+    }
+    list.append(item);
+  }
+  section.append(list);
+}
+async function openIndividual(id, scroll = false) {
+  const requestId = ++biographyRequest;
+  const panel = $('individualBiography');
+  panel.textContent = `Loading individual ${id}…`;
+  if (scroll) $('individualHistory').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  try {
+    const individual = await request(`/api/individuals/${encodeURIComponent(id)}`);
+    if (requestId === biographyRequest) renderBiography(individual);
+  } catch (error) {
+    if (requestId === biographyRequest) panel.textContent = `Individual ${id} · ${error.message}`;
+  }
+}
+async function searchIndividuals(append = false) {
+  const requestId = ++registryRequest;
+  const status = $('individualSearchStatus');
+  status.textContent = 'Searching historical registry…';
+  const query = new URLSearchParams({ search: $('individualSearch').value.trim(), limit: '30' });
+  if (append && registryBefore != null) query.set('before', registryBefore);
+  try {
+    const result = await request(`/api/individuals?${query}`);
+    if (requestId !== registryRequest) return;
+    const list = $('individualSearchResults');
+    list.querySelector('[data-more]')?.remove();
+    if (!append) list.replaceChildren();
+    for (const individual of result.individuals) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `${individual.species} · ${individual.id} · ${individual.cause ?? 'Deceased'} · ${format(individual.simulatedSeconds)} sim s`;
+      button.onclick = () => openIndividual(individual.id);
+      item.append(button);
+      list.append(item);
+    }
+    registryBefore = result.nextBefore;
+    if (registryBefore != null) {
+      const item = document.createElement('li');
+      item.dataset.more = 'true';
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.textContent = 'Load more';
+      more.onclick = () => searchIndividuals(true);
+      item.append(more);
+      list.append(item);
+    }
+    const count = list.querySelectorAll('li:not([data-more])').length;
+    status.textContent = count ? `${count} recorded individuals shown${registryBefore != null ? ' · more available' : ''}.` : 'No matching historical records. Earlier unrecorded lives are unavailable.';
+  } catch (error) {
+    if (requestId === registryRequest) status.textContent = error.message;
+  }
+}
+$('individualSearchForm').onsubmit = event => {
+  event.preventDefault();
+  searchIndividuals();
+};
 function surface(canvas) {
   const rect = canvas.getBoundingClientRect();
   const ratio = window.devicePixelRatio || 1;

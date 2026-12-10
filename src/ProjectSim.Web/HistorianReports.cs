@@ -106,7 +106,8 @@ internal sealed record HistorianReport(
     DateTimeOffset? AtUtcStart, DateTimeOffset? AtUtcEnd, DateTimeOffset GeneratedAtUtc, string Model,
     string Language, string? ReasoningEffort, int MaxOutputTokens, string Instructions, bool IncludeMetrics,
     bool IncludeEvents, string[] SourceLevels, int? InputTokens, int? OutputTokens, HistorianNarrative Narrative,
-    HistorianEvidence Evidence, HistorianSource[] Sources, HistorianCoverage[] Coverage, int Revision = 1);
+    HistorianEvidence Evidence, HistorianSource[] Sources, HistorianCoverage[] Coverage, int Revision = 1,
+    HistorianSource? PreviousReport = null);
 
 internal sealed record HistorianReportSummary(
     string Id, string Level, double Start, double End, DateTimeOffset? AtUtcStart, DateTimeOffset? AtUtcEnd,

@@ -91,7 +91,9 @@ public sealed class DrinkActivity(int sourceId) : Activity<EcosystemActorContext
 
     protected override void OnComplete(EcosystemActorContext context)
     {
+        var before = context.Animal.Hydration;
         context.Animal.Hydrate(source!.Config.HydrationPerDrink);
+        context.World.RecordIndividualDrink(context.Animal, context.Animal.Hydration - before);
         context.World.RecordDrink();
     }
 }

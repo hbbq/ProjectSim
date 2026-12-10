@@ -55,6 +55,7 @@ public sealed class GatherActivity(int sourceId) : Activity<EcosystemActorContex
     {
         Release(context.Animal.Inventory!, completed: true);
         context.World.RecordGather();
+        context.World.RecordIndividualGather(context.Animal, source!.FoodType);
     }
 
     protected override void OnAbort(EcosystemActorContext context) => Release(context.Animal.Inventory!, completed: false);
@@ -107,6 +108,7 @@ public sealed class ConsumeFromInventoryActivity(FoodType foodType) : Activity<E
     {
         HasReservation = false;
         context.Animal.Inventory!.ReleaseSlot(foodType, fill: false);
+        context.World.RecordMeal(context.Animal, foodType);
         context.Animal.Feed(food!.EnergyPerUnit);
         context.Animal.Hydrate(food.HydrationPerUnit);
         context.World.RecordInventoryMeal();
@@ -149,6 +151,7 @@ internal sealed class TransferActivity(int targetId, FoodType foodType, int quan
         }
 
         context.World.RecordTransfer(deposit, quantity);
+        context.World.RecordIndividualTransfer(actor, targetId, foodType, deposit, quantity);
         return ActivityOutcome.Complete;
     }
 

@@ -128,6 +128,55 @@ internal static class HistorianTests
         Equal(2d, births.ObservedFromSeconds);
         Equal(3m, births.Delta);
         Check(partial.Limitations.Any(item => item.Contains("baseline", StringComparison.OrdinalIgnoreCase)));
+
+        using var observed = new Fixture();
+        var observedJournal = observed.History;
+        await observedJournal.AppendAsync([
+            Population(1, 0, 0, 0, 0, 0, 0),
+            Population(2, 5, 1, 2, 3, 100, 40),
+            observedJournal.Record(3, 6, 6, "lifecycle", "Death", new
+            {
+                id = 42, species = "A", cause = "Dehydration", lifetime = new { observedSeconds = 6 },
+                death = new { cause = "Dehydration", ageSeconds = 6 },
+                diagnostics = Enumerable.Range(0, 10).Select(index => new { simulatedSeconds = index }).ToArray()
+            }),
+            observedJournal.Record(4, 7, 7, "event", "WorldObservabilityIntroduced", new { metricDefinitionVersion = 1 }),
+            Population(5, 10, 1, 3, 4, 200, 50)
+        ]);
+        var instrumented = HistorianFacts.Build(observedJournal, 0, 10, true, true);
+        var balance = instrumented.PopulationBalances!.Single();
+        Equal(10m, balance.InitialPopulation);
+        Equal(10m, balance.FinalPopulation);
+        Equal(1m, balance.NaturalBirths);
+        Equal(3m, balance.ArtificialSpawns);
+        Equal(4m, balance.Deaths);
+        Equal(6m, balance.LargestTurnover);
+        Equal(0d, balance.TurnoverFromSeconds);
+        Equal(5d, balance.TurnoverToSeconds);
+        Equal(1, instrumented.LifecycleCounts!.Single().Count);
+        Equal(6, instrumented.SelectedIndividuals!.Single().Payload.GetProperty("diagnostics").GetArrayLength());
+        Equal(1, instrumented.DefinitionChanges!.Length);
+        var hungry = instrumented.Statistics.Single(stat => stat.Metric == "animal.hungry_seconds");
+        Equal("counter", hungry.Kind);
+        Equal(50m, hungry.Delta);
+        Check(hungry.Measurement!.Contains("simulated individual-seconds", StringComparison.Ordinal));
+        var daylightPopulation = instrumented.DaylightStatistics!.Single(stat => stat.Metric == "population.living");
+        Equal("Day", daylightPopulation.Dimensions["daylightPhase"]);
+        Equal(10m, daylightPopulation.Average);
+        Equal(2, daylightPopulation.SampleCount);
+        var lifecycleOnly = HistorianFacts.Build(observedJournal, 6, 7, false, true);
+        Check(lifecycleOnly.HasEvidence);
+        Equal(1, lifecycleOnly.SelectedIndividuals!.Length);
+
+        HistoryRecord Population(long sequence, double seconds, decimal naturalBirths, decimal artificialSpawns,
+            decimal deaths, decimal observedSeconds, decimal hungrySeconds) => Metric(observedJournal, sequence, seconds,
+            Point("population.living", 10, ("species", "A")),
+            Point("population.natural_births", naturalBirths, ("species", "A")),
+            Point("population.spawned", artificialSpawns, ("species", "A")),
+            Point("population.deaths", deaths, ("species", "A")),
+            Point("world.daylight_phase", 1, ("daylightPhase", "Day")),
+            Point("animal.observed_seconds", observedSeconds, ("species", "A"), ("daylightPhase", "Day")),
+            Point("animal.hungry_seconds", hungrySeconds, ("species", "A"), ("daylightPhase", "Day")));
     }
 
     public static async Task TimelineIsolation()
@@ -286,7 +335,23 @@ internal static class HistorianTests
         Equal(4, daily.Sources.Length);
         Check(daily.Sources.All(source => source.Level == "period" && source.Revision == 1));
         Equal(4, daily.Evidence.Sampling.MetricSamples);
+        Equal(0m, daily.Evidence.Statistics.Single(stat => stat.Metric == "resources.withdrawn").Delta);
+        var wireEvidence = JsonDocument.Parse(calls[^1].Input.Split('\n')[0]).RootElement.GetProperty("evidence");
+        Check(wireEvidence.GetProperty("statistics").EnumerateArray().All(stat => stat.GetProperty("metric").GetString() != "resources.withdrawn"));
+        Check(wireEvidence.GetProperty("zeroCounterSeries").EnumerateArray().Any(stat => stat.GetProperty("metric").GetString() == "resources.withdrawn"));
+        var consumption = wireEvidence.GetProperty("statistics").EnumerateArray().Single(stat => stat.GetProperty("metric").GetString() == "food.consumed");
+        Equal(4m, consumption.GetProperty("delta").GetDecimal());
+        Check(!consumption.TryGetProperty("average", out _));
+        Check(!consumption.TryGetProperty("initial", out _));
         Check(calls[^1].Input.Contains("En stilla period", StringComparison.Ordinal));
+        var secondPeriod = worker.ReadReport(worker.Reports("period", null, 10).Single(report => report.Start == 21600).Id)!;
+        Equal(0, secondPeriod.Sources.Length);
+        Equal(0d, secondPeriod.PreviousReport!.Start);
+        Equal(1, secondPeriod.PreviousReport.Revision);
+        Check(calls.Single(call => call.Level == "period" && call.Start == 21600).Input
+            .Contains("Optional preceding report of the same level", StringComparison.Ordinal));
+        Check(!calls.Single(call => call.Level == "period" && call.Start == 0).Input
+            .Contains("Optional preceding report of the same level", StringComparison.Ordinal));
         var preview = worker.Backfill(new(4, true));
         Equal(200, ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)preview).StatusCode);
         await worker.StopAsync(CancellationToken.None);
@@ -471,7 +536,8 @@ internal static class HistorianTests
     private static HistoryRecord Metric(TimelineHistory journal, long sequence, double seconds, params object[] points) =>
         journal.Record(sequence, (long)seconds, seconds, "metric", "WorldMetrics", points);
 
-    private static object Point(string metric, decimal value) => new { metric, dimensions = new Dictionary<string, string>(), value };
+    private static object Point(string metric, decimal value, params (string Name, string Value)[] dimensions) =>
+        new { metric, dimensions = dimensions.ToDictionary(pair => pair.Name, pair => pair.Value), value };
 
     private static async Task Until(Func<bool> condition, int milliseconds = 6000)
     {
@@ -525,11 +591,11 @@ internal static class HistorianTests
             HistorianFacts.Build(History, period.Start, period.End, true, true), [], []);
 
         public Task SampleDay() => History.AppendAsync([
-            Metric(History, 1, 0, Point("population.living", 3)),
-            Metric(History, 2, 21600, Point("population.living", 4)),
-            Metric(History, 3, 43200, Point("population.living", 5)),
-            Metric(History, 4, 64800, Point("population.living", 6)),
-            Metric(History, 5, 86400, Point("population.living", 7))
+            Metric(History, 1, 0, Point("population.living", 3), Point("resources.withdrawn", 0), Point("food.consumed", 0)),
+            Metric(History, 2, 21600, Point("population.living", 4), Point("resources.withdrawn", 0), Point("food.consumed", 1)),
+            Metric(History, 3, 43200, Point("population.living", 5), Point("resources.withdrawn", 0), Point("food.consumed", 2)),
+            Metric(History, 4, 64800, Point("population.living", 6), Point("resources.withdrawn", 0), Point("food.consumed", 3)),
+            Metric(History, 5, 86400, Point("population.living", 7), Point("resources.withdrawn", 0), Point("food.consumed", 4))
         ]);
 
         public void Dispose()

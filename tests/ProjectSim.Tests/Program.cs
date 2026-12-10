@@ -5,6 +5,11 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Individual registry persists deaths and follows the active journal lineage", IndividualRegistryTests.JournalIndex),
+    ("Individual statistics accumulate simulated durations and survive migration and restore", ObservabilityTests.SimulatedDurationsAndRestore),
+    ("Lifecycle records preserve identities and bounded diagnostics through death", ObservabilityTests.LifecycleAndBoundedDiagnostics),
+    ("Individual consumption, transfers and daylight totals retain their dimensions", ObservabilityTests.ConsumptionTransfersAndDaylight),
+    ("Attack diagnostics preserve rejection reasons and attacker identity", ObservabilityTests.AttackReasonsAndDeathIdentity),
     ("Historian aligns periods to simulated time and isolates stable timeline identities", HistorianTests.PeriodBoundaries),
     ("Historian dependencies cover daily, weekly and monthly boundaries exactly", HistorianTests.MonthlyCoverage),
     ("Historian generates dependencies before their parent and rejects manual bypass", HistorianTests.DependencyOrdering),

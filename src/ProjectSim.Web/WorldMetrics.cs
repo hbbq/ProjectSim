@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
+using ProjectSim.Domain;
 using ProjectSim.Ecosystem;
 
 internal sealed record WorldMetricObservation(string Metric, IReadOnlyDictionary<string, string> Dimensions, decimal Value);
@@ -6,6 +8,17 @@ internal sealed record WorldMetricObservation(string Metric, IReadOnlyDictionary
 internal static class WorldMetrics
 {
     private static readonly IReadOnlyDictionary<string, string> NoDimensions = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>());
+
+    internal static object Definition(EcosystemSimulation world) => new
+    {
+        metricDefinitionVersion = 1,
+        instrumentedSince = world.ObservabilityTotals.InstrumentedSinceSeconds,
+        world.Config.Diagnostics,
+        world.Config.DayNight,
+        elapsed = "Individual-seconds accumulated during execution, separated by simulated daylight phase.",
+        counters = "Cumulative instrumented events or quantities. Hydration is the effective gain from completed drinks.",
+        sampled = "Population, resource availability and physiological averages are instantaneous observations."
+    };
 
     internal static WorldMetricObservation[] Sample(EcosystemSimulation world)
     {
@@ -105,11 +118,79 @@ internal static class WorldMetrics
         foreach (var kind in Enum.GetValues<InventoryContainerKind>())
             Add("entity.count", containers.Count(container => container.Kind == kind), Dimension("entityType", kind.ToString()));
 
+        AddObservability(world, points);
         return points.ToArray();
 
         void Add(string metric, decimal value, IReadOnlyDictionary<string, string>? dimensions = null) =>
             points.Add(new(metric, dimensions ?? NoDimensions, value));
     }
+
+    private static void AddObservability(EcosystemSimulation world, List<WorldMetricObservation> points)
+    {
+        var observed = world.ObservabilityTotals;
+        var speciesPhases = observed.Species.ToDictionary(row => (row.Species, row.Phase));
+        var phases = Enum.GetValues<DaylightPhase>();
+        var causes = Enum.GetValues<DeathCause>();
+        var foodTypes = Enum.GetValues<FoodType>();
+        Add("world.daylight_phase", 1, ("daylightPhase", world.WorldTime.Phase.ToString()));
+
+        foreach (var species in world.Config.Species)
+        {
+            foreach (var cause in causes)
+                Add("population.deaths", observed.Species.Where(row => row.Species == species.Name)
+                    .Sum(row => row.Deaths.GetValueOrDefault(cause)), ("species", species.Name), ("cause", cause.ToString()));
+
+            foreach (var phase in phases)
+            {
+                var totals = speciesPhases.GetValueOrDefault((species.Name, phase));
+                var dimensions = Dimensions(("species", species.Name), ("daylightPhase", phase.ToString()));
+                points.Add(new("animal.observed_seconds", dimensions, (decimal)(totals?.ObservedSeconds ?? 0)));
+                points.Add(new("animal.hungry_seconds", dimensions, (decimal)(totals?.HungrySeconds ?? 0)));
+                points.Add(new("animal.thirsty_seconds", dimensions, (decimal)(totals?.ThirstySeconds ?? 0)));
+                points.Add(new("animal.critical_satiety_seconds", dimensions, (decimal)(totals?.CriticalSatietySeconds ?? 0)));
+                points.Add(new("animal.critical_hydration_seconds", dimensions, (decimal)(totals?.CriticalHydrationSeconds ?? 0)));
+                points.Add(new("population.natural_births", dimensions, totals?.NaturalBirths ?? 0));
+                points.Add(new("population.spawned", dimensions, totals?.ArtificialSpawns ?? 0));
+                points.Add(new("population.deaths", dimensions, totals?.Deaths.Values.Sum() ?? 0));
+                points.Add(new("water.drinks_completed", dimensions, totals?.CompletedDrinks ?? 0));
+                points.Add(new("water.hydration_received", dimensions, (decimal)(totals?.HydrationReceived ?? 0)));
+                foreach (var foodType in species.CompatibleFoodTypes)
+                    Add("food.consumed", totals?.FoodConsumed.GetValueOrDefault(foodType) ?? 0,
+                        ("species", species.Name), ("daylightPhase", phase.ToString()), ("foodType", foodType.ToString()));
+                foreach (var cause in causes)
+                    Add("population.deaths", totals?.Deaths.GetValueOrDefault(cause) ?? 0,
+                        ("species", species.Name), ("daylightPhase", phase.ToString()), ("cause", cause.ToString()));
+                if (species.Predator is null && totals?.HuntingOutcomes.Count is not > 0) continue;
+                points.Add(new("hunting.attacks_succeeded", dimensions, totals?.HuntingOutcomes.GetValueOrDefault("Successful") ?? 0));
+                points.Add(new("hunting.attacks_failed_probability", dimensions, totals?.HuntingOutcomes.GetValueOrDefault("Missed") ?? 0));
+                foreach (var reason in Enum.GetNames<AttackRejectionReason>())
+                    Add("hunting.attacks_rejected", totals?.HuntingOutcomes.GetValueOrDefault("Rejected." + reason) ?? 0,
+                        ("species", species.Name), ("daylightPhase", phase.ToString()), ("reason", reason));
+            }
+        }
+
+        foreach (var storage in world.ObserveContainers().Where(container => container.Kind == InventoryContainerKind.Storage))
+        {
+            var storageId = storage.Id.ToString(CultureInfo.InvariantCulture);
+            foreach (var phase in phases)
+            foreach (var food in foodTypes)
+            {
+                var matching = observed.Transfers.Where(row => row.StorageEntityId == storage.Id && row.FoodType == food &&
+                    row.Phase == phase).ToArray();
+                AddTransfer("Deposit", matching.Sum(row => row.Deposited));
+                AddTransfer("Withdraw", matching.Sum(row => row.Withdrawn));
+                void AddTransfer(string direction, long quantity) => Add("storage.transferred", quantity,
+                    ("storageId", storageId), ("daylightPhase", phase.ToString()),
+                    ("direction", direction), ("foodType", food.ToString()));
+            }
+        }
+
+        void Add(string metric, decimal value, params (string Name, string Value)[] dimensions) =>
+            points.Add(new(metric, Dimensions(dimensions), value));
+    }
+
+    private static IReadOnlyDictionary<string, string> Dimensions(params (string Name, string Value)[] dimensions) =>
+        dimensions.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal);
 
     internal static IReadOnlyDictionary<string, int> LivingPopulations(EcosystemSimulation world)
     {

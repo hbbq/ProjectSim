@@ -16,6 +16,12 @@ Both viewers share original local sprites and client-side position interpolation
 
 The [Chronicle](http://127.0.0.1:5272/chronicle/) presents Swedish reports, factual statistics and significant journal events for completed simulated periods. Its historian works from saved history and shows its schedule, missing periods, backfill preview and API usage. It uses a dedicated OpenAI key in the Windows BQ credential store. See [historian operations](docs/forever-world.md#ai-world-historian) for configuration and provisioning.
 
+## Individual histories
+
+Select an animal or its carcass in the detailed viewer and open **Individual history**. The biography shows origin, family links, distance traveled, time in each intention and activity, physiological needs, food, drinks, hunting and resource handling. Search the historical registry by stable ID, species or death cause to find deceased individuals and their final state and recent diagnostics.
+
+Forever World preserves the registry across restarts. Lives already in progress at the observability upgrade show measurements since the upgrade boundary. Lab keeps the registry for the current run. See the [metric definitions and retention settings](docs/forever-world.md#individual-observability).
+
 ## The first humans
 
 Humans carry up to ten apples or berries, aim to keep three units for themselves and sometimes deliver surplus to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover resources through local perception. They flee Species C. On death, the carcass and any carried food remain at the death site for other creatures to use.
