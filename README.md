@@ -12,6 +12,10 @@ Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium]
 
 Both viewers share original local sprites and client-side position interpolation. Use the detailed viewer to inspect entities, activities, charts and history. Forever World's apple trees produce at intervals of 256 ± 43 simulated seconds and its berry bushes at 245 ± 37 simulated seconds. Persistent metrics are sampled every 600 simulated seconds.
 
+## Forever World Chronicle
+
+The [Chronicle](http://127.0.0.1:5272/chronicle/) presents Swedish reports, factual statistics and significant journal events for completed simulated periods. Its historian works from saved history and shows its schedule, missing periods, backfill preview and API usage. It uses a dedicated OpenAI key in the Windows BQ credential store. See [historian operations](docs/forever-world.md#ai-world-historian) for configuration and provisioning.
+
 ## The first humans
 
 Humans carry up to ten apples or berries, aim to keep three units for themselves and sometimes deliver surplus to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover resources through local perception. They flee Species C. On death, the carcass and any carried food remain at the death site for other creatures to use.

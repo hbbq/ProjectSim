@@ -5,6 +5,18 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Historian aligns periods to simulated time and isolates stable timeline identities", HistorianTests.PeriodBoundaries),
+    ("Historian dependencies cover daily, weekly and monthly boundaries exactly", HistorianTests.MonthlyCoverage),
+    ("Historian generates dependencies before their parent and rejects manual bypass", HistorianTests.DependencyOrdering),
+    ("Historian legacy backfill reservations leave room for their missing sources", HistorianTests.DeferredLegacyBackfill),
+    ("Historian failed dependencies block only their parents and recover across restart", HistorianTests.FailedDependencyRecovery),
+    ("Historian unavailable journal intervals waive dependencies with explicit coverage", HistorianTests.HistoricalGapCoverage),
+    ("Historian controlled regeneration preserves report and source revisions", HistorianTests.ControlledRegeneration),
+    ("Historian factual inputs distinguish missing values, sampled endpoints and counter resets", HistorianTests.FactualAggregation),
+    ("Historian reports use the visible timeline and exclude abandoned history", HistorianTests.TimelineIsolation),
+    ("Historian uses isolated structured Responses requests and sanitizes API failures", HistorianTests.ResponsesTransport),
+    ("Historian persists reports, bounds retries and stays responsive during a slow request", HistorianTests.WorkerLifecycle),
+    ("Historian missing credentials leaves completed periods available without API requests", HistorianTests.MissingCredentials),
     ("World time tracks simulated days and continuous lighting across phase boundaries", SettlementTests.ClockPhases),
     ("Spawn and reproduction assign home, and settlement references survive restore", SettlementTests.HomesAndPersistence),
     ("Settlement migration preserves living humans, activities and shared storage", SettlementMigrationTests.PreservesExistingWorld),

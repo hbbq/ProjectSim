@@ -1,1 +1,1 @@
-<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../../src/ProjectSim.Simulation/ProjectSim.Simulation.csproj" /></ItemGroup></Project>
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../../src/ProjectSim.Simulation/ProjectSim.Simulation.csproj" /><ProjectReference Include="../../src/ProjectSim.Web/ProjectSim.Web.csproj" /></ItemGroup></Project>

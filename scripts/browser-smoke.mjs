@@ -174,6 +174,42 @@ async function testWorldHistory(page, world) {
   assert.ok(metrics.records[0].payload);
 }
 
+async function testChronicle(page, initial) {
+  await page.locator('#chronicleLink').click();
+  await page.waitForURL('**/chronicle/');
+  await until(async () => (await page.locator('#schedules').textContent()).includes('Monthly'), 'Chronicle schedule');
+  const response = await api.get('/api/chronicle');
+  assert.equal(response.status(), 200);
+  const overview = await response.json();
+  assert.equal(overview.worldId, initial.world.id);
+  assert.equal(overview.timelineId, initial.world.historyTimelineId);
+  assert.deepEqual(overview.levels.map(level => level.intervalSimulatedSeconds / overview.dayLengthSeconds), [0.25, 1, 7, 30]);
+  assert.ok(overview.persistedSimulatedSeconds <= (await state()).simulatedSeconds);
+  if (overview.levels.some(level => level.latestMissing.some(period => period.state === 'dependency_blocked'))) {
+    await page.getByText('Schedule and missing periods', { exact: true }).click();
+    const blocked = page.locator('.missing-periods > li').filter({ hasText: 'dependency blocked' }).first();
+    await until(async () => await blocked.isVisible(), 'Chronicle dependency-blocked period');
+    assert.match(await blocked.innerText(), /Blocking source reports/);
+    assert.equal(await blocked.locator(':scope > button').isDisabled(), true);
+  }
+  if (overview.latestReport) {
+    const latest = await api.get('/api/chronicle/reports/' + overview.latestReport.id + '/revisions');
+    assert.equal(latest.status(), 200);
+    const revisions = await latest.json();
+    assert.ok(revisions.latestRevision >= 1);
+    const exact = await api.get('/api/chronicle/reports/' + overview.latestReport.id + '?revision=' + revisions.latestRevision);
+    assert.equal(exact.status(), 200);
+    assert.equal((await exact.json()).revision, revisions.latestRevision);
+  }
+  await page.locator('#level').selectOption('monthly');
+  await page.locator('#backfillPanel summary').click();
+  await page.locator('#previewBackfill').click();
+  await until(async () => (await page.locator('#backfillPreview').innerText()).includes('request'), 'Chronicle backfill preview');
+  if (overview.credentialStatus !== 'ready')
+    assert.equal(await page.locator('#startBackfill').isHidden() || await page.locator('#startBackfill').isDisabled(), true);
+  console.log('PASS Chronicle identity, simulated schedules, report level selection and read-only backfill preview');
+}
+
 async function testForever(page, initial) {
   const presetRequests = [];
   page.on('request', request => {
@@ -649,7 +685,10 @@ try {
   await testAquarium(browser, initial);
   await testPredatorPresentation(browser, initial);
   await testHumanPresentation(browser, initial);
-  if (initial.mode === 'ForeverWorld') await testForever(page, initial);
+  if (initial.mode === 'ForeverWorld') {
+    await testForever(page, initial);
+    await testChronicle(page, initial);
+  }
   else await testLab(page);
   assert.deepEqual(errors, []);
 } finally {

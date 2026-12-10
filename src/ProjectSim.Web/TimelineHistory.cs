@@ -229,6 +229,30 @@ internal sealed class TimelineHistory
         }
     }
 
+    public HistoryRecord? LatestAtOrBefore(string? category, double seconds, string? type = null)
+    {
+        foreach (var segment in ancestors.Append(Volatile.Read(ref view).Active).Reverse())
+        {
+            if (segment.End.PreviousSequence <= segment.Descriptor.BaseSequence) continue;
+            var anchor = FindAnchor(segment, segment.Descriptor.BaseSequence, seconds);
+            var position = Array.IndexOf(segment.Index, anchor);
+            var upper = segment.End.PreviousSequence;
+            for (; position >= 0; position--)
+            {
+                HistoryRecord? result = null;
+                foreach (var record in ReadSegment(segment, segment.Index[position]))
+                {
+                    if (record.Sequence > upper || record.SimulatedSeconds > seconds) break;
+                    if ((category is null || record.Category == category) && (type is null || record.Type == type))
+                        result = record;
+                }
+                if (result is not null) return result;
+                upper = segment.Index[position].PreviousSequence;
+            }
+        }
+        return null;
+    }
+
     private static Segment CreateSegment(string directory, Guid worldId, HistoryCursor? parent, Location inherited)
     {
         var descriptor = new Descriptor(SchemaVersion, worldId, Guid.NewGuid(), parent);

@@ -65,6 +65,16 @@ try
     builder.Services.AddSingleton(host);
     if (isForever) builder.Services.AddHostedService<WorldSaveWorker>();
     builder.Services.AddHostedService<SimulationWorker>();
+    if (restored is not null)
+    {
+        var world = new HistorianWorld(restored.Id, timeline!.TimelineId, restored.Name, restored.CreatedAtUtc,
+            restored.Simulation.Config.DayNight.DayLengthSeconds);
+        builder.Services.AddSingleton<IHistorianApi, HistorianOpenAI>();
+        builder.Services.AddSingleton(services => new HistorianWorker(world, timeline, directory!,
+            () => host.PersistedHistorianBoundary, builder.Configuration.GetSection("Historian"),
+            services.GetRequiredService<IHistorianApi>(), services.GetRequiredService<ILogger<HistorianWorker>>()));
+        builder.Services.AddHostedService(services => services.GetRequiredService<HistorianWorker>());
+    }
     var app = builder.Build();
     app.UseDefaultFiles();
     app.UseStaticFiles();
@@ -78,6 +88,19 @@ try
     });
     if (isForever)
     {
+        app.MapGet("/api/chronicle", (HistorianWorker historian) => historian.Status());
+        app.MapGet("/api/chronicle/reports", (HistorianWorker historian, string? level, double? before, int? limit) =>
+            historian.Reports(level, before, Math.Clamp(limit ?? 30, 1, 100)));
+        app.MapGet("/api/chronicle/reports/{id}", (HistorianWorker historian, string id, int? revision) =>
+            historian.ReadReport(id, revision) is { } report ? Results.Ok(report) : Results.NotFound());
+        app.MapGet("/api/chronicle/reports/{id}/revisions", (HistorianWorker historian, string id) =>
+            historian.Revisions(id) is { } revisions ? Results.Ok(revisions) : Results.NotFound());
+        app.MapPost("/api/chronicle/reports/{id}/regenerate", (HistorianWorker historian, string id) =>
+            historian.Regenerate(id));
+        app.MapPost("/api/chronicle/generate", (HistorianWorker historian, HistorianGenerate request) =>
+            historian.Queue(request));
+        app.MapPost("/api/chronicle/backfill", (HistorianWorker historian, HistorianBackfill request) =>
+            historian.Backfill(request));
         app.MapGet("/api/history", (string? category, double? from, double? to, string? after, int? limit) =>
         {
             if (category is not (null or "event" or "metric") ||
@@ -159,6 +182,8 @@ internal sealed class ExperimentHost : IDisposable
     private bool stopping;
     private double accumulatedSeconds;
 
+    private HistorianBoundary? persistedHistorianBoundary;
+    public HistorianBoundary PersistedHistorianBoundary => Volatile.Read(ref persistedHistorianBoundary)!;
     public int SaveIntervalSeconds { get; }
 
     public ExperimentHost(WorldStore? store, WorldSave? restored, EcosystemSimulation? initial, TimelineHistory? timeline,
@@ -179,6 +204,7 @@ internal sealed class ExperimentHost : IDisposable
         worldName = restored.Name;
         worldCreatedAtUtc = restored.CreatedAtUtc;
         latestSaveAtUtc = restored.SavedAtUtc;
+        persistedHistorianBoundary = new(restored.Simulation.SimulatedSeconds, restored.SavedAtUtc);
         metricsIntervalSeconds = metricsInterval ?? restored.MetricsIntervalSeconds;
         nextMetricAt = restored.NextMetricAt;
         historySequence = timeline!.PublishedCursor.Sequence;
@@ -436,6 +462,7 @@ internal sealed class ExperimentHost : IDisposable
             await timeline!.AppendAsync(historyBatch);
             lock (gate) pendingHistory.RemoveRange(0, historyBatch.Length);
             await store.WriteAsync(snapshot);
+            Volatile.Write(ref persistedHistorianBoundary, new(snapshot.Simulation.SimulatedSeconds, snapshot.SavedAtUtc));
             lock (gate)
             {
                 latestSaveAtUtc = snapshot.SavedAtUtc;

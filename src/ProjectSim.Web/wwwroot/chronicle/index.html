@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Forever World · Chronicle</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="chronicle.css">
+  <script type="module" src="chronicle.js"></script>
+</head>
+<body>
+  <header>
+    <div><p class="eyebrow">Forever World</p><h1>Chronicle</h1></div>
+    <nav aria-label="World views"><a href="/">Detailed viewer</a><a href="/aquarium/">Aquarium</a></nav>
+  </header>
+  <main>
+    <p id="error" class="error" role="alert" hidden></p>
+    <section class="panel operations" aria-labelledby="historianHeading">
+      <div class="section-heading"><h2 id="historianHeading">Historian</h2><span id="status" role="status">Connecting…</span></div>
+      <p id="credentials" class="muted"></p>
+      <dl class="status-grid">
+        <div><dt>Persisted world time</dt><dd id="persisted">—</dd></div>
+        <div><dt>Last successful report</dt><dd id="lastSuccess">—</dd></div>
+        <div><dt>API requests</dt><dd id="requests">—</dd></div>
+        <div><dt>Input / output tokens</dt><dd id="tokens">—</dd></div>
+        <div id="costRow" hidden><dt>Estimated cost</dt><dd id="cost">—</dd></div>
+      </dl>
+      <details><summary>Schedule and missing periods</summary><div id="schedules"></div></details>
+      <details id="affectedPanel" hidden><summary>Reports needing regeneration</summary>
+        <p id="affectedCount" class="muted"></p><ul id="affectedReports"></ul>
+      </details>
+      <details id="backfillPanel"><summary>Historical backfill</summary>
+        <p id="backfillStatus" class="muted"></p>
+        <div class="toolbar"><label>Requests in this batch <input id="backfillLimit" type="number" min="1" value="1" step="1"></label><button id="previewBackfill" type="button">Preview batch</button><button id="startBackfill" type="button" hidden>Queue batch</button></div>
+        <p id="backfillPreview" role="status"></p>
+      </details>
+      <p id="actionStatus" role="status" class="muted"></p>
+    </section>
+    <div class="reading-layout">
+      <aside class="panel archive" aria-labelledby="archiveHeading">
+        <div class="section-heading"><h2 id="archiveHeading">Reports</h2></div>
+        <label for="level">Report level</label><select id="level"><option value="period">Period</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select>
+        <button id="latest" type="button" hidden>Latest report</button>
+        <p id="emptyArchive" class="muted" hidden>No reports for this level yet.</p>
+        <ol id="reports"></ol>
+        <button id="older" type="button" hidden>Earlier reports</button>
+      </aside>
+      <article class="panel report" id="report" aria-live="polite"><p class="muted">Select a report to read its observations and factual statistics.</p></article>
+    </div>
+  </main>
+</body>
+</html>

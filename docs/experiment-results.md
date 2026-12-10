@@ -1,5 +1,25 @@
 # Experiment 002 · Population Dynamics
 
+## Strict historian dependencies · 2026-12-10
+
+Release 1.0.0-forever.15 cut over at tick 3,700,415, simulated second 370,041.5. The world ID and timeline continued in format 10. Comparison against the stopped backup found an identical simulation checkpoint, an unchanged journal prefix and one ApplicationUpgraded event at sequence 1,120. The copied Chronicle archive and scheduler files matched the backup byte for byte. The one published period report remained at revision 1. The affected report count was zero. The matched backup is under artifacts/forever/upgrade-historian-dependencies-20261210T091043337Z/before/.
+
+All 84 automated tests and the Lab and paused Forever browser checks passed. Both BQ services reported ready, and Forever World resumed at 5× and saved. Chronicle showed Day 4's daily report blocked by missing period reports and a previously failed evening source. Another required period generated successfully during validation. Its receipt advanced the preserved usage from seven to eight requests and the UTC-day cap remained 40. Weekly and monthly dependency paths were verified against disposable history.
+
+## Historian credential validation · 2026-12-10
+
+Release 1.0.0-forever.13 rejects malformed dedicated credentials locally and raises the historian request cap to 40 per UTC day. The earlier HTTP 400 came from a saved credential containing one control character. The version and timeline carried forward at tick 3,624,151. The simulation checkpoint was byte-identical and the journal gained the ApplicationUpgraded event at sequence 1,101. The matched backup is under artifacts/forever/upgrade-historian-credential-20261210T084425511Z/before/.
+
+All 79 automated checks and the paused Forever browser checks passed. Forever World resumed at 5× and saved, and both BQ services reported ready. Chronicle recognized the owner's replacement credential and displayed the 40-request cap.
+
+## AI World Historian · 2026-12-10
+
+Forever World release 1.0.0-forever.12 cut over at tick 3,590,393 and simulated second 359,039.3. Format 10 carried forward. The simulation checkpoint was byte-identical, including entity identities, plans, configuration and RNG state. Both existing history files were preserved and the only preparation event was ApplicationUpgraded at sequence 1,092. The matched backup is under artifacts/forever/upgrade-historian-20261210T083241139Z/before/.
+
+All 79 automated checks passed, as did Lab and paused Forever browser smoke checks. Chronicle verified all four simulated schedules and previewed four requests from 20 missing completed periods. The dedicated credential was unavailable, so verification incurred zero OpenAI requests and tokens. Forever World resumed at 5× and saved successfully on the same timeline. Both BQ services reported ready.
+
+An offline evidence check covered simulated Day 4, 18:00 through Day 5, 00:00. Across 36 samples the recorded living populations were constant at three Species A, two Species B, two Species C and three humans. Observed counter differences included four Species A deaths and artificial spawns, and two Species B deaths and artificial spawns. No natural births appeared in the observed counter intervals. The first and last counter readings bracketed the first metric sample and stopped short of the report's exclusive end. This describes the observed period without inferring which mechanisms caused the losses.
+
 ## Settlements and simulated daylight · 2026-12-09
 
 A short Lab trial used a 120-second day and moved the human spawner outside the settlement. A human was returning by simulated second 8.7 and resting inside the settlement by second 17.1. The sampled run covered Night, Dawn, Day and Dusk, crossed into Day 2, and also showed gathering, depositing and socializing. Lab returned to the standard First Humans preset at 1×.

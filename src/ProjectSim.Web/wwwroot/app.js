@@ -537,7 +537,7 @@ function render() {
   $('experimentSubtitle').textContent = forever ? 'ProjectSim · Persistent world' : `ProjectSim Lab · Experiment ${experimentNumber}`;
   document.title = title + (forever ? ' · ProjectSim' : ' · ProjectSim Lab');
   for (const id of ['stepButton', 'resetButton', 'experimentSetup']) $(id).hidden = forever;
-  for (const id of ['saveButton', 'worldDetails', 'worldHistory']) $(id).hidden = !forever;
+  for (const id of ['saveButton', 'worldDetails', 'worldHistory', 'chronicleLink']) $(id).hidden = !forever;
   $('recentEventsTitle').textContent = forever ? 'Recent simulation diagnostics' : 'Recent events';
   if (forever) {
     renderWorldDetails(world);

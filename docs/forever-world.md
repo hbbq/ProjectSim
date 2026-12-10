@@ -266,6 +266,45 @@ For retrieval, `GET /api/history` returns `timelineId`, `records` and `nextCurso
 
 History is visible after a successful journal append, normally on the next save. A normal restart continues the same timeline. If a restored snapshot predates its journal tail, the application creates a new timeline with the saved cursor as its fork point. The API returns the ancestor prefix and the active branch. A cursor that points into an abandoned suffix returns HTTP 409 with the current timeline and head, so a consumer can re-query the active history. The abandoned records remain on disk. A missing or unreadable required history prefix blocks startup. A sustained write failure bounds the pending queue and records a `HistoryGap` when it can write again. Long-term journals grow with sampled history and are backed up with world data.
 
+## AI World Historian
+
+Open the [Chronicle](http://127.0.0.1:5272/chronicle/) from the detailed viewer. Reporting periods begin at simulated Day 1, 00:00 and use the world's configured day length. Their exclusive end must be reached by a successfully saved checkpoint. Pauses and playback speed have no effect on interval boundaries. UTC timestamps on a report describe the available journal observations and generation time. The exact wall time of a boundary is unavailable when the journal has no record there.
+
+| Level | Simulated interval | Lower reports | Model | Output token limit |
+| --- | --- | --- | --- | --- |
+| Period | 6 hours | None | gpt-6-luna | 2,400 |
+| Daily | 1 day | Four period reports | gpt-6-luna | 3,200 |
+| Weekly | 7 days | Seven daily reports | gpt-6-luna | 4,000 |
+| Monthly | 30 days | Complete weeks and daily reports at the edges | gpt-6-luna | 5,000 |
+
+All levels enable metrics and events and default to Swedish with reasoning effort `none`. A report waits for its required sources. Monthly uses complete, non-overlapping weekly intervals inside the month and daily reports at the edges. Chronicle lists missing, failed, disabled and outdated dependencies. A whole required interval with no saved journal observations is recorded as unavailable and can be passed over. That gap is carried into higher reports.
+
+Each level independently aggregates its complete journal range. Counter deltas describe their observed sample boundaries. Samples at an exact end can close a counter interval. Missing dimensions, history gaps, sampling intervals and resets are disclosed in the evidence. Each selected source contributes its structured narrative when it fits. The request keeps at least an excerpt and the exact source revision within the configured input limit, or fails locally if required inputs cannot fit.
+
+### Credentials and configuration
+
+Create the **ProjectSim** project and a dedicated historian API key in the OpenAI Platform. In the Windows account that runs Forever World, run this from ProjectSim and enter the key at the masked prompt.
+
+~~~powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\projectsim-openai-key.ps1 -Action Provision
+~~~
+
+The script uses BQ's owner-only DPAPI CLIXML convention at `%LOCALAPPDATA%\BQ\OpenAI\ProjectSim.clixml`. It accepts `Validate` and `Rotate` as well. Forever World detects a provisioned key on a subsequent worker poll. Chronicle shows when the credential is missing, unreadable or malformed. For a malformed credential, run the provisioning command with `-Action Rotate` and paste the full key using the terminal Paste command. The historian uses only the dedicated key. The direct Responses requests disable response storage and carry their own instructions, structured output schema and evidence.
+
+`Historian` in the published `appsettings.json` sets the operating defaults. Each level supports `Enabled`, `IntervalWorldHours`, `Model`, `ReasoningEffort`, `Instructions`, `MaxOutputTokens`, `IncludeMetrics` and `IncludeEvents`. Intervals must increase by level. The daily interval must be a multiple of the period interval, and weekly and monthly must be multiples of daily. The hierarchy determines required sources. Disabling a level pauses its generation, so higher reports need an existing usable source or an unavailable journal span there. Use an empty `ReasoningEffort` for models that do not accept this option. `Language` applies to all reports. Existing report revisions retain their original content and settings.
+
+The default request controls allow one in-flight request, a 90-second timeout, at least 60 seconds between starts, a 5-minute retry delay, three attempts per report and up to 40 requests per UTC day. The worker polls every 15 seconds. `BackfillLimit` defaults to four requests per batch. `MaxInputCharacters` bounds the evidence and source narratives for one request. Chronicle estimates aggregate USD cost only when metered usage and configured model pricing are available. `Historian:Pricing:<model>` accepts `InputPerMillion` and `OutputPerMillion` in USD.
+
+### Backfill, storage and recovery
+
+On first activation for a timeline and level interval, automatic scheduling starts from the latest completed period and remembers where to continue. It can pick up earlier available prerequisites of a scheduled period. An exhausted source retry needs a manual retry, and independent ready periods continue. Manual generation and backfill use the same dependency checks. **Preview batch** shows the ready requests in the proposed batch and the missing report count. Obtain owner approval before a substantial backfill. The preview incurs no API usage.
+
+Chronicle lists existing reports with missing or outdated source revisions. Once the dependencies are ready, **Regenerate affected report** queues a new revision. Regeneration is explicit. The report keeps its period ID and all prior revisions. Every source reference identifies its exact revision, and readers can open that revision from the parent report. Report retries and queued work resume after a restart.
+
+Reports live under `artifacts/forever/data/chronicle/<world ID>/<timeline ID>/<report ID>.json`, with IDs in compact GUID form for the world and timeline directories. The original file is revision 1. Later revisions use `<report ID>.r2.json` and so on. `scheduler.json` inside the world directory holds scheduling, retry and usage state. Back up the entire chronicle along with the journal. A fork starts a separate report archive. Its factual history follows the active journal lineage up to the fork and along the new branch. Prior timeline reports remain on disk. A process failure after sending a request but before saving its result can consume an additional request on retry. The per-day cap counts reserved attempts before sending them.
+
+Historian releases with an unchanged world format use `prepare-upgrade` with the prior version and the existing [deliberate upgrade procedure](#deliberate-upgrade-and-rollback). Include the Chronicle browser check in paused validation.
+
 ## Explicit publication and initialization
 
 From `D:\SC\BQ`, enter `ProjectSim` to publish a candidate. Use a fresh release label for each published application. The label is the version shown in the viewer and written into saves.
