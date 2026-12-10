@@ -122,7 +122,9 @@ public sealed class Animal : Entity, ISpatial, INourishable
     public SpeciesDefinition Species { get; }
     public Inventory? Inventory { get; }
     private static Inventory? CreateInventory(SpeciesDefinition species) => species.Human is { } human
-        ? new Inventory(human.InventoryCapacity, [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe]) : null;
+        ? new Inventory(human.InventoryCapacity, species.CompatibleFoodTypes.Contains(FoodType.RootVegetable)
+            ? [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe, FoodType.RootVegetable, FoodType.RootVegetableSeed]
+            : [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe]) : null;
     public AnimalOrigin Origin { get; internal set; }
     public Position Position { get; private set; }
     public double Speed { get; }
@@ -199,7 +201,7 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,
-    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null, BuilderObservation? Builders=null);
+    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null, BuilderObservation? Builders=null, AgricultureObservation? Agriculture=null);
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);

@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome, Builder, ShelterRest }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome, Builder, ShelterRest, Farming }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,

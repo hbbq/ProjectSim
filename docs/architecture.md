@@ -76,9 +76,21 @@ Wood and stone use the existing typed inventory and transfer operations. Materia
 
 The stone axe recipe reserves its inputs and room for the result. Completion converts the held inputs into the axe. Cancellation returns them to the inventory, including before death drops carried resources. Checkpoints reconstruct reservations from the current activity. A gathering activity retains its start-time duration across a restore.
 
-Construction requests revalidate home, placement and planned capacity at execution. Each settlement can have one current project. Its materials and work are authoritative entity state. Delivery is atomic. Work is applied on each executed interval and can accumulate from several inhabitants. The final work contribution consumes the project and allocates one shelter in the same execution boundary. Delivered materials are committed to the project and embodied in the finished structure.
+Construction requests revalidate home, placement and planned capacity at execution. Each settlement can have one current shelter project and one current farm plot project. Their materials and work are authoritative entity state. Delivery is atomic. Work is applied on each executed interval and can accumulate from several inhabitants. The final work contribution consumes the project and allocates one shelter in the same execution boundary. Delivered materials are committed to the project and embodied in the finished structure.
 
 Shelter occupancy is explicit and restored from each occupant's saved shelter ID. Entry snaps the occupant to the shelter's world position. Moving, other running activities, interrupted shelter rest and death release occupancy. The physiology multiplier is calculated only for active shelter rest and also drives the lifetime threshold measurements for that interval. Names are chosen from a local list using a hash of the world seed and stable ID, independently of both simulation random states.
+
+## Agriculture
+
+Wild seed plants use the existing material-source gathering activity, including replenishment and inventory capacity reservations. Seeds are separate from edible roots. Human meals use the existing carried-food activity, while deposits and withdrawals use the same validated storage transfers as other resources.
+
+A farm project uses ordinary construction work with an empty material requirement. The entire two-meter square must fit inside the settlement and clear existing fixed entities. Workers can share establishment work. The final work contribution allocates the plot at the project site. The settlement target is one plot per two living home inhabitants, rounded up.
+
+Sowing reserves planting units and inventory space for a refund and exclusively holds the prepared plot until completion or interruption. A successful sow saves the simulated timestamp and the sower's ID. At each simulation advance, growing plots crossing their maturity deadline receive their crop definition's yield once. A harvest activity reserves one yield unit and one inventory slot. Completion moves the unit into inventory. Interruption releases both reservations. The plot returns to Prepared after the final unit is collected.
+
+Checkpoints store the plot state, sowing time and uncollected harvest, including units held by active activities. Restore reconstructs the exclusive sowing hold and individual harvest reservations in actor order. Growth derives from the authoritative clock. Playback speed scales real-time advancement, and a pause holds the clock and crop progress.
+
+Human decisions receive home plot state and nearby wild seed availability as detached observations. They may know the location of their shared seed store. Its contents require ordinary perception. Agriculture competes with other daytime tasks following the urgent need and personal food checks. Wild gathering is bounded by the planting target and each human's food reserve. Mature crops remain food options when a human is hungry.
 
 ## Observation views
 

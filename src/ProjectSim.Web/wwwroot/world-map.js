@@ -22,6 +22,12 @@ export function sourceSprite(kind) {
   return kind === 'Carcass' ? 'carcass' : kind === 'BerryBush' ? 'berry' : 'apple';
 }
 
+export function farmPlotSprite(plot) {
+  if (plot.state === 'ReadyToHarvest') return 'farm-mature';
+  if (plot.state !== 'Growing') return 'farm-prepared';
+  return plot.growthProgress < .2 ? 'farm-sown' : plot.growthProgress < .65 ? 'farm-growing' : 'farm-leafy';
+}
+
 function circle(ctx, x, y, radius, color) {
   ctx.fillStyle = color;
   ctx.beginPath();
@@ -38,6 +44,9 @@ function fruit(ctx, type, x, y, radius) {
 
 function thought(animal, sourceTypes) {
   if (animal.behavior === 'Flee') return 'Flee';
+  if (animal.activity === 'SowCrop') return 'Sow';
+  if (animal.activity === 'HarvestCrop') return 'Harvest';
+  if (animal.behavior === 'Farming') return 'Farm';
   if (animal.activity === 'Craft') return 'Craft';
   if (animal.activity === 'Build' || animal.behavior === 'Construct') return 'Build';
   if (animal.activity === 'GatherMaterial') return 'Materials';
@@ -70,6 +79,20 @@ function drawThought(ctx, kind, x, y) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('Zz', x, y);
+  } else if (['Sow', 'Harvest', 'Farm'].includes(kind)) {
+    ctx.strokeStyle = '#527549';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(x, y + 5);
+    ctx.lineTo(x, y - 2);
+    ctx.stroke();
+    ctx.fillStyle = '#7d9e58';
+    ctx.beginPath();
+    ctx.ellipse(x - 2.5, y - 2, 3.5, 1.8, .6, 0, fullCircle);
+    ctx.ellipse(x + 2.5, y - 4, 3.5, 1.8, -.6, 0, fullCircle);
+    ctx.fill();
+    if (kind === 'Harvest') circle(ctx, x, y + 2, 3, '#d7b574');
+    if (kind === 'Sow') circle(ctx, x + 4, y + 3, 1.5, '#a78348');
   } else if (['Craft', 'Build', 'Materials'].includes(kind)) {
     ctx.strokeStyle = '#795b3e';
     ctx.lineWidth = 2;
@@ -191,7 +214,7 @@ export class WorldMap {
     this.showThoughts = true;
     this.tracks = new Map();
     this.images = {};
-    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground', 'wood', 'stone', 'materials', 'construction', 'shelter']) {
+    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground', 'wood', 'stone', 'materials', 'construction', 'shelter', 'wild-seeds', 'farm-prepared', 'farm-sown', 'farm-growing', 'farm-leafy', 'farm-mature']) {
       const img = new Image();
       img.onload = () => {
         if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
@@ -405,14 +428,14 @@ export class WorldMap {
     for (const source of state.builders?.sources ?? []) {
       const pos = this.point(source);
       const size = source.resource === 'Wood' ? plantSize : plantSize * .85;
-      this.sprite(source.resource === 'Wood' ? 'wood' : 'stone', pos.x, pos.y, size);
+      this.sprite(source.resource === 'Wood' ? 'wood' : source.resource === 'RootVegetableSeed' ? 'wild-seeds' : 'stone', pos.x, pos.y, size);
       if (!this.aquarium) sourceLabels.push({ x: pos.x + size * .29, y: pos.y + size * .28,
         halfWidth: 10, label: String(source.available) });
     }
     for (const project of state.builders?.projects ?? []) {
       const pos = this.point(project);
       const size = plantSize * 1.2;
-      this.sprite('construction', pos.x, pos.y, size);
+      this.sprite(project.result === 'FarmPlot' ? 'farm-prepared' : 'construction', pos.x, pos.y, size);
       const required = Object.values(project.requiredMaterials).reduce((total, count) => total + count, 0);
       const delivered = Object.values(project.deliveredMaterials).reduce((total, count) => total + count, 0);
       const materialProgress = required ? delivered / required : 1;
@@ -422,6 +445,11 @@ export class WorldMap {
       ctx.fillRect(pos.x - 15, pos.y + size * .37, 30, 4);
       ctx.fillStyle = '#9b783e';
       ctx.fillRect(pos.x - 15, pos.y + size * .37, 30 * progress, 4);
+    }
+    for (const plot of state.agriculture?.plots ?? []) {
+      const pos = this.point(plot);
+      const size = clamp((plot.size ?? 2) * scale * 1.5, 25, this.aquarium ? 65 : 48);
+      this.sprite(farmPlotSprite(plot), pos.x, pos.y, size);
     }
     for (const shelter of state.builders?.shelters ?? []) {
       const pos = this.point(shelter);

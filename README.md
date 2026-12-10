@@ -36,6 +36,12 @@ Select **The First Builders** in Lab to watch named humans gather wood and stone
 
 Select a construction site to inspect required and delivered materials and cumulative work. A completed shelter has room for two inhabitants and halves basal energy and water use during shelter rest. The detailed viewer and Aquarium distinguish construction sites from shelters and show occupants beside the entrance. Chronicle records the first tool, project and completed building.
 
+## The first farmers
+
+Select **The First Farmers** in Lab to watch inhabitants gather wild seeds, prepare plots, sow and harvest. A crop takes two simulated days to mature. Each planting takes two seeds and yields twelve root vegetables and four seeds. Root vegetables go into shared food storage, and seeds go into shared material storage.
+
+Select a farm plot in the detailed viewer to inspect its settlement, state, time to maturity and available harvest. Aquarium Mode shows the same plots with growth-stage sprites.
+
 ## Start Lab with BQ
 
 Requires the .NET 10 SDK. From the shared workspace:
@@ -59,6 +65,7 @@ Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population D
 | Population Dynamics preset | What to explore |
 | --- | --- |
 | The First Builders | Autonomous material gathering, crafting and shelter construction |
+| The First Farmers | Wild seed gathering, cultivation and reusable farm plots |
 | Abundant ecosystem | Rapid growth and later food pressure |
 | Limited ecosystem | Slow food renewal and starvation |
 | Apple competition | Two species seeking the same apples |

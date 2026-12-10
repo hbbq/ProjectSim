@@ -17,7 +17,7 @@ public sealed partial class ForagingController
             return null;
 
         var inventory = human.Inventory!;
-        var project = builders.Projects.Where(project => project.SettlementId == homeId && !project.Completed)
+        var project = builders.Projects.Where(project => project.SettlementId == homeId && project.Result == BuildingKind.Shelter && !project.Completed)
             .OrderBy(project => project.Id).FirstOrDefault();
         if (project is null)
         {

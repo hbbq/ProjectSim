@@ -7,7 +7,7 @@ namespace ProjectSim.Ecosystem;
 public static class ResourceTypes
 {
     public static bool IsMaterial(this FoodType resource) => resource is FoodType.Wood or FoodType.Stone;
-    public static bool IsFood(this FoodType resource) => resource is FoodType.Apple or FoodType.Berry or FoodType.Meat;
+    public static bool IsFood(this FoodType resource) => resource is FoodType.Apple or FoodType.Berry or FoodType.Meat or FoodType.RootVegetable;
 }
 
 public sealed record MaterialSourceConfig
@@ -43,7 +43,7 @@ public sealed class MaterialSource(int id, MaterialSourceConfig config, int avai
     internal void Advance(double now)
     {
         if (Config.ReplenishmentSeconds is not double interval || NextReplenishmentAt is not double next || now + 1e-9 < next) return;
-        var intervals = Math.Floor((now - next) / interval) + 1;
+        var intervals = Math.Floor(Math.Max(0, now - next) / interval) + 1;
         Available += (int)Math.Min(Config.Capacity - Available - Reservations, intervals);
         NextReplenishmentAt = next + intervals * interval;
     }
@@ -61,7 +61,8 @@ public static class Recipes
     public static Recipe? Find(RecipeKind kind) => kind == RecipeKind.StoneAxe ? StoneAxe : null;
 }
 
-public enum BuildingKind { Shelter }
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<BuildingKind>))]
+public enum BuildingKind { Shelter, FarmPlot }
 public sealed class ConstructionProject(int id, Position position, int settlementId, BuildingKind result,
     IReadOnlyDictionary<FoodType, int> requiredMaterials, double requiredWorkSeconds) : Entity(id), ISpatial
 {
@@ -125,34 +126,46 @@ public sealed partial class EcosystemSimulation
     internal MaterialSource? FindMaterialSource(int id) => materialSources.Find(source => source.Id == id);
     internal ConstructionProject? FindProject(int id) => projects.Find(project => project.Id == id);
     internal Shelter? FindShelter(int id) => shelters.Find(shelter => shelter.Id == id);
-    internal bool HasBuilderTarget(int id) => FindMaterialSource(id) is not null || FindProject(id) is not null || FindShelter(id) is not null || FindSettlement(id) is not null;
-    public BuilderObservation ObserveBuilders() => new(
-        Array.AsReadOnly(materialSources.Select(source => source.Observe()).ToArray()),
-        Array.AsReadOnly(projects.Select(project => project.Observe()).ToArray()),
+    internal bool HasBuilderTarget(int id) => FindMaterialSource(id) is not null || FindProject(id) is not null || FindShelter(id) is not null || FindSettlement(id) is not null || FindFarmPlot(id) is not null;
+    public BuilderObservation ObserveBuilders() => ObserveBuilders(null);
+    private BuilderObservation ObserveBuilders(Animal? observer) => new(
+        Array.AsReadOnly(materialSources.Where(source => observer is null || source.Config.Resource != FoodType.RootVegetableSeed ||
+            Within(observer.Position, source.Position, Math.Max(observer.Species.Perception.PlantFood, source.Config.InteractionRange)))
+            .Select(source => source.Observe()).ToArray()),
+        Array.AsReadOnly(projects.Where(project => observer is null || project.Result != BuildingKind.FarmPlot ||
+            observer.HomeSettlementId == project.SettlementId).Select(project => project.Observe()).ToArray()),
         Array.AsReadOnly(shelters.Select(shelter => shelter.Observe()).ToArray()),
         Array.AsReadOnly(settlements.Select(home => new SettlementBuilderState(home.Id,
             animals.Count(animal => animal.IsAlive && animal.Species.Human is not null && animal.HomeSettlementId == home.Id), PlannedShelterCapacity(home.Id))).ToArray()),
         Array.AsReadOnly(storages.Where(storage => storage.Inventory.Accepts(FoodType.Wood)).Select(storage => storage.Observe()).ToArray()));
-    private int PlannedShelterCapacity(int homeId) => shelters.Where(shelter => shelter.SettlementId == homeId).Sum(shelter => shelter.Capacity) + 2 * projects.Count(project => project.SettlementId == homeId);
+    private int PlannedShelterCapacity(int homeId) => shelters.Where(shelter => shelter.SettlementId == homeId).Sum(shelter => shelter.Capacity) + 2 * projects.Count(project => project.SettlementId == homeId && project.Result == BuildingKind.Shelter);
     internal static bool HasMaterialRoom(Animal animal, int quantity = 1)
     {
         if (animal.Inventory is not { } inventory || animal.Species.Human is not { } human) return false;
         var food = inventory.Observe().Quantities.Where(pair => pair.Key.IsFood()).Sum(pair => pair.Value);
         return quantity > 0 && inventory.Available - quantity >= Math.Max(0, human.DesiredFoodReserve - food);
     }
-    internal bool TryStartConstruction(Animal animal, int settlementId)
+    internal bool TryStartConstruction(Animal animal, int settlementId, BuildingKind result)
     {
         var home = FindSettlement(settlementId);
         if (animal.Species.Human is null || animal.HomeSettlementId != settlementId || home is null ||
-            !home.Contains(animal.Position) || projects.Any(project => project.SettlementId == settlementId) ||
-            PlannedShelterCapacity(settlementId) >= animals.Count(other => other.IsAlive && other.HomeSettlementId == settlementId)) return false;
+            !home.Contains(animal.Position) || !Enum.IsDefined(result) ||
+            projects.Any(project => project.Result == result && project.SettlementId == settlementId)) return false;
+        var farm = result == BuildingKind.FarmPlot;
+        if (farm)
+        {
+            if (Config.Agriculture is not { } settings ||
+                PlannedFarmPlots(settlementId) >= (HomePopulation(settlementId) + settings.HumansPerPlot - 1) / settings.HumansPerPlot) return false;
+        }
+        else if (PlannedShelterCapacity(settlementId) >= animals.Count(other => other.IsAlive && other.HomeSettlementId == settlementId)) return false;
         Position? location = null;
         for (var index = 0; index < 64; index++)
         {
             var radius = home.Radius * (.25 + .65 * (index / 8) / 7.0);
             var angle = index * Math.PI * (3 - Math.Sqrt(5));
             var candidate = Bounds.Clamp(new(home.Position.X + radius * Math.Cos(angle), home.Position.Y + radius * Math.Sin(angle)));
-            if (home.Contains(candidate) && shelters.All(shelter => shelter.Position.DistanceTo(candidate) >= 2) &&
+            if (farm ? CanPlaceFarmPlot(candidate, home) :
+                home.Contains(candidate) && ClearsFarmFootprints(candidate) && shelters.All(shelter => shelter.Position.DistanceTo(candidate) >= 2) &&
                 projects.All(project => project.Position.DistanceTo(candidate) >= 2) &&
                 storages.All(storage => storage.Position.DistanceTo(candidate) >= 2) &&
                 waterSources.All(source => source.Position.DistanceTo(candidate) >= 2) &&
@@ -160,10 +173,11 @@ public sealed partial class EcosystemSimulation
                 materialSources.All(source => source.Position.DistanceTo(candidate) >= 2)) { location = candidate; break; }
         }
         if (location is not Position position) return false;
-        var project = new ConstructionProject(checked(++nextEntityId), position, settlementId, BuildingKind.Shelter,
-            new Dictionary<FoodType, int> { [FoodType.Wood] = 12, [FoodType.Stone] = 4 }, 600);
+        var project = new ConstructionProject(checked(++nextEntityId), position, settlementId, result,
+            farm ? new Dictionary<FoodType, int>() : new Dictionary<FoodType, int> { [FoodType.Wood] = 12, [FoodType.Stone] = 4 },
+            farm ? Config.Agriculture!.EstablishmentSeconds : 600);
         projects.Add(project);
-        RecordConstructionStarted(animal, project.Id, settlementId);
+        if (!farm) RecordConstructionStarted(animal, project.Id, settlementId);
         return true;
     }
     internal bool AccessibleProject(Animal animal, ConstructionProject? project) => project is { Completed: false } &&
@@ -172,12 +186,21 @@ public sealed partial class EcosystemSimulation
     {
         var contribution = Math.Min(seconds, project.RequiredWorkSeconds - project.CompletedWorkSeconds);
         project.CompletedWorkSeconds += contribution;
-        RecordConstructionWork(animal, contribution);
+        var farm = project.Result == BuildingKind.FarmPlot;
+        if (farm) RecordFarmingWork(animal, contribution);
+        else RecordConstructionWork(animal, contribution);
         if (project.CompletedWorkSeconds + 1e-9 < project.RequiredWorkSeconds || project.Completed) return;
         project.Completed = true;
+        projects.Remove(project);
+        if (farm)
+        {
+            var plot = new FarmPlot(checked(++nextEntityId), project.Position, project.SettlementId, Config.Agriculture!.Crop);
+            farmPlots.Add(plot);
+            RecordFarmEstablished(animal, plot);
+            return;
+        }
         var shelter = new Shelter(checked(++nextEntityId), project.Position, project.SettlementId);
         shelters.Add(shelter);
-        projects.Remove(project);
         RecordBuildingCompleted(animal, project.Id, shelter.Id, project.SettlementId);
     }
     internal bool TryEnterShelter(Animal animal, int id)
@@ -218,11 +241,17 @@ public sealed partial class EcosystemSimulation
         {
             addId(state.Id);
             Require(FindSettlement(state.SettlementId) is { } home && home.Contains(state.Position) && Bounds.Contains(state.Position) &&
-                state.Result == BuildingKind.Shelter && state.RequiredMaterials is { Count: > 0 } && state.RequiredMaterials.All(pair => pair.Key.IsMaterial() && pair.Value > 0) &&
+                (state.Result switch
+                {
+                    BuildingKind.Shelter => state.RequiredMaterials is { Count: > 0 } && state.RequiredMaterials.All(pair => pair.Key.IsMaterial() && pair.Value > 0),
+                    BuildingKind.FarmPlot => Config.Agriculture is { } agriculture && state.RequiredMaterials is { Count: 0 } &&
+                        state.RequiredWorkSeconds == agriculture.EstablishmentSeconds,
+                    _ => false
+                }) &&
                 state.DeliveredMaterials is not null && state.DeliveredMaterials.All(pair => pair.Value > 0 && state.RequiredMaterials.GetValueOrDefault(pair.Key) >= pair.Value) &&
                 Nonnegative(state.RequiredWorkSeconds) && state.RequiredWorkSeconds > 0 && Nonnegative(state.CompletedWorkSeconds) && state.CompletedWorkSeconds < state.RequiredWorkSeconds &&
                 (state.CompletedWorkSeconds == 0 || state.RequiredMaterials.All(pair => state.DeliveredMaterials!.GetValueOrDefault(pair.Key) == pair.Value)) &&
-                projects.All(project => project.SettlementId != state.SettlementId && project.Position.DistanceTo(state.Position) >= 2), "Invalid construction project.");
+                projects.All(project => (project.SettlementId != state.SettlementId || project.Result != state.Result) && project.Position.DistanceTo(state.Position) >= 2), "Invalid construction project.");
             var project = new ConstructionProject(state.Id, state.Position, state.SettlementId, state.Result, state.RequiredMaterials!, state.RequiredWorkSeconds) { CompletedWorkSeconds = state.CompletedWorkSeconds };
             project.RestoreDelivery(state.DeliveredMaterials!);
             projects.Add(project);
@@ -234,6 +263,8 @@ public sealed partial class EcosystemSimulation
                 shelters.All(shelter => shelter.Position.DistanceTo(state.Position) >= 2) && projects.All(project => project.Position.DistanceTo(state.Position) >= 2), "Invalid shelter.");
             shelters.Add(new(state.Id, state.Position, state.SettlementId, state.Capacity));
         }
+        Require(projects.Where(project => project.Result == BuildingKind.FarmPlot).All(project =>
+            CanPlaceFarmPlot(project.Position, FindSettlement(project.SettlementId)!, project.Id)), "Invalid farm establishment site.");
     }
     internal void RestoreOccupancy(Animal animal)
     {

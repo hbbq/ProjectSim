@@ -67,7 +67,8 @@ public sealed partial class EcosystemSimulation : ISimulation
             return new SpeciesStatistics(s.Name,living.Length,births[s.Name],deaths[s.Name],living.Length==0?0:living.Average(a=>a.Satiety),spawned[s.Name],behavior,
                 living.Length==0?0:living.Average(a=>a.Hydration),living.Count(a=>a.Hydration<s.Hydration.ThirstThreshold));
         }).ToArray()),
-        Array.AsReadOnly(Enum.GetValues<FoodType>().Where(t => t.IsFood()).Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
+        Array.AsReadOnly(Enum.GetValues<FoodType>().Where(t => t.IsFood() && (t != FoodType.RootVegetable || Config.Agriculture is not null))
+            .Select(t => new FoodStatistics(t, t == FoodType.RootVegetable ? farmPlots.Sum(plot => plot.AvailableFood) : VisibleSources().Where(s => s.FoodType == t).Sum(s => s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
         predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks,dehydrationDeaths,completedDrinks,
         attackProbabilityFailures,attackEligibilityFailures,HumanStatistics());
 
@@ -77,7 +78,13 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         config.Validate();
         Config=config with { Carcass=config.Carcass??new(),MaterialSources=config.MaterialSources.ToArray(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray(),Settlements=config.Settlements.Select(DetachSettlement).ToArray() };
-        storedFood = Config.Sources.GroupBy(source => source.FoodType).ToDictionary(group => group.Key, group => group.First());
+        var foodDefinitions = Config.Sources.GroupBy(source => source.FoodType).ToDictionary(group => group.Key, group => group.First());
+        if (Config.Agriculture is not null)
+            foodDefinitions.Add(FoodType.RootVegetable, new()
+            {
+                FoodType = FoodType.RootVegetable, EnergyPerUnit = 40, HydrationPerUnit = 5, ConsumptionDurationSeconds = 1
+            });
+        storedFood = foodDefinitions;
         behaviorBySpecies = new System.Collections.ObjectModel.ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             Config.Species.ToDictionary(s => s.Name, s => s.Behavior, StringComparer.Ordinal));
         Clock=new(config.TickSeconds); Bounds=new(config.Width,config.Height);
@@ -262,7 +269,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         Array.AsReadOnly(inspectAnimals
             ? animals.Select(InspectAnimal).OrderBy(a=>a.Id).ToArray()
             : animals.Select(a => AnimalSnapshot(a)).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed,
-            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers(), WorldTime: WorldTime, Builders: ObserveBuilders());
+            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers(), WorldTime: WorldTime, Builders: ObserveBuilders(), Agriculture: ObserveAgriculture());
 
     public bool TryStep()
     {
@@ -280,6 +287,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         Clock.Advance();
         foreach(var source in sources) source.Advance(Clock.SimulatedSeconds,random);
         foreach(var source in materialSources) source.Advance(Clock.SimulatedSeconds);
+        AdvanceFarms();
         var parents=new List<Animal>();
         foreach(var actor in order)
         {

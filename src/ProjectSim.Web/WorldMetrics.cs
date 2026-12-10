@@ -11,10 +11,11 @@ internal static class WorldMetrics
 
     internal static object Definition(EcosystemSimulation world) => new
     {
-        metricDefinitionVersion = 2,
+        metricDefinitionVersion = 3,
         instrumentedSince = world.ObservabilityTotals.InstrumentedSinceSeconds,
         world.Config.Diagnostics,
         world.Config.DayNight,
+        agriculture = world.ObserveAgriculture()?.Settings,
         elapsed = "Individual-seconds accumulated during execution, separated by simulated daylight phase.",
         counters = "Cumulative instrumented events or quantities. Hydration is the effective gain from completed drinks.",
         sampled = "Population, resource availability and physiological averages are instantaneous observations."
@@ -49,7 +50,7 @@ internal static class WorldMetrics
         Add("resources.consumed", world.ResourceTotals.Consumed);
         Add("resources.deposited", world.ResourceTotals.Deposited);
         Add("resources.withdrawn", world.ResourceTotals.Withdrawn);
-        foreach (var activity in new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw", "GatherMaterial", "Craft", "Build", "RestInShelter" })
+        foreach (var activity in new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw", "GatherMaterial", "Craft", "Build", "RestInShelter", "SowCrop", "HarvestCrop" })
             Add("human.activity.count", humans.Count(animal => animal.CurrentActivity is { Status: "Running" } current && current.Name == activity), Dimension("activity", activity));
         foreach (var behavior in humans.GroupBy(animal => animal.Behavior))
             Add("human.behavior.count", behavior.Count(), Dimension("behavior", behavior.Key.ToString()));
@@ -109,6 +110,13 @@ internal static class WorldMetrics
 
         var sources = world.Sources.Concat(world.Carcasses).ToArray();
         var construction = world.ObserveBuilders();
+        var agriculture = world.ObserveAgriculture();
+        var plots = agriculture?.Plots;
+        Add("agriculture.plots", plots?.Count ?? 0);
+        foreach (var state in Enum.GetValues<PlotState>())
+            Add("agriculture.plots", plots?.Count(plot => plot.State == state) ?? 0, Dimension("state", state.ToString()));
+        Add("agriculture.food.harvestable", plots?.Sum(plot => plot.RemainingFood) ?? 0);
+        Add("agriculture.seeds.harvestable", plots?.Sum(plot => plot.RemainingSeeds) ?? 0);
         Add("construction.projects_active", construction.Projects.Count);
         Add("shelter.count", construction.Shelters.Count);
         Add("shelter.capacity", construction.Shelters.Sum(shelter => shelter.Capacity));
@@ -117,13 +125,14 @@ internal static class WorldMetrics
             Add("materials.available", construction.Sources.Where(source => source.Resource == resource).Sum(source => source.Available),
                 Dimension("resourceType", resource.ToString()));
         Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count +
-            construction.Sources.Count + construction.Projects.Count + construction.Shelters.Count);
+            construction.Sources.Count + construction.Projects.Count + construction.Shelters.Count + (plots?.Count ?? 0));
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));
         Add("entity.count", construction.Sources.Count, Dimension("entityType", "MaterialSource"));
         Add("entity.count", construction.Projects.Count, Dimension("entityType", "ConstructionProject"));
         Add("entity.count", construction.Shelters.Count, Dimension("entityType", "Shelter"));
+        Add("entity.count", plots?.Count ?? 0, Dimension("entityType", "FarmPlot"));
         Add("entity.count", world.ObserveSettlements().Count, Dimension("entityType", "Settlement"));
         Add("entity.count", world.Spawners.Count, Dimension("entityType", nameof(Spawner)));
         Add("entity.count", world.WaterSources.Count, Dimension("entityType", nameof(WaterSource)));
@@ -141,7 +150,20 @@ internal static class WorldMetrics
         Add("buildings.completed", builders.BuildingsCompleted);
         Add("shelter.occupied_seconds", (decimal)builders.ShelterOccupiedSeconds);
         Add("shelter.resting_seconds", (decimal)builders.ShelterRestingSeconds);
-        foreach (var resource in new[] { FoodType.Wood, FoodType.Stone, FoodType.StoneAxe })
+        var farming = world.AgricultureTotals;
+        Add("agriculture.seeds_gathered", farming.SeedsGathered);
+        Add("agriculture.plots_established", farming.PlotsEstablished);
+        Add("agriculture.crops_sown", farming.CropsSown);
+        Add("agriculture.crops_matured", farming.CropsMatured);
+        Add("agriculture.food_harvested", farming.FoodHarvested);
+        Add("agriculture.seeds_harvested", farming.SeedsHarvested);
+        Add("agriculture.work_seconds", (decimal)farming.WorkSeconds);
+        Add("agriculture.food_produced", farming.FoodProduced);
+        Add("agriculture.root_vegetables_consumed", farming.RootVegetablesConsumed);
+        Add("agriculture.resources_deposited", farming.Deposited);
+        Add("agriculture.resources_withdrawn", farming.Withdrawn);
+        Add("agriculture.wild_seeds.available", construction.Sources.Where(source => source.Resource == FoodType.RootVegetableSeed).Sum(source => source.Available));
+        foreach (var resource in new[] { FoodType.Wood, FoodType.Stone, FoodType.StoneAxe, FoodType.RootVegetable, FoodType.RootVegetableSeed })
         {
             var dimensions = Dimension("resourceType", resource.ToString());
             Add("human.resources.carried", humans.Sum(human => human.Inventory?.Quantities.GetValueOrDefault(resource) ?? 0), dimensions);

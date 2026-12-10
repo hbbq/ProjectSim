@@ -144,10 +144,17 @@ public sealed partial class EcosystemSimulation
     private IEnumerable<WaterSource> WaterDetections(Animal animal) =>
         waterSources.Where(source => Within(animal.Position, source.Position, animal.Species.Hydration.DetectionRange));
 
+    private IEnumerable<DetectedEntity> SeedDetections(Animal animal) =>
+        animal.Species.Human is null ? [] : materialSources
+            .Where(source => source.Config.Resource == FoodType.RootVegetableSeed &&
+                Within(animal.Position, source.Position, Math.Max(animal.Species.Perception.PlantFood, source.Config.InteractionRange)))
+            .Select(source => new DetectedEntity(source.Id, DetectionKind.PlantFood));
+
     private AnimalState InspectAnimal(Animal animal) => AnimalSnapshot(animal,
         Array.AsReadOnly(AnimalDetections(animal).Select(d => new DetectedEntity(d.Animal.Id, d.Kind))
             .Concat(FoodDetections(animal).Select(d => new DetectedEntity(d.Source.Id, d.Kind)))
-            .Concat(WaterDetections(animal).Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource))).ToArray()));
+            .Concat(WaterDetections(animal).Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource)))
+            .Concat(SeedDetections(animal)).ToArray()));
 
     public WorldObservation ObserveForAnimal(int actorId)
     {
@@ -157,7 +164,8 @@ public sealed partial class EcosystemSimulation
         var water = WaterDetections(observer).ToArray();
         var detected = Array.AsReadOnly(contacts.Select(d => new DetectedEntity(d.Animal.Id, d.Kind))
             .Concat(food.Select(d => new DetectedEntity(d.Source.Id, d.Kind)))
-            .Concat(water.Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource))).ToArray());
+            .Concat(water.Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource)))
+            .Concat(SeedDetections(observer)).ToArray());
         var self = AnimalSnapshot(observer, detected);
         // Keep the actor's current intention, and expose social observations only while their neighbors are visible.
         if (self.SocialNeighbors.Any(id => !contacts.Any(d => d.Animal.Id == id)))
@@ -195,6 +203,6 @@ public sealed partial class EcosystemSimulation
         return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
             settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime,
-            Builders: observer.Species.Human is null ? null : ObserveBuilders());
+            Builders: observer.Species.Human is null ? null : ObserveBuilders(observer), Agriculture: ObserveAgriculture(observer));
     }
 }

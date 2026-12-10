@@ -12,7 +12,7 @@ internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTi
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 12;
+    internal const int SaveFormatVersion = 13;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -77,10 +77,10 @@ internal sealed class WorldStore : IDisposable
 
     public static Task<WorldSave> ReadAsync(string path, string expectedVersion) =>
         ReadAsync(path, expectedVersion, expandWorld: false, introducePredators: false, updateBehavior: false, introduceWater: false,
-            refineBehavior: false, introduceHumans: false, introduceSettlements: false, introduceObservability: false, introduceBuilders: false);
+            refineBehavior: false, introduceHumans: false, introduceSettlements: false, introduceObservability: false, introduceBuilders: false, introduceAgriculture: false);
 
     private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators,
-        bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements, bool introduceObservability, bool introduceBuilders)
+        bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements, bool introduceObservability, bool introduceBuilders, bool introduceAgriculture)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -101,7 +101,7 @@ internal sealed class WorldStore : IDisposable
         else
         {
             var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 :
-                introduceHumans ? 8 : introduceSettlements ? 9 : introduceObservability ? 10 : introduceBuilders ? 11 : SaveFormatVersion;
+                introduceHumans ? 8 : introduceSettlements ? 9 : introduceObservability ? 10 : introduceBuilders ? 11 : introduceAgriculture ? 12 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             if (version is >= 5 and <= 7)
@@ -140,7 +140,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false, bool introduceObservability = false, bool introduceBuilders = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false, bool introduceObservability = false, bool introduceBuilders = false, bool introduceAgriculture = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -161,8 +161,11 @@ internal sealed class WorldStore : IDisposable
         if (introduceBuilders && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater ||
             refineBehavior || introduceHumans || introduceSettlements || introduceObservability || metricsInterval is not null))
             throw new ArgumentException("Builder introduction must be prepared as its own upgrade.");
+        if (introduceAgriculture && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater ||
+            refineBehavior || introduceHumans || introduceSettlements || introduceObservability || introduceBuilders || metricsInterval is not null))
+            throw new ArgumentException("Agriculture introduction must be prepared as its own upgrade.");
         var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior,
-            introduceWater, refineBehavior, introduceHumans, introduceSettlements, introduceObservability, introduceBuilders);
+            introduceWater, refineBehavior, introduceHumans, introduceSettlements, introduceObservability, introduceBuilders, introduceAgriculture);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -223,10 +226,17 @@ internal sealed class WorldStore : IDisposable
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
             builderIntroduction = result.Report;
         }
+        AgricultureIntroductionReport? agricultureIntroduction = null;
+        if (introduceAgriculture)
+        {
+            var result = ForeverWorldAgriculture.Upgrade(previous.Simulation);
+            previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
+            agricultureIntroduction = result.Report;
+        }
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
         var history = TimelineHistory.Restore(store.HistoryDirectory, previous.Id, previous.HistoryCursor,
-            allowFork: !introduceBuilders, maxTick: simulation.Clock.Tick, maxSimulatedSeconds: simulation.Clock.SimulatedSeconds);
+            allowFork: !introduceBuilders && !introduceAgriculture, maxTick: simulation.Clock.Tick, maxSimulatedSeconds: simulation.Clock.SimulatedSeconds);
         var sequence = history.PublishedCursor.Sequence;
         var tick = simulation.Clock.Tick;
         var seconds = simulation.Clock.SimulatedSeconds;
@@ -372,6 +382,13 @@ internal sealed class WorldStore : IDisposable
             migration ??= "Migrated format 11 to 12 with new material sources and storage, and display names for living humans.";
             records.Add(history.Record(++sequence, tick, seconds, "event", "BuildersIntroduced", builderIntroduction,
                 "Introduced material gathering, stone axe crafting, and cooperative shelter construction."));
+            records.Add(history.Record(++sequence, tick, seconds, "metric", "WorldMetrics", WorldMetrics.Sample(simulation)));
+        }
+        if (agricultureIntroduction is not null)
+        {
+            migration ??= "Migrated format 12 to 13 with six wild seed sources and agricultural capabilities. Cultivation begins through ordinary human activities.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "AgricultureIntroduced", agricultureIntroduction,
+                "Introduced wild root vegetable seed sources, reusable farm plots and cultivation."));
             records.Add(history.Record(++sequence, tick, seconds, "metric", "WorldMetrics", WorldMetrics.Sample(simulation)));
         }
         var nextMetricAt = previous.NextMetricAt;

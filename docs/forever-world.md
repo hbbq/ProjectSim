@@ -9,6 +9,30 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## The First Farmers
+
+Release `1.0.0-forever.18` uses save format 13. Apply the [controlled upgrade procedure](#deliberate-upgrade-and-rollback) to a separate copy of the stopped format 12 data.
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:DataDirectory=artifacts/forever/upgrade-copy --World:PreviousVersion=1.0.0-forever.17 --World:IntroduceAgriculture=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory=artifacts/forever/upgrade-copy
+~~~
+
+| Parameter | Setting |
+| --- | --- |
+| Wild sources | Six seed plants, four seeds each, 20 simulated seconds to gather one, one seed replenished per 7,200 simulated seconds |
+| Placement | World-seeded positions, three plants within 15 m of First Settlement's center, all outside its radius |
+| Plot establishment | Two by two meters, 180 simulated work-seconds and zero materials |
+| Cultivation | Two seeds, 30 simulated seconds to sow, 172,800 simulated seconds to mature, 12 food and four seeds per crop |
+| Harvest | 10 simulated seconds per unit, with uncollected yield held on the plot |
+| Root vegetable meal | 40 energy and five hydration, one simulated second |
+| Storage | Roots in the existing 50-unit food store and seeds in the 100-unit material store |
+| Farming preference | 0.45 per eligible decision, with a target of one plot per two living inhabitants and one active farm project per settlement |
+
+Preparation adds only the six seed source identities. The same human inventories and stores retain all stock, while humans gain root vegetables as compatible food and the stores accept the new types. Agriculture starts with zero plots. The journal appends `AgricultureIntroduced` and a boundary metric. Later ordinary activities can record `FirstFarmPlotEstablished`, `FirstCropSown` and `FirstCultivatedCropHarvested` with the responsible individual's ID and name.
+
+Agricultural work sums simulated time spent gathering wild seeds, preparing plots, sowing and harvesting. World food production counts matured yield. Harvest tracks successful inventory transfers separately. Maturation and its produced food also credit the sower's lifetime statistics while that individual remains alive. The same crop's yield remains harvestable if the sower dies.
+
 ## The First Builders
 
 Release `1.0.0-forever.17` introduces format 12. Use the controlled upgrade procedure with a separate copy of the stopped format 11 data.

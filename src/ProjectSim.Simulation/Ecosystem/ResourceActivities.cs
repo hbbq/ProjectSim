@@ -144,7 +144,7 @@ internal sealed class TransferActivity(int targetId, FoodType foodType, int quan
     {
         if (!context.IsEligible || context.Actor is not Animal { Inventory: { } inventory } actor ||
             context.World.InventoryInRange(actor, targetId, deposit) is not { } target ||
-            (!deposit && foodType.IsMaterial() && !EcosystemSimulation.HasMaterialRoom(actor, quantity)) ||
+            (!deposit && (foodType.IsMaterial() || foodType == FoodType.RootVegetableSeed) && !EcosystemSimulation.HasMaterialRoom(actor, quantity)) ||
             !(deposit ? inventory.TryTransferTo(target, foodType, quantity) : target.TryTransferTo(inventory, foodType, quantity)))
         {
             Reason = "Incompatible inventory, out of range, or insufficient resources or capacity";

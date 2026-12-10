@@ -6,7 +6,7 @@ namespace ProjectSim.Ecosystem;
 [JsonConverter(typeof(JsonStringEnumConverter<ExperimentKind>))]
 public enum ExperimentKind { AppleWorld, PopulationDynamics }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodType>))]
-public enum FoodType { Apple, Berry, Meat, Wood, Stone, StoneAxe }
+public enum FoodType { Apple, Berry, Meat, Wood, Stone, StoneAxe, RootVegetable, RootVegetableSeed }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodSourceKind>))]
 public enum FoodSourceKind { AppleTree, BerryBush, Carcass }
 
@@ -81,6 +81,7 @@ public sealed record EcosystemConfig
     public WaterSourceConfig[] WaterSources { get; init; } = [];
     public StorageConfig[] Storages { get; init; } = [];
     public MaterialSourceConfig[] MaterialSources { get; init; } = [];
+    public AgricultureConfig? Agriculture { get; init; }
     public SettlementConfig[] Settlements { get; init; } = [];
     public WorldClockConfig DayNight { get; init; } = new();
     public IndividualDiagnosticsConfig Diagnostics { get; init; } = new();
@@ -100,6 +101,7 @@ public sealed record EcosystemConfig
         var bounds=new WorldBounds(Width,Height);
         Carcass?.Validate();
         Diagnostics.Validate();
+        Agriculture?.Validate();
         Check(WaterSources is not null && WaterSources.Length <= 500 && WaterSources.All(source => source is not null), "At most 500 water sources are supported.");
         foreach (var source in WaterSources!) source.Validate(bounds);
         Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&
@@ -107,7 +109,7 @@ public sealed record EcosystemConfig
             In(storage.InteractionRange, .001, 10000) && storage.AcceptedTypes is { Length: > 0 } &&
             storage.AcceptedTypes.All(Enum.IsDefined)), "Invalid storage configuration.");
         Check(MaterialSources is not null && MaterialSources.Length <= 500 && MaterialSources.All(source => source is not null &&
-            source.Resource.IsMaterial() && bounds.Contains(source.Position) && source.Capacity is >= 1 and <= 100000 &&
+            (source.Resource.IsMaterial() || Agriculture?.Crop.SeedResource == source.Resource) && bounds.Contains(source.Position) && source.Capacity is >= 1 and <= 100000 &&
             In(source.GatherDurationSeconds, .001) && In(source.InteractionRange, .001, 10000) &&
             (source.ReplenishmentSeconds is null || In(source.ReplenishmentSeconds.Value, .001))), "Invalid material sources.");
         Check(DayNight is not null, "Missing day/night clock settings.");
@@ -149,7 +151,8 @@ public sealed record EcosystemConfig
                     human.SharedStorageTarget >= 0 && human.DesignatedStorageIndex is null or >= 0 &&
                     (human.DesignatedStorageIndex is not int storageIndex || storageIndex < Storages!.Length) &&
                     In(human.GatherDurationSeconds, .001) && In(human.BuilderPreference, 0, 1) && In(human.CraftAxePreference, 0, 1) && s.Predator is null &&
-                    s.CompatibleFoodTypes!.All(type => type is FoodType.Apple or FoodType.Berry),
+                    s.CompatibleFoodTypes!.All(type => type is FoodType.Apple or FoodType.Berry ||
+                        Agriculture is not null && type == FoodType.RootVegetable),
                     "Invalid human inventory, food, storage reference or gathering duration.");
             if (s.Human is { } person)
             {

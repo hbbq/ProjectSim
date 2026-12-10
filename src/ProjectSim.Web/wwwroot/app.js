@@ -4,8 +4,8 @@ import { WorldMap, sourceSprite, speciesSprite, worldTimeLabel } from './world-m
 
 const $ = id => document.getElementById(id);
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
-const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e', Meat: '#ad6654' };
-const foodNames = { Apple: 'Apples', Berry: 'Berries', Meat: 'Meat', Wood: 'Wood', Stone: 'Stone', StoneAxe: 'Stone axe' };
+const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e', Meat: '#ad6654', RootVegetable: '#bb965c' };
+const foodNames = { Apple: 'Apples', Berry: 'Berries', Meat: 'Meat', Wood: 'Wood', Stone: 'Stone', StoneAxe: 'Stone axe', RootVegetable: 'Root vegetables', RootVegetableSeed: 'Root vegetable seeds' };
 const containerNames = { Storage: 'Shared storage', MaterialStorage: 'Material storage', DroppedResources: 'Dropped resources' };
 const sourceNames = { AppleTree: 'Apple tree', BerryBush: 'Berry bush', Carcass: 'Carcass' };
 const perceptionFields = [['plantFood', 'Plant food'], ['sameSpecies', 'Same species'], ['predators', 'Predators'], ['prey', 'Living prey'], ['carcasses', 'Carcasses']];
@@ -114,8 +114,15 @@ function individualLabel(individual) {
 function materialContents(quantities) {
   return Object.entries(quantities ?? {}).map(([type, count]) => `${foodNames[type] ?? type} ${count}`).join(', ') || 'None';
 }
+function materialSourceName(source) {
+  return source.resource === 'Wood' ? 'Wood tree' : source.resource === 'RootVegetableSeed' ? 'Wild root vegetable plant' : 'Stone deposit';
+}
+function settlementLabel(id) {
+  const settlement = state.settlements?.find(item => item.id === id);
+  return settlement ? `${settlement.name} (${id})` : id;
+}
 function builderCollections() {
-  return { material: state?.builders?.sources, project: state?.builders?.projects, shelter: state?.builders?.shelters };
+  return { material: state?.builders?.sources, project: state?.builders?.projects, shelter: state?.builders?.shelters, plot: state?.agriculture?.plots };
 }
 function experimentName(value) {
   return value === 'AppleWorld' ? 'Apple World' : 'Population Dynamics';
@@ -353,7 +360,7 @@ function renderConfig() {
     enabled.onchange = () => { species.reproductionEnabled = enabled.checked; };
     reproduction.append(enabled, document.createTextNode('Reproduction enabled'));
     section.grid.append(reproduction);
-    for (const type of ['Apple', 'Berry', 'Meat']) {
+    for (const type of ['Apple', 'Berry', 'Meat', 'RootVegetable']) {
       const label = document.createElement('label');
       label.className = 'checkbox-label';
       const compatible = document.createElement('input');
@@ -361,7 +368,7 @@ function renderConfig() {
       compatible.name = prefix + 'compatibleFoodTypes.' + type;
       compatible.checked = species.compatibleFoodTypes.includes(type);
       compatible.onchange = () => {
-        species.compatibleFoodTypes = ['Apple', 'Berry', 'Meat'].filter(value => value === type ? compatible.checked : species.compatibleFoodTypes.includes(value));
+        species.compatibleFoodTypes = ['Apple', 'Berry', 'Meat', 'RootVegetable'].filter(value => value === type ? compatible.checked : species.compatibleFoodTypes.includes(value));
       };
       label.append(compatible, document.createTextNode(`Can eat ${foodNames[type].toLowerCase()}`));
       section.grid.append(label);
@@ -445,7 +452,7 @@ function renderConfig() {
       numberField(section.grid, storage.position, prefix + 'position.', ['y', 'Position Y (m)', 0, draft.height]);
       numberField(section.grid, storage, prefix, ['capacity', 'Inventory capacity', 1, 100000, true]);
       numberField(section.grid, storage, prefix, ['interactionRange', 'Interaction range (m)', 0, 10000]);
-      for (const type of ['Apple', 'Berry']) {
+      for (const type of ['Apple', 'Berry', 'Meat', 'RootVegetable', 'Wood', 'Stone', 'StoneAxe', 'RootVegetableSeed']) {
         const label = document.createElement('label');
         label.className = 'checkbox-label';
         const accepted = document.createElement('input');
@@ -453,7 +460,7 @@ function renderConfig() {
         accepted.name = prefix + 'acceptedTypes.' + type;
         accepted.checked = storage.acceptedTypes.includes(type);
         accepted.onchange = () => {
-          storage.acceptedTypes = ['Apple', 'Berry'].filter(value => value === type ? accepted.checked : storage.acceptedTypes.includes(value));
+          storage.acceptedTypes = ['Apple', 'Berry', 'Meat', 'RootVegetable', 'Wood', 'Stone', 'StoneAxe', 'RootVegetableSeed'].filter(value => value === type ? accepted.checked : storage.acceptedTypes.includes(value));
         };
         label.append(accepted, document.createTextNode(`Accept ${foodNames[type].toLowerCase()}`));
         section.grid.append(label);
@@ -576,8 +583,9 @@ function render() {
   $('vitalLabel').textContent = showSpawnCounts ? 'Natural births / spawned / deaths' : 'Births / deaths';
   $('vitalValue').textContent = [state.births ?? 0, ...(showSpawnCounts ? [state.spawned ?? 0] : []), state.deadAnimals].join(' / ');
   $('deadValue').textContent = `${state.dehydrationDeaths ?? 0} dehydration \u00b7 ${state.starvationDeaths ?? 0} starvation · ${state.oldAgeDeaths ?? 0} old age \u00b7 ${state.predationDeaths ?? 0} predation`;
-  $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0);
-  $('foodTypesValue').textContent = ['Apple', 'Berry', 'Meat'].map(type => `${state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${foodNames[type].toLowerCase()}`).join(' · ');
+  const cultivatedFood = (state.agriculture?.plots ?? []).reduce((total, plot) => total + plot.remainingFood, 0);
+  $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0) + cultivatedFood;
+  $('foodTypesValue').textContent = ['Apple', 'Berry', 'Meat', ...(state.agriculture ? ['RootVegetable'] : [])].map(type => `${type === 'RootVegetable' ? cultivatedFood : state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${foodNames[type].toLowerCase()}`).join(' \u00b7 ');
   $('statusBadge').textContent = state.executionState === 'WaitingForDecisions'
     ? (forever ? 'Running · waiting for decisions' : 'Waiting for decisions')
     : state.executionState;
@@ -594,8 +602,9 @@ function render() {
   if (selector.dataset.entities !== signature) {
     selector.replaceChildren(new Option('Select an entity', ''));
     for (const settlement of state.settlements ?? []) selector.add(new Option(settlement.name, `settlement:${settlement.id}`));
-    for (const source of state.builders?.sources ?? []) selector.add(new Option(`${source.resource === 'Wood' ? 'Wood tree' : 'Stone deposit'} ${source.id}`, `material:${source.id}`));
+    for (const source of state.builders?.sources ?? []) selector.add(new Option(`${materialSourceName(source)} ${source.id}`, `material:${source.id}`));
     for (const project of state.builders?.projects ?? []) selector.add(new Option(`${project.result} construction ${project.id}`, `project:${project.id}`));
+    for (const plot of state.agriculture?.plots ?? []) selector.add(new Option(`Farm plot ${plot.id}`, `plot:${plot.id}`));
     for (const shelter of state.builders?.shelters ?? []) selector.add(new Option(`Shelter ${shelter.id}`, `shelter:${shelter.id}`));
     for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
     for (const source of state.waterSources ?? []) selector.add(new Option(`Water source ${source.id}`, `water:${source.id}`));
@@ -628,7 +637,10 @@ function render() {
     ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
     ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
     { label: 'Water source', sprite: 'water' },
-    ...((state.builders?.sources?.length ?? 0) ? [{ label: 'Wood tree', sprite: 'wood' }, { label: 'Stone deposit', sprite: 'stone' }] : []),
+    ...((state.builders?.sources ?? []).some(source => source.resource === 'Wood') ? [{ label: 'Wood tree', sprite: 'wood' }] : []),
+    ...((state.builders?.sources ?? []).some(source => source.resource === 'Stone') ? [{ label: 'Stone deposit', sprite: 'stone' }] : []),
+    ...((state.builders?.sources ?? []).some(source => source.resource === 'RootVegetableSeed') ? [{ label: 'Wild root vegetable plant', sprite: 'wild-seeds' }] : []),
+    ...((state.agriculture?.plots?.length ?? 0) ? [{ label: 'Farm plot', sprite: 'farm-growing' }, { label: 'Mature crop', sprite: 'farm-mature' }] : []),
     ...((state.builders?.projects?.length ?? 0) ? [{ label: 'Construction', sprite: 'construction' }] : []),
     ...((state.builders?.shelters?.length ?? 0) ? [{ label: 'Shelter (occupants at entrance)', sprite: 'shelter' }] : []),
     ...((state.containers ?? []).some(isMaterialStorage) ? [{ label: 'Material storage', sprite: 'materials' }] : []),
@@ -656,9 +668,10 @@ function renderInspector() {
   title.textContent = kind === 'source'
     ? `${sourceNames[entity.kind] ?? entity.kind} ${entity.id}`
     : kind === 'container' ? `${containerName(entity)} ${entity.id}`
-    : kind === 'material' ? `${entity.resource === 'Wood' ? 'Wood tree' : 'Stone deposit'} ${entity.id}`
+    : kind === 'material' ? `${materialSourceName(entity)} ${entity.id}`
     : kind === 'project' ? `${entity.result} construction ${entity.id}`
     : kind === 'shelter' ? `Shelter ${entity.id}`
+    : kind === 'plot' ? `Farm plot ${entity.id}`
     : kind === 'water' ? `Water source ${entity.id}`
     : kind === 'settlement' ? entity.name
     : kind === 'animal' ? individualLabel(entity) : `Spawner ${entity.id} - ${entity.species}`;
@@ -698,8 +711,8 @@ function renderInspector() {
     ];
   } else if (kind === 'project') {
     rows = [
-      ['Resulting building', entity.result],
-      ['Settlement', entity.settlementId],
+      ['Result', entity.result === 'FarmPlot' ? 'Farm plot' : entity.result],
+      ['Settlement', settlementLabel(entity.settlementId)],
       ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
       ['Required materials', materialContents(entity.requiredMaterials)],
       ['Delivered materials', materialContents(entity.deliveredMaterials)],
@@ -708,9 +721,25 @@ function renderInspector() {
       ['Completed work', `${format(entity.completedWorkSeconds)} sim s`],
       ['Remaining work', `${format(Math.max(0, entity.requiredWorkSeconds - entity.completedWorkSeconds))} sim s`]
     ];
+  } else if (kind === 'plot') {
+    rows = [
+      ['Settlement', settlementLabel(entity.settlementId)],
+      ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
+      ['Dimensions', `${format(entity.size ?? 2)} x ${format(entity.size ?? 2)} m`],
+      ['Crop', entity.cropType === 'RootVegetable' ? 'Root vegetables' : entity.cropType],
+      ['Plot state', { Prepared: 'Prepared', Growing: 'Growing', ReadyToHarvest: 'Ready to harvest' }[entity.state] ?? entity.state],
+      ['Sown at', entity.sownAt == null ? 'Awaiting sowing' : `${format(entity.sownAt)} sim s`],
+      ['Elapsed growth', `${format(entity.elapsedGrowthSeconds ?? 0)} sim s`],
+      ['Growth progress', `${format(100 * (entity.growthProgress ?? 0))}%`],
+      ['Time until maturity', entity.state === 'Prepared' ? 'Awaiting sowing' : `${format(entity.secondsUntilMaturity ?? 0)} sim s`],
+      ['Remaining harvestable food', entity.remainingFood],
+      ['Remaining harvestable seeds', entity.remainingSeeds],
+      ['Sowing reservation', entity.sowingReserved ? 'In progress' : 'Available'],
+      ['Interaction range', `${format(entity.interactionRange)} m`]
+    ];
   } else if (kind === 'shelter') {
     rows = [
-      ['Settlement', entity.settlementId],
+      ['Settlement', settlementLabel(entity.settlementId)],
       ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
       ['Occupancy / capacity', `${entity.occupantIds.length} / ${entity.capacity}`],
       ['Occupants', entity.occupantIds.map(id => {
@@ -1001,6 +1030,23 @@ function renderBiography(individual) {
       ['Resting inside shelter', duration(lifetime.shelterRestingSeconds ?? 0)],
       ...Object.entries(lifetime.huntingOutcomes ?? {}).map(([outcome, count]) => [`Hunt · ${outcome}`, count])
     ]);
+    if (lifetime.agriculture) {
+      const farming = historySection(panel, 'Agriculture');
+      const totals = lifetime.agriculture;
+      historyDetails(farming, [
+        ['Wild seeds gathered', totals.seedsGathered],
+        ['Farm plots established', totals.plotsEstablished],
+        ['Crops sown', totals.cropsSown],
+        ['Crops matured', totals.cropsMatured],
+        ['Food harvested', totals.foodHarvested],
+        ['Seeds harvested', totals.seedsHarvested],
+        ['Agricultural work', duration(totals.workSeconds ?? 0)],
+        ['Cultivated food produced', totals.foodProduced],
+        ['Root vegetables consumed', totals.rootVegetablesConsumed],
+        ['Agricultural resources deposited', totals.deposited],
+        ['Agricultural resources withdrawn', totals.withdrawn]
+      ]);
+    }
   }
   if (death) {
     const section = historySection(panel, 'Death record', true);
@@ -1144,7 +1190,7 @@ function drawWorldOverlays(ctx, map, layer) {
     }
     return;
   }
-  const source = state.builders?.sources?.find(item => selected === `material:${item.id}`) ?? state.sources.find(item => selected === `source:${item.id}`) ?? state.waterSources?.find(item => selected === `water:${item.id}`) ?? state.containers?.find(item => selected === `container:${item.id}`);
+  const source = state.agriculture?.plots?.find(item => selected === `plot:${item.id}`) ?? state.builders?.sources?.find(item => selected === `material:${item.id}`) ?? state.sources.find(item => selected === `source:${item.id}`) ?? state.waterSources?.find(item => selected === `water:${item.id}`) ?? state.containers?.find(item => selected === `container:${item.id}`);
   if (source) {
     const pos = map.point(source);
     ctx.strokeStyle = '#175b9b77';
@@ -1231,7 +1277,7 @@ function drawWorldOverlays(ctx, map, layer) {
     const targetId = selectedAnimal.currentActivity?.targetId;
     const prey = selectedAnimal.behavior === 'Hunt'
       ? state.animals.find(animal => animal.id === targetId && selectedAnimal.detectedEntities?.some(detected => detected.id === targetId)) : null;
-    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId) ?? state.containers?.find(container => container.id === selectedAnimal.currentActivity?.targetId);
+    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId) ?? state.containers?.find(container => container.id === selectedAnimal.currentActivity?.targetId) ?? state.agriculture?.plots?.find(plot => plot.id === targetId) ?? state.builders?.sources?.find(source => source.id === targetId) ?? state.builders?.projects?.find(project => project.id === targetId);
     if (target) {
       const animalPoint = point(selectedAnimal, true);
       const targetPoint = point(target, Boolean(prey));
@@ -1252,7 +1298,7 @@ $('worldCanvas').onclick = event => {
   const y = event.clientY - rect.top;
   let nearest = '';
   let distance = 23;
-  for (const [kind, entities] of [['material', state.builders?.sources ?? []], ['project', state.builders?.projects ?? []], ['shelter', state.builders?.shelters ?? []], ['container', state.containers ?? []], ['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
+  for (const [kind, entities] of [['plot', state.agriculture?.plots ?? []], ['material', state.builders?.sources ?? []], ['project', state.builders?.projects ?? []], ['shelter', state.builders?.shelters ?? []], ['container', state.containers ?? []], ['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
     for (const entity of entities) {
       const pos = worldMap.point(entity, kind === 'animal');
       const current = Math.hypot(pos.x - x, pos.y - y);
@@ -1356,7 +1402,7 @@ function drawCharts() {
     { label: 'Old age', color: '#7d6a9c', values: history.map(sample => sample.oldAgeDeaths) },
     { label: 'Predation', color: '#a44f47', values: history.map(sample => sample.predationDeaths ?? 0) }
   ]);
-  chart('foodChart', 'foodLegend', ['Apple', 'Berry', 'Meat'].map(type => ({
+  chart('foodChart', 'foodLegend', ['Apple', 'Berry', 'Meat', ...(state.agriculture ? ['RootVegetable'] : [])].map(type => ({
     label: foodNames[type], color: foodColors[type],
     values: history.map(sample => sample.food.find(item => item.foodType === type)?.available ?? 0)
   })));

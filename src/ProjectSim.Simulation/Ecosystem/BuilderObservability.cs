@@ -42,6 +42,11 @@ public sealed partial class EcosystemSimulation
     internal void RecordMaterialGather(Animal animal, FoodType resource)
     {
         RecordIndividualGather(animal, resource);
+        if (resource == FoodType.RootVegetableSeed)
+        {
+            RecordFarming(animal, new(SeedsGathered: 1));
+            return;
+        }
         builderTotals = builderTotals with
         {
             WoodGathered = builderTotals.WoodGathered + (resource == FoodType.Wood ? 1 : 0),

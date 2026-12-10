@@ -66,10 +66,10 @@ public sealed class Inventory
         return true;
     }
 
-    internal bool TryReserveUnit(FoodType type)
+    internal bool TryReserveUnit(FoodType type, int quantity = 1)
     {
-        if (!TryRemove(type, 1)) return false;
-        reservedSlots++;
+        if (!TryRemove(type, quantity)) return false;
+        reservedSlots += quantity;
         return true;
     }
 

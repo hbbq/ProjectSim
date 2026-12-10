@@ -49,7 +49,10 @@ internal static class HistorianFacts
         "food.consumed", "water.hydration_received",
         "hunting.attacks_rejected", "storage.transferred", "materials.gathered", "materials.deposited", "materials.withdrawn",
         "tools.crafted", "construction.projects_initiated", "construction.work_seconds", "buildings.completed",
-        "shelter.occupied_seconds", "shelter.resting_seconds"
+        "shelter.occupied_seconds", "shelter.resting_seconds",
+        "agriculture.seeds_gathered", "agriculture.plots_established", "agriculture.crops_sown", "agriculture.crops_matured",
+        "agriculture.food_harvested", "agriculture.seeds_harvested", "agriculture.work_seconds", "agriculture.food_produced",
+        "agriculture.root_vegetables_consumed", "agriculture.resources_deposited", "agriculture.resources_withdrawn"
     };
 
     public static HistorianEvidence Build(TimelineHistory history, double start, double end,
@@ -85,7 +88,7 @@ internal static class HistorianFacts
         var versionRecord = history.LatestAtOrBefore("event", start, "ApplicationUpgraded") ??
             history.LatestAtOrBefore("event", start, "WorldCreated");
         var startVersion = ReadVersion(versionRecord);
-        foreach (var type in new[] { "WorldObservabilityIntroduced", "BuildersIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
+        foreach (var type in new[] { "WorldObservabilityIntroduced", "BuildersIntroduced", "AgricultureIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
         {
             var definitionBaseline = history.LatestAtOrBefore("event", start, type);
             if (definitionBaseline is not null) AddDefinitionChange(definitionBaseline);
@@ -105,7 +108,7 @@ internal static class HistorianFacts
                     firstUtc = firstUtc is null || record.AtUtc < firstUtc ? record.AtUtc : firstUtc;
                     if (record.Category == "event")
                     {
-                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced" or "BuildersIntroduced")
+                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced" or "BuildersIntroduced" or "AgricultureIntroduced")
                         {
                             AddDefinitionChange(record);
                         }

@@ -32,7 +32,7 @@ public sealed record LifetimeStatistics(
     int[] OffspringIds, Dictionary<string, long> HuntingOutcomes,
     Dictionary<FoodType, long> Gathered, Dictionary<FoodType, long> Deposited, Dictionary<FoodType, long> Withdrawn,
     double HomeSeconds, double AwaySeconds, long ToolsCrafted = 0, double ConstructionWorkSeconds = 0,
-    long BuildingsCompleted = 0, double ShelterOccupiedSeconds = 0, double ShelterRestingSeconds = 0);
+    long BuildingsCompleted = 0, double ShelterOccupiedSeconds = 0, double ShelterRestingSeconds = 0, FarmingTotals? Agriculture = null);
 
 public sealed record IndividualDiagnostic(double SimulatedSeconds, Position Position, double Satiety, double Hydration,
     AnimalBehavior Intention, string? Activity, string Kind, string? Reason, int[] ThreatIds, bool Hungry, bool Thirsty,
@@ -57,9 +57,9 @@ public sealed record SpeciesObservabilityTotals(string Species, DaylightPhase Ph
 public sealed record ResourceTransferTotal(int StorageEntityId, FoodType FoodType, long Deposited, long Withdrawn,
     string Species, DaylightPhase Phase);
 public sealed record ObservabilityTotals(double InstrumentedSinceSeconds, SpeciesObservabilityTotals[] Species,
-    ResourceTransferTotal[] Transfers, BuilderObservabilityTotals? Builders = null);
+    ResourceTransferTotal[] Transfers, BuilderObservabilityTotals? Builders = null, FarmingTotals? Agriculture = null);
 public sealed record ObservabilityCheckpoint(ObservabilityTotals Totals, IndividualLifecycleRecord[] PendingLifecycleRecords,
-    BuilderMilestone[]? PendingBuilderEvents = null);
+    BuilderMilestone[]? PendingBuilderEvents = null, FarmingMilestone[]? PendingAgricultureEvents = null);
 
 public sealed partial class EcosystemSimulation
 {
@@ -74,7 +74,8 @@ public sealed partial class EcosystemSimulation
         observabilitySpecies.Values.OrderBy(row => row.Species, StringComparer.Ordinal).ThenBy(row => row.Phase)
             .Select(DetachSpeciesTotals).ToArray(),
         observabilityTransfers.Values.OrderBy(row => row.StorageEntityId).ThenBy(row => row.FoodType)
-            .ThenBy(row => row.Species, StringComparer.Ordinal).ThenBy(row => row.Phase).ToArray(), BuilderTotals);
+            .ThenBy(row => row.Species, StringComparer.Ordinal).ThenBy(row => row.Phase).ToArray(), BuilderTotals,
+        Config.Agriculture is null ? null : AgricultureTotals);
 
     public IndividualHistory? InspectIndividual(int id) => individuals.TryGetValue(id, out var individual)
         ? DetachIndividual(individual) : null;
@@ -228,6 +229,7 @@ public sealed partial class EcosystemSimulation
         if (!individuals.TryGetValue(animal.Id, out var individual)) return;
         Add(individual.Lifetime.FoodConsumed, type, 1);
         Add(SpeciesTotals(animal, WorldTime.Phase).FoodConsumed, type, 1);
+        if (type == FoodType.RootVegetable) RecordFarming(animal, new(RootVegetablesConsumed: 1));
     }
 
     internal void RecordIndividualDrink(Animal animal, double received)
@@ -251,6 +253,8 @@ public sealed partial class EcosystemSimulation
             Add(deposit ? individual.Lifetime.Deposited : individual.Lifetime.Withdrawn, type, quantity);
         if (FindContainer(targetId) is not { Kind: InventoryContainerKind.Storage }) return;
         if (type.IsMaterial()) RecordMaterialStorageTransfer(deposit, quantity);
+        if (type is FoodType.RootVegetable or FoodType.RootVegetableSeed)
+            RecordFarming(animal, new(Deposited: deposit ? quantity : 0, Withdrawn: deposit ? 0 : quantity));
         var key = (targetId, type, animal.Species.Name, WorldTime.Phase);
         var total = observabilityTransfers.GetValueOrDefault(key) ?? new(targetId, type, 0, 0, animal.Species.Name, WorldTime.Phase);
         observabilityTransfers[key] = total with
@@ -341,6 +345,7 @@ public sealed partial class EcosystemSimulation
     private void ValidateIndividual(IndividualHistory individual, Animal animal)
     {
         var lifetime = individual.Lifetime;
+        Require(lifetime.Agriculture is null or { Valid: true }, "Invalid individual agriculture totals.");
         double[] durations = [lifetime.InstrumentedSinceSeconds, lifetime.ObservedSeconds, lifetime.DistanceTraveled,
             lifetime.HungrySeconds, lifetime.ThirstySeconds, lifetime.CriticalSatietySeconds, lifetime.CriticalHydrationSeconds,
             lifetime.HydrationReceived, lifetime.HomeSeconds, lifetime.AwaySeconds, lifetime.ConstructionWorkSeconds,

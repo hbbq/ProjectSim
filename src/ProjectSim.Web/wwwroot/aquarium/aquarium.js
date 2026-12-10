@@ -66,9 +66,9 @@ function render(snapshot) {
     image: `/sprites/${speciesSprite(species.name, index)}.svg`
   })), populations);
   countItems(element('foodCounts'), snapshot.food.map(food => ({
-    name: food.foodType === 'Apple' ? 'Apples' : food.foodType === 'Berry' ? 'Berries' : food.foodType,
+    name: food.foodType === 'Apple' ? 'Apples' : food.foodType === 'Berry' ? 'Berries' : food.foodType === 'RootVegetable' ? 'Root vegetables' : food.foodType,
     count: food.available,
-    image: `/sprites/${food.foodType === 'Meat' ? 'carcass' : food.foodType === 'Berry' ? 'berry' : 'apple'}.svg`
+    image: `/sprites/${food.foodType === 'RootVegetable' ? 'farm-mature' : food.foodType === 'Meat' ? 'carcass' : food.foodType === 'Berry' ? 'berry' : 'apple'}.svg`
   })), foods);
   map.update(snapshot);
   hasSnapshot = true;

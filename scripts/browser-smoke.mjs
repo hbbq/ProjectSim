@@ -318,6 +318,15 @@ async function testForever(page, initial) {
     assert.equal(aquarium.builders.sources.length, initial.builders.sources.length);
     console.log('PASS Forever World material sources, storage, human names and Aquarium builder feed');
   }
+  if (initial.agriculture) {
+    const wild = initial.builders.sources.filter(source => source.resource === 'RootVegetableSeed');
+    assert.equal(wild.length, 6);
+    await select.selectOption('material:' + wild[0].id);
+    assert.match(await inspector.innerText(), /Wild root vegetable/i);
+    assert.equal((await (await api.get('/api/aquarium')).json()).agriculture.settings.crop.growthDurationSeconds,
+      initial.agriculture.settings.crop.growthDurationSeconds);
+    console.log('PASS deployed wild seed inspector and Aquarium agriculture feed');
+  }
   console.log('PASS Forever World identity, event and metric history, save status, spawner map and inspector, hidden Lab controls');
 
   if (process.env.PROJECTSIM_DISPOSABLE !== '1') return;
@@ -730,6 +739,72 @@ async function testBuilderPresentation(browser, initial) {
   console.log('PASS material sources, tools, construction progress, shelters, explicit living occupants and persistent names presentation');
 }
 
+async function testAgriculturePresentation(browser, initial) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
+  page.on('pageerror', error => errors.push(error.message));
+  const stages = [
+    ['Prepared', 0], ['Growing', .05], ['Growing', .4], ['Growing', .8], ['ReadyToHarvest', 1]
+  ];
+  const agriculture = { plots: stages.map(([state, growthProgress], index) => ({
+    id: 930001 + index, position: { x: 9 + index * 6, y: 20 }, settlementId: 930010,
+    cropType: 'RootVegetable', state, sownAt: state === 'Prepared' ? null : 0,
+    elapsedGrowthSeconds: growthProgress * 172800, growthProgress,
+    secondsUntilMaturity: (1 - growthProgress) * 172800, remainingFood: state === 'ReadyToHarvest' ? 12 : 0,
+    remainingSeeds: state === 'ReadyToHarvest' ? 4 : 0, interactionRange: 1.5, sowingReserved: false, size: 2
+  })) };
+  const seedSource = { id: 930006, resource: 'RootVegetableSeed', position: { x: 20, y: 10 },
+    available: 4, capacity: 4, gatherDurationSeconds: 20, replenishmentSeconds: 7200,
+    nextReplenishmentAt: 7200, interactionRange: 1.5 };
+  const snapshot = { ...initial, isRunning: false, agriculture, animals: [], containers: [], sources: [],
+    waterSources: [], spawners: [], settlements: [],
+    builders: { sources: [seedSource], projects: [], shelters: [], settlements: [], materialStorages: [] },
+    worldTime: { ...initial.worldTime, darkness: 0 }, config: { ...initial.config, width: 48, height: 40 } };
+  await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
+  await page.goto(origin);
+  const select = page.locator('#entitySelect');
+  const inspector = page.locator('#inspector');
+  await select.locator('option[value="plot:930005"]').waitFor({ state: 'attached' });
+  await select.selectOption('plot:930005');
+  assert.match(await inspector.innerText(), /Ready to harvest/);
+  assert.match(await inspector.innerText(), /Remaining harvestable food\s+12/);
+  assert.match(await inspector.innerText(), /Remaining harvestable seeds\s+4/);
+  assert.match(await inspector.innerText(), /Time until maturity\s+0.0 sim s/);
+  await select.selectOption('plot:930003');
+  assert.match(await inspector.innerText(), /Growth progress\s+40.0%/);
+  await select.selectOption('plot:930001');
+  assert.match(await inspector.innerText(), /Awaiting sowing/);
+  await select.selectOption('material:930006');
+  assert.match(await inspector.innerText(), /Wild root vegetable plant/);
+  assert.match(await inspector.innerText(), /Gather duration\s+20.0 sim s/);
+  const rendered = await page.evaluate(async snapshot => {
+    const { WorldMap } = await import('/world-map.js');
+    const canvas = document.createElement('canvas');
+    canvas.style.cssText = 'width:900px;height:675px';
+    document.body.append(canvas);
+    const map = new WorldMap(canvas, { aquarium: true });
+    const sprites = [];
+    const labels = [];
+    map.sprite = key => sprites.push(key);
+    const fillText = map.ctx.fillText.bind(map.ctx);
+    map.ctx.fillText = (text, ...args) => { labels.push(text); fillText(text, ...args); };
+    map.update(snapshot);
+    map.draw(performance.now());
+    map.disconnect();
+    canvas.remove();
+    return { sprites, labels };
+  }, snapshot);
+  for (const sprite of ['wild-seeds', 'farm-prepared', 'farm-sown', 'farm-growing', 'farm-leafy', 'farm-mature']) {
+    assert.ok(rendered.sprites.includes(sprite), sprite);
+    assert.equal((await api.get(`/sprites/${sprite}.svg`)).status(), 200);
+  }
+  assert.equal(rendered.labels.some(label => String(label).includes('%')), false);
+  await select.selectOption('plot:930005');
+  await mkdir('artifacts', { recursive: true });
+  await page.screenshot({ path: 'artifacts/viewer-agriculture.png', fullPage: true });
+  await page.close();
+  console.log('PASS agriculture stages, wild seed source, plot inspection and compact Aquarium crop presentation');
+}
+
 async function testAquarium(browser, initial) {
   const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
   page.on('pageerror', error => errors.push(error.message));
@@ -837,6 +912,7 @@ try {
   await testPredatorPresentation(browser, initial);
   await testHumanPresentation(browser, initial);
   await testBuilderPresentation(browser, initial);
+  await testAgriculturePresentation(browser, initial);
   if (initial.mode === 'ForeverWorld') {
     await testForever(page, initial);
     await testChronicle(page, initial);

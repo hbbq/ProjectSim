@@ -40,8 +40,12 @@ public sealed class GatherMaterialActivity(int sourceId) : Activity<EcosystemAct
         HasReservation = reserved;
         if (reserved) source!.RestoreReservation();
     }
-    protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds) =>
-        ElapsedSeconds + 1e-9 >= duration ? ActivityOutcome.Complete : ActivityOutcome.Continue;
+    protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds)
+    {
+        if (source!.Config.Resource == FoodType.RootVegetableSeed)
+            context.World.RecordFarmingWork(context.Animal, Math.Min(seconds, duration!.Value - (ElapsedSeconds - seconds)));
+        return ElapsedSeconds + 1e-9 >= duration ? ActivityOutcome.Complete : ActivityOutcome.Continue;
+    }
     protected override void OnComplete(EcosystemActorContext context)
     {
         Release(context.Animal, true);
@@ -118,16 +122,16 @@ public sealed class CraftActivity(RecipeKind recipeKind) : Activity<EcosystemAct
     }
 }
 
-public sealed record StartConstructionRequest(int SettlementId) : ActivityRequest<EcosystemActorContext>
+public sealed record StartConstructionRequest(int SettlementId, BuildingKind Result = BuildingKind.Shelter) : ActivityRequest<EcosystemActorContext>
 {
-    public override string Label => $"Start settlement {SettlementId} shelter";
-    public override Activity<EcosystemActorContext> Create() => new StartConstructionActivity(SettlementId);
+    public override string Label => $"Start settlement {SettlementId} {Result}";
+    public override Activity<EcosystemActorContext> Create() => new StartConstructionActivity(SettlementId, Result);
 }
-public sealed class StartConstructionActivity(int settlementId) : Activity<EcosystemActorContext>("StartConstruction", 0)
+public sealed class StartConstructionActivity(int settlementId, BuildingKind result) : Activity<EcosystemActorContext>("StartConstruction", 0)
 {
     public override int? TargetId => settlementId;
     protected override ActivityOutcome OnStart(EcosystemActorContext context) => context.IsEligible && context.Actor is Animal animal &&
-        context.World.TryStartConstruction(animal, settlementId) ? ActivityOutcome.Complete : ActivityOutcome.Fail;
+        context.World.TryStartConstruction(animal, settlementId, result) ? ActivityOutcome.Complete : ActivityOutcome.Fail;
     protected override ActivityOutcome OnTick(EcosystemActorContext context, double seconds) => ActivityOutcome.Complete;
 }
 public sealed record DeliverMaterialRequest(int ProjectId, FoodType Resource, int Quantity) : ActivityRequest<EcosystemActorContext>

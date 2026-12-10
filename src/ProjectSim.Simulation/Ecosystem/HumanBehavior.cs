@@ -20,16 +20,19 @@ public sealed partial class ForagingController
             if(meal.Value>0)
                 return Decision(new(AnimalBehavior.ConsumeInventory,null,null,Array.Empty<int>(),null),
                     new ConsumeFromInventoryRequest(meal.Key));
-            if(activity=="Gather") return new(null,current with { Kind=AnimalBehavior.Gather });
+            if(activity=="Gather" || activity=="HarvestCrop" && current.Kind==AnimalBehavior.Gather)
+                return new(null,current with { Kind=AnimalBehavior.Gather });
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,Math.Max(1,reserve));
         }
 
         if (human.HasPlan && current.Kind == AnimalBehavior.ShelterRest) return new(null, current);
-        if (human.HasPlan && current.Kind == AnimalBehavior.Builder && BuilderDaytime(observation) && carried >= reserve)
+        if (human.HasPlan && (current.Kind is AnimalBehavior.Builder or AnimalBehavior.Farming) && BuilderDaytime(observation) && carried >= reserve)
             return new(null, current);
 
         // Finish a resource operation before selecting another task. Need and danger checks run first.
-        if(activity is "Gather" or "Deposit" or "Withdraw") return new(null,current);
+        if(activity is "Gather" or "Deposit" or "Withdraw" ||
+            activity=="HarvestCrop" && current.Kind is AnimalBehavior.Gather or AnimalBehavior.GatherForStorage)
+            return new(null,current);
         if(current.Kind==AnimalBehavior.ReturnHome && activity=="MoveTo" && human.HomeSettlement is not null &&
             current.TargetId==human.HomeSettlement.Id)
             return null;
@@ -77,6 +80,8 @@ public sealed partial class ForagingController
             return null;
         if(carried<reserve)
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,reserve);
+        var farmingTask = ChooseFarmingTask(observation, human, random);
+        if (farmingTask is not null) return farmingTask;
         var builderTask = ChooseBuilderTask(observation, human, random);
         if (builderTask is not null) return builderTask;
         if(inventory.Available>0 && storage is not null &&
@@ -123,6 +128,24 @@ public sealed partial class ForagingController
                     human.CompatibleFoodTypes.Contains(pair.Key) && inventory.AcceptedTypes.Contains(pair.Key)))
                 .OrderBy(container=>human.Position.DistanceTo(container.Position)).ThenBy(container=>container.Id).FirstOrDefault()
             : null;
+        var agriculture = observation.Agriculture;
+        var plot = agriculture?.Plots.Where(plot => plot.State == PlotState.ReadyToHarvest && plot.RemainingFood > 0 &&
+                plot.SettlementId == human.HomeSettlementId &&
+                human.CompatibleFoodTypes.Contains(agriculture.Settings.Crop.FoodResource) &&
+                inventory.AcceptedTypes.Contains(agriculture.Settings.Crop.FoodResource))
+            .OrderBy(plot => human.Position.DistanceTo(plot.Position)).ThenBy(plot => plot.Id).FirstOrDefault();
+        if (plot is not null && inventory.Available > 0 &&
+            (source is null || human.Position.DistanceTo(plot.Position) <= human.Position.DistanceTo(source.Position)) &&
+            (container is null || human.Position.DistanceTo(plot.Position) <= human.Position.DistanceTo(container.Position)))
+        {
+            var state = AnimalBehaviorState.None with { Kind = intention, Destination = plot.Position, TargetId = plot.Id };
+            if (activity == "MoveTo" && human.TargetSourceId == plot.Id && human.Behavior == intention)
+                return new(null, state);
+            return human.Position.DistanceTo(plot.Position) <= plot.InteractionRange
+                ? Decision(state, new HarvestCropRequest(plot.Id, agriculture!.Settings.Crop.FoodResource))
+                : Decision(state, new MoveToRequest(plot.Position, MovementMode.Forage, plot.InteractionRange, plot.Id),
+                    new HarvestCropRequest(plot.Id, agriculture!.Settings.Crop.FoodResource));
+        }
         if(container is not null && (source is null ||
             human.Position.DistanceTo(container.Position)<=human.Position.DistanceTo(source.Position)))
         {
