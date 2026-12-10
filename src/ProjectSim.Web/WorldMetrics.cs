@@ -11,7 +11,7 @@ internal static class WorldMetrics
 
     internal static object Definition(EcosystemSimulation world) => new
     {
-        metricDefinitionVersion = 1,
+        metricDefinitionVersion = 2,
         instrumentedSince = world.ObservabilityTotals.InstrumentedSinceSeconds,
         world.Config.Diagnostics,
         world.Config.DayNight,
@@ -43,13 +43,13 @@ internal static class WorldMetrics
         Add("human.population.deaths", humanSpecies.Sum(species => species.Deaths));
         Add("human.population.spawned", humanSpecies.Sum(species => species.Spawned));
         Add("human.food.carried", statistics.Humans?.CarriedFood ?? 0);
-        Add("storage.food.held", containers.Where(container => container.Kind == InventoryContainerKind.Storage).Sum(container => container.Inventory.Occupied));
-        Add("dropped_resources.food.held", containers.Where(container => container.Kind == InventoryContainerKind.DroppedResources).Sum(container => container.Inventory.Occupied));
+        Add("storage.food.held", containers.Where(container => container.Kind == InventoryContainerKind.Storage).Sum(container => container.Inventory.Quantities.Where(pair => pair.Key.IsFood()).Sum(pair => pair.Value)));
+        Add("dropped_resources.food.held", containers.Where(container => container.Kind == InventoryContainerKind.DroppedResources).Sum(container => container.Inventory.Quantities.Where(pair => pair.Key.IsFood()).Sum(pair => pair.Value)));
         Add("resources.gathered", world.ResourceTotals.Gathered);
         Add("resources.consumed", world.ResourceTotals.Consumed);
         Add("resources.deposited", world.ResourceTotals.Deposited);
         Add("resources.withdrawn", world.ResourceTotals.Withdrawn);
-        foreach (var activity in new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw" })
+        foreach (var activity in new[] { "Gather", "ConsumeFromInventory", "Deposit", "Withdraw", "GatherMaterial", "Craft", "Build", "RestInShelter" })
             Add("human.activity.count", humans.Count(animal => animal.CurrentActivity is { Status: "Running" } current && current.Name == activity), Dimension("activity", activity));
         foreach (var behavior in humans.GroupBy(animal => animal.Behavior))
             Add("human.behavior.count", behavior.Count(), Dimension("behavior", behavior.Key.ToString()));
@@ -104,20 +104,52 @@ internal static class WorldMetrics
             }
         }
 
-        foreach (var food in statistics.Food)
+        foreach (var food in statistics.Food.Where(food => food.FoodType.IsFood()))
             Add("food.available", food.Available, Dimension("foodType", food.FoodType.ToString()));
 
         var sources = world.Sources.Concat(world.Carcasses).ToArray();
-        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count);
+        var construction = world.ObserveBuilders();
+        Add("construction.projects_active", construction.Projects.Count);
+        Add("shelter.count", construction.Shelters.Count);
+        Add("shelter.capacity", construction.Shelters.Sum(shelter => shelter.Capacity));
+        Add("shelter.occupants", construction.Shelters.Sum(shelter => shelter.OccupantIds.Count));
+        foreach (var resource in new[] { FoodType.Wood, FoodType.Stone })
+            Add("materials.available", construction.Sources.Where(source => source.Resource == resource).Sum(source => source.Available),
+                Dimension("resourceType", resource.ToString()));
+        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count +
+            construction.Sources.Count + construction.Projects.Count + construction.Shelters.Count);
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
             Add("entity.count", sources.Count(source => source.Config.Kind == kind), Dimension("entityType", kind.ToString()));
+        Add("entity.count", construction.Sources.Count, Dimension("entityType", "MaterialSource"));
+        Add("entity.count", construction.Projects.Count, Dimension("entityType", "ConstructionProject"));
+        Add("entity.count", construction.Shelters.Count, Dimension("entityType", "Shelter"));
         Add("entity.count", world.ObserveSettlements().Count, Dimension("entityType", "Settlement"));
         Add("entity.count", world.Spawners.Count, Dimension("entityType", nameof(Spawner)));
         Add("entity.count", world.WaterSources.Count, Dimension("entityType", nameof(WaterSource)));
         foreach (var kind in Enum.GetValues<InventoryContainerKind>())
             Add("entity.count", containers.Count(container => container.Kind == kind), Dimension("entityType", kind.ToString()));
 
+        var builders = world.BuilderTotals;
+        Add("materials.gathered", builders.WoodGathered, Dimension("resourceType", "Wood"));
+        Add("materials.gathered", builders.StoneGathered, Dimension("resourceType", "Stone"));
+        Add("materials.deposited", builders.MaterialsDeposited);
+        Add("materials.withdrawn", builders.MaterialsWithdrawn);
+        Add("tools.crafted", builders.ToolsCrafted);
+        Add("construction.projects_initiated", builders.ProjectsInitiated);
+        Add("construction.work_seconds", (decimal)builders.ConstructionWorkSeconds);
+        Add("buildings.completed", builders.BuildingsCompleted);
+        Add("shelter.occupied_seconds", (decimal)builders.ShelterOccupiedSeconds);
+        Add("shelter.resting_seconds", (decimal)builders.ShelterRestingSeconds);
+        foreach (var resource in new[] { FoodType.Wood, FoodType.Stone, FoodType.StoneAxe })
+        {
+            var dimensions = Dimension("resourceType", resource.ToString());
+            Add("human.resources.carried", humans.Sum(human => human.Inventory?.Quantities.GetValueOrDefault(resource) ?? 0), dimensions);
+            Add("storage.resources.held", containers.Where(container => container.Kind == InventoryContainerKind.Storage)
+                .Sum(container => container.Inventory.Quantities.GetValueOrDefault(resource)), dimensions);
+            Add("dropped_resources.held", containers.Where(container => container.Kind == InventoryContainerKind.DroppedResources)
+                .Sum(container => container.Inventory.Quantities.GetValueOrDefault(resource)), dimensions);
+        }
         AddObservability(world, points);
         return points.ToArray();
 

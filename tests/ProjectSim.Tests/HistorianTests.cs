@@ -89,10 +89,10 @@ internal static class HistorianTests
         var journal = fixture.History;
         await journal.AppendAsync([
             journal.Record(1, 0, 0, "event", "WorldCreated", new { applicationVersion = "old" }),
-            Metric(journal, 2, 0, Point("population.living", 10), Point("population.spawned", 9)),
+            Metric(journal, 2, 0, Point("population.living", 10), Point("population.spawned", 9), Point("construction.work_seconds", 0)),
             Metric(journal, 3, 5, Point("population.living", 14), Point("population.spawned", 2),
-                Point("animal.average_hydration", 45)),
-            Metric(journal, 4, 10, Point("population.living", 0), Point("population.spawned", 5)),
+                Point("animal.average_hydration", 45), Point("construction.work_seconds", 20)),
+            Metric(journal, 4, 10, Point("population.living", 0), Point("population.spawned", 5), Point("construction.work_seconds", 60)),
             journal.Record(5, 10, 10, "event", "ApplicationUpgraded", new { currentVersion = "new" })
         ]);
         var facts = HistorianFacts.Build(journal, 0, 10, true, true);
@@ -107,6 +107,7 @@ internal static class HistorianTests
         Equal(1, hydration.MissingSamples);
         Equal(45m, hydration.Average);
         var spawned = facts.Statistics.Single(stat => stat.Metric == "population.spawned");
+        Equal(60m, facts.Statistics.Single(stat => stat.Metric == "construction.work_seconds").Delta);
         Equal(5m, spawned.Delta);
         Equal(1, spawned.CounterResets);
         Equal(0d, spawned.BaselineSeconds);
@@ -136,7 +137,7 @@ internal static class HistorianTests
             Population(2, 5, 1, 2, 3, 100, 40),
             observedJournal.Record(3, 6, 6, "lifecycle", "Death", new
             {
-                id = 42, species = "A", cause = "Dehydration", lifetime = new { observedSeconds = 6 },
+                id = 42, displayName = "Alva", species = "A", cause = "Dehydration", lifetime = new { observedSeconds = 6 },
                 death = new { cause = "Dehydration", ageSeconds = 6 },
                 diagnostics = Enumerable.Range(0, 10).Select(index => new { simulatedSeconds = index }).ToArray()
             }),
@@ -154,6 +155,7 @@ internal static class HistorianTests
         Equal(0d, balance.TurnoverFromSeconds);
         Equal(5d, balance.TurnoverToSeconds);
         Equal(1, instrumented.LifecycleCounts!.Single().Count);
+        Equal("Alva", instrumented.SelectedIndividuals!.Single().Payload.GetProperty("displayName").GetString());
         Equal(6, instrumented.SelectedIndividuals!.Single().Payload.GetProperty("diagnostics").GetArrayLength());
         Equal(1, instrumented.DefinitionChanges!.Length);
         var hungry = instrumented.Statistics.Single(stat => stat.Metric == "animal.hungry_seconds");

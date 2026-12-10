@@ -2,7 +2,7 @@ using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-internal sealed record DeceasedIndividual(int Id, string Species, double SimulatedSeconds, string Cause, double AgeSeconds);
+internal sealed record DeceasedIndividual(int Id, string Species, double SimulatedSeconds, string Cause, double AgeSeconds, string? DisplayName = null);
 internal sealed record IndividualRegistryPage(IReadOnlyList<DeceasedIndividual> Individuals, long? NextBefore);
 
 internal sealed record HistoryCursor(Guid TimelineId, long Sequence);
@@ -231,6 +231,7 @@ internal sealed class TimelineHistory
 
     public static bool MatchesDeath(DeceasedIndividual individual, string? search) =>
         string.IsNullOrEmpty(search) || (int.TryParse(search, out var id) ? individual.Id == id :
+            (individual.DisplayName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false) ||
             individual.Species.Contains(search, StringComparison.OrdinalIgnoreCase) ||
             individual.Cause.Contains(search, StringComparison.OrdinalIgnoreCase));
 
@@ -261,7 +262,8 @@ internal sealed class TimelineHistory
             !death.TryGetProperty("ageSeconds", out var age) || age.ValueKind != JsonValueKind.Number ||
             !age.TryGetDouble(out var ageSeconds) || !double.IsFinite(ageSeconds) || ageSeconds < 0)
             throw new InvalidDataException($"Invalid individual death at history sequence {record.Sequence}.");
-        locations.Add(new(new(individualId, species.GetString()!, record.SimulatedSeconds, cause.GetString()!, ageSeconds),
+        locations.Add(new(new(individualId, species.GetString()!, record.SimulatedSeconds, cause.GetString()!, ageSeconds,
+            payload.TryGetProperty("displayName", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() : null),
             descriptor, previous, record.Sequence));
     }
 

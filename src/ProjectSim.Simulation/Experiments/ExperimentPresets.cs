@@ -57,7 +57,8 @@ public static class ExperimentPresets
                     MinimumReproductiveAgeSeconds=97200,ReproductionCooldownSeconds=172800,Behavior=ForeverWorldPreset.BehaviorFor("Species B") },
                 PredatorSettings.SpeciesC with { InitialPopulation=1,InitialSatiety=140 }],
             Spawners=[new() { Species="Species C",Position=new(56,40),SpawnRadius=4,MinimumPopulation=1,DecisionIntervalSeconds=30 }]
-        })
+        }),
+        new ExperimentPreset("The First Builders",ForeverWorldBuilders.LabConfig)
     });
     public static ExperimentPreset Default => All[4];
 }

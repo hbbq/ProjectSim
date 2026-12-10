@@ -13,6 +13,7 @@ internal static class IndividualPayload
     public static object Biography(IndividualHistory individual, Position position, double ageSeconds, int? homeSettlementId) => new
     {
         individual.Id,
+        individual.DisplayName,
         individual.Species,
         isAlive = individual.Death is null,
         individual.BirthSimulatedSeconds,
@@ -37,7 +38,7 @@ internal static class IndividualPayload
             return Biography(individual, death.Position, death.AgeSeconds, death.HomeSettlementId);
         return new
         {
-            individual.Id, individual.Species, record.SimulatedSeconds, position = individual.BirthPosition,
+            individual.Id, individual.DisplayName, individual.Species, record.SimulatedSeconds, position = individual.BirthPosition,
             individual.BirthPosition, individual.Origin, individual.SpawnerId,
             parentIds = individual.ParentageKnown ? individual.ParentIds : null
         };
@@ -87,6 +88,10 @@ internal sealed partial class ExperimentHost
 
     private void RecordLifecycle(EcosystemSimulation world)
     {
+        foreach (var milestone in world.DrainBuilderEvents())
+            if (timeline is not null)
+                pendingHistory.Add(timeline.Record(++historySequence, milestone.Tick, milestone.SimulatedSeconds, "event",
+                    milestone.Type, milestone, payloadOptions: IndividualPayload.JsonOptions));
         foreach (var record in world.DrainLifecycleRecords())
         {
             var sequence = timeline is null ? ++labLifeSequence : ++historySequence;
@@ -95,7 +100,7 @@ internal sealed partial class ExperimentHost
                     record.Type, IndividualPayload.Lifecycle(record), payloadOptions: IndividualPayload.JsonOptions));
             if (record.Individual is { Death: { } death } profile)
                 pendingDeaths.Add(profile.Id, (sequence, profile,
-                    new(profile.Id, profile.Species, record.SimulatedSeconds, death.Cause.ToString(), death.AgeSeconds)));
+                    new(profile.Id, profile.Species, record.SimulatedSeconds, death.Cause.ToString(), death.AgeSeconds, profile.DisplayName)));
         }
     }
 }

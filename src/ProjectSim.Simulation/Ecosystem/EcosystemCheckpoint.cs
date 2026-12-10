@@ -15,7 +15,7 @@ public sealed record EcosystemCheckpoint(
     WaterSourceCheckpoint[]? WaterSources = null, int DehydrationDeaths = 0, long CompletedDrinks = 0,
     long AttackProbabilityFailures = 0, long AttackEligibilityFailures = 0,
     InventoryContainerCheckpoint[]? Storages = null, ResourceActivityTotals? ResourceTotals = null,
-    SettlementCheckpoint[]? Settlements = null, ObservabilityCheckpoint? Observability = null);
+    SettlementCheckpoint[]? Settlements = null, ObservabilityCheckpoint? Observability = null, BuilderCheckpoint? Builders = null);
 
 public sealed record WaterSourceCheckpoint(int Id);
 public sealed record SettlementCheckpoint(int Id, int[] AssociatedEntityIds);
@@ -27,7 +27,8 @@ public sealed record AnimalCheckpoint(
     int Id, string Species, AnimalOrigin Origin, Position Position, double Satiety, double AgeSeconds,
     double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
     ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null,
-    int? HomeSettlementId = null, double? AwayFromHomeSince = null, IndividualHistory? Individual = null);
+    int? HomeSettlementId = null, double? AwayFromHomeSince = null, IndividualHistory? Individual = null,
+    string? DisplayName = null, int? ShelterId = null);
 
 public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
 
@@ -42,7 +43,7 @@ public sealed record PlanCheckpoint(
 
 public sealed record ActivityCheckpoint(
     ActivityRequestCheckpoint Request, ActivityStatus Status, double ElapsedSeconds, string? Reason,
-    MovementCheckpoint? Movement, bool HoldsFoodReservation);
+    MovementCheckpoint? Movement, bool HoldsFoodReservation, bool HoldsResourceReservation = false, double? MaterialGatherDurationSeconds = null);
 
 public sealed record MovementCheckpoint(double InitialDistance, double RemainingDistance, Position? TrackedDestination = null);
 
@@ -57,6 +58,14 @@ public sealed record MovementCheckpoint(double InitialDistance, double Remaining
 [JsonDerivedType(typeof(ConsumeFromInventoryCheckpoint), "consumeFromInventory")]
 [JsonDerivedType(typeof(DepositCheckpoint), "deposit")]
 [JsonDerivedType(typeof(WithdrawCheckpoint), "withdraw")]
+[JsonDerivedType(typeof(GatherMaterialCheckpoint), "gatherMaterial")]
+[JsonDerivedType(typeof(CraftCheckpoint), "craft")]
+[JsonDerivedType(typeof(StartConstructionCheckpoint), "startConstruction")]
+[JsonDerivedType(typeof(DeliverMaterialCheckpoint), "deliverMaterial")]
+[JsonDerivedType(typeof(BuildCheckpoint), "build")]
+[JsonDerivedType(typeof(EnterShelterCheckpoint), "enterShelter")]
+[JsonDerivedType(typeof(RestInShelterCheckpoint), "restInShelter")]
+[JsonDerivedType(typeof(LeaveShelterCheckpoint), "leaveShelter")]
 public abstract record ActivityRequestCheckpoint;
 
 public sealed record MoveToCheckpoint(Position Destination, MovementMode Mode, double Range, int? SourceId, int? PreyId = null) : ActivityRequestCheckpoint;
@@ -69,6 +78,14 @@ public sealed record DepositCheckpoint(int TargetId, FoodType FoodType, int Quan
 public sealed record WithdrawCheckpoint(int TargetId, FoodType FoodType, int Quantity) : ActivityRequestCheckpoint;
 public sealed record WaitCheckpoint(double DurationSeconds, string Name) : ActivityRequestCheckpoint;
 public sealed record SpawnAnimalCheckpoint : ActivityRequestCheckpoint;
+public sealed record GatherMaterialCheckpoint(int SourceId) : ActivityRequestCheckpoint;
+public sealed record CraftCheckpoint(RecipeKind Recipe) : ActivityRequestCheckpoint;
+public sealed record StartConstructionCheckpoint(int SettlementId) : ActivityRequestCheckpoint;
+public sealed record DeliverMaterialCheckpoint(int ProjectId, FoodType Resource, int Quantity) : ActivityRequestCheckpoint;
+public sealed record BuildCheckpoint(int ProjectId, double WorkSeconds) : ActivityRequestCheckpoint;
+public sealed record EnterShelterCheckpoint(int ShelterId) : ActivityRequestCheckpoint;
+public sealed record RestInShelterCheckpoint(int ShelterId, double RestSeconds) : ActivityRequestCheckpoint;
+public sealed record LeaveShelterCheckpoint : ActivityRequestCheckpoint;
 
 public sealed partial class EcosystemSimulation
 {
@@ -83,13 +100,14 @@ public sealed partial class EcosystemSimulation
             Spawners = Config.Spawners.ToArray(),
             WaterSources = Config.WaterSources.ToArray(),
             Storages = Config.Storages.Select(DetachStorage).ToArray(),
-            Settlements = Config.Settlements.Select(DetachSettlement).ToArray()
+            Settlements = Config.Settlements.Select(DetachSettlement).ToArray(),
+            MaterialSources = Config.MaterialSources.ToArray()
         };
         return new(config, Clock.Tick, Clock.SimulatedSeconds, nextEntityId, random.State, executionRandom.State, nextHistoryAt,
             sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
                 a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture(),
-                a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id))).ToArray(),
+                a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id), a.DisplayName, a.ShelterId)).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray(),
@@ -101,7 +119,8 @@ public sealed partial class EcosystemSimulation
                 .Concat(droppedResources.Select(container => new InventoryContainerCheckpoint(container.Id,
                     container.Inventory.Capture(), container.Position, container.Inventory.Capacity))).ToArray(), ResourceTotals,
             settlements.Select(settlement => new SettlementCheckpoint(settlement.Id, settlement.AssociatedEntityIds.ToArray())).ToArray(),
-            new(ObservabilityTotals, lifecycleRecords.Select(record => record with { Individual = DetachIndividual(record.Individual) }).ToArray()));
+            new(ObservabilityTotals, lifecycleRecords.Select(record => record with { Individual = DetachIndividual(record.Individual) }).ToArray(),
+                builderEvents.ToArray()), CaptureBuilders());
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -113,7 +132,9 @@ public sealed partial class EcosystemSimulation
         ActivityCheckpoint? current = execution.Current is { } activity ? new(
             CaptureRequest(execution.CurrentRequest!), activity.Status, activity.ElapsedSeconds, activity.Reason,
             (activity as MoveToActivity)?.CaptureMovement(), activity is ConsumeFoodActivity { HasReservation: true }
-                or GatherActivity { HasReservation: true } or ConsumeFromInventoryActivity { HasReservation: true }) : null;
+                or GatherActivity { HasReservation: true } or ConsumeFromInventoryActivity { HasReservation: true },
+            activity is GatherMaterialActivity { HasReservation: true } or CraftActivity { HasReservation: true },
+            (activity as GatherMaterialActivity)?.DurationSeconds) : null;
         return new(agent.Settings, agent.NextDecisionAt, agent.RequestsIssued, agent.ResultsApplied,
             lastRequest is null ? null : new(lastRequest.RequestId, lastRequest.RequestedAt, lastRequest.ApplyAt, lastRequest.Policy),
             agent.LastAppliedAt, agent.LastComputationMilliseconds, agent.LastDecisionError, agent.DecisionPending,
@@ -131,6 +152,14 @@ public sealed partial class EcosystemSimulation
         DepositRequest deposit => new DepositCheckpoint(deposit.TargetId, deposit.FoodType, deposit.Quantity),
         WithdrawRequest withdraw => new WithdrawCheckpoint(withdraw.TargetId, withdraw.FoodType, withdraw.Quantity),
         WaitRequest wait => new WaitCheckpoint(wait.DurationSeconds, wait.Name),
+        GatherMaterialRequest gather => new GatherMaterialCheckpoint(gather.SourceId),
+        CraftRequest craft => new CraftCheckpoint(craft.Recipe),
+        StartConstructionRequest start => new StartConstructionCheckpoint(start.SettlementId),
+        DeliverMaterialRequest deliver => new DeliverMaterialCheckpoint(deliver.ProjectId, deliver.Resource, deliver.Quantity),
+        BuildRequest build => new BuildCheckpoint(build.ProjectId, build.WorkSeconds),
+        EnterShelterRequest enter => new EnterShelterCheckpoint(enter.ShelterId),
+        RestInShelterRequest rest => new RestInShelterCheckpoint(rest.ShelterId, rest.RestSeconds),
+        LeaveShelterRequest => new LeaveShelterCheckpoint(),
         SpawnAnimalRequest => new SpawnAnimalCheckpoint(),
         _ => throw new InvalidOperationException($"Activity {request.Label} cannot be saved.")
     };
@@ -158,9 +187,9 @@ public sealed partial class EcosystemSimulation
         Require(saved.Tick >= 0 && double.IsFinite(saved.SimulatedSeconds) &&
             saved.SimulatedSeconds == saved.Tick * Clock.TickSeconds, "Tick and simulated time disagree.");
         Clock.Restore(saved.Tick);
-        RestoreObservability(saved.Observability);
         Require(saved.LastAllocatedEntityId >= 0 && saved.LastAllocatedEntityId < int.MaxValue, "Invalid last allocated identity.");
         nextEntityId = saved.LastAllocatedEntityId;
+        RestoreObservability(saved.Observability);
         random.State = saved.WorldRandomState;
         executionRandom.State = saved.ExecutionRandomState;
         Require(AtOrAfterNow(saved.NextHistoryAt), "Invalid next history sample time.");
@@ -242,6 +271,8 @@ public sealed partial class EcosystemSimulation
             settlements.Add(new(state.Id, config, state.AssociatedEntityIds));
         }
 
+        RestoreBuilders(saved.Builders, AddId);
+
         var definitions = Config.Species.ToDictionary(s => s.Name, StringComparer.Ordinal);
         var liveAnimals = new Dictionary<int, AnimalCheckpoint>();
         foreach (var animal in saved.Animals!)
@@ -255,7 +286,10 @@ public sealed partial class EcosystemSimulation
                 InPast(animal.AgeSeconds) &&
                 Nonnegative(animal.Speed) && Nonnegative(animal.BasalEnergyPerSecond) &&
                 double.IsFinite(animal.MaximumLifespanSeconds) && animal.MaximumLifespanSeconds > animal.AgeSeconds &&
-                Nonnegative(animal.NextReproductionAgeSeconds), $"Invalid state for animal {animal.Id}.");
+                Nonnegative(animal.NextReproductionAgeSeconds) &&
+                (species.Human is null ? animal.DisplayName is null :
+                    Config.MaterialSources.Length == 0 && animal.DisplayName is null || !string.IsNullOrWhiteSpace(animal.DisplayName)),
+                $"Invalid state for animal {animal.Id}.");
             liveAnimals.Add(animal.Id, animal);
         }
 
@@ -279,6 +313,7 @@ public sealed partial class EcosystemSimulation
                 var species = definitions[animal.Species];
                 var restored = new Animal(animal, species) { Origin = animal.Origin };
                 SetHome(restored, animal.HomeSettlementId);
+                RestoreOccupancy(restored);
                 if (restored.AwayFromHomeSince is not null && animal.AwayFromHomeSince is double since && InPast(since))
                     restored.AwayFromHomeSince = since;
                 var home = HomeOf(restored);
@@ -304,6 +339,7 @@ public sealed partial class EcosystemSimulation
 
         Require(sources.All(source => source.Food + source.GatherReservations <= source.Capacity),
             "Invalid gathering reservations.");
+        ValidateBuilderReservations();
         ResourceTotals = saved.ResourceTotals ?? new();
         Require(ResourceTotals is { Gathered: >= 0, Consumed: >= 0, Deposited: >= 0, Withdrawn: >= 0 },
             "Invalid resource activity totals.");
@@ -359,10 +395,12 @@ public sealed partial class EcosystemSimulation
                 ? behavior.Kind is not (AnimalBehavior.Wander or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.Flee or AnimalBehavior.ReturnHome)
                 : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize
                     or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.SeekWater or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.Flee
-                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome) &&
+                    or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome
+                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest) &&
             (behavior.TargetId is int target ? ValidTargetId(target) && target != animal.Id &&
                 behavior.Kind is AnimalBehavior.Hunt or AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.SeekWater
                     or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome
+                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest
                 : behavior.Kind is not (AnimalBehavior.Hunt or AnimalBehavior.SeekWater or AnimalBehavior.ReturnHome)) &&
             (behavior.Kind != AnimalBehavior.ReturnHome || home is not null && behavior.TargetId == home.Id &&
                 behavior.Destination is Position homeDestination && home.Contains(homeDestination)) &&
@@ -444,6 +482,11 @@ public sealed partial class EcosystemSimulation
         Require(active.Movement is null || activity is MoveToActivity, "Unexpected movement state.");
         Require(!active.HoldsFoodReservation || running && activity is ConsumeFoodActivity or GatherActivity or ConsumeFromInventoryActivity,
             "Unexpected food reservation.");
+        Require(!active.HoldsResourceReservation || running && activity is GatherMaterialActivity or CraftActivity,
+            "Unexpected crafting or material gathering reservation.");
+        Require(active.MaterialGatherDurationSeconds is null || activity is GatherMaterialActivity,
+            "Unexpected material gathering duration.");
+        EcosystemActorContext? context = animal is null ? null : new(this, animal);
         switch (activity)
         {
             case MoveToActivity move:
@@ -492,6 +535,31 @@ public sealed partial class EcosystemSimulation
                     "Invalid running drinking activity or missing water source.");
                 drink.RestoreSource(water);
                 break;
+            case GatherMaterialActivity gatherMaterial:
+                var materialSource = FindMaterialSource(gatherMaterial.TargetId!.Value);
+                var gatherSeconds = active.MaterialGatherDurationSeconds;
+                Require(!running || active.HoldsResourceReservation && materialSource is not null &&
+                    GatherMaterialActivity.CanGather(animal!, materialSource) && gatherSeconds is double seconds &&
+                    (seconds == materialSource.Config.GatherDurationSeconds || materialSource.Config.Resource == FoodType.Wood &&
+                        seconds == materialSource.Config.GatherDurationSeconds * .5) &&
+                    active.ElapsedSeconds + 1e-9 < seconds && animal!.Inventory!.TryReserveSlot(materialSource.Config.Resource),
+                    "Invalid running material gather or missing capacity reservation.");
+                gatherMaterial.RestoreSource(materialSource, gatherSeconds, active.HoldsResourceReservation);
+                break;
+            case CraftActivity craft:
+                Require(!running || active.HoldsResourceReservation && active.ElapsedSeconds + 1e-9 < craft.DurationSeconds &&
+                    craft.RestoreReservation(animal!), "Invalid running crafting or missing input reservations.");
+                break;
+            case BuildActivity build:
+                // A later worker in the same execution boundary can finish this worker's project.
+                Require(!running || active.ElapsedSeconds + 1e-9 < build.DurationSeconds &&
+                    (FindProject(build.TargetId!.Value) is null || build.Valid(context!)),
+                    "Invalid running construction work.");
+                break;
+            case RestInShelterActivity rest:
+                Require(!running || active.ElapsedSeconds + 1e-9 < rest.DurationSeconds && rest.Valid(context!),
+                    "Invalid running shelter rest.");
+                break;
             case AttackActivity attack:
                 var duration = animal!.Species.Predator?.AttackRecoverySeconds;
                 Require(!running || duration is not null && active.ElapsedSeconds + 1e-9 < duration, "Invalid attack recovery.");
@@ -526,6 +594,19 @@ public sealed partial class EcosystemSimulation
             Enum.IsDefined(deposit.FoodType) && deposit.Quantity > 0 => new DepositRequest(deposit.TargetId, deposit.FoodType, deposit.Quantity),
         WithdrawCheckpoint withdraw when animal?.Inventory is not null && ValidTargetId(withdraw.TargetId) &&
             Enum.IsDefined(withdraw.FoodType) && withdraw.Quantity > 0 => new WithdrawRequest(withdraw.TargetId, withdraw.FoodType, withdraw.Quantity),
+        GatherMaterialCheckpoint gather when animal?.Inventory is not null && ValidTargetId(gather.SourceId) =>
+            new GatherMaterialRequest(gather.SourceId),
+        CraftCheckpoint craft when animal?.Inventory is not null && Recipes.Find(craft.Recipe) is not null => new CraftRequest(craft.Recipe),
+        StartConstructionCheckpoint start when animal?.Inventory is not null && ValidTargetId(start.SettlementId) =>
+            new StartConstructionRequest(start.SettlementId),
+        DeliverMaterialCheckpoint deliver when animal?.Inventory is not null && ValidTargetId(deliver.ProjectId) &&
+            deliver.Resource.IsMaterial() && deliver.Quantity > 0 => new DeliverMaterialRequest(deliver.ProjectId, deliver.Resource, deliver.Quantity),
+        BuildCheckpoint build when animal?.Inventory is not null && ValidTargetId(build.ProjectId) &&
+            Nonnegative(build.WorkSeconds) && build.WorkSeconds > 0 => new BuildRequest(build.ProjectId, build.WorkSeconds),
+        EnterShelterCheckpoint enter when animal?.Inventory is not null && ValidTargetId(enter.ShelterId) => new EnterShelterRequest(enter.ShelterId),
+        RestInShelterCheckpoint rest when animal?.Inventory is not null && ValidTargetId(rest.ShelterId) &&
+            Nonnegative(rest.RestSeconds) && rest.RestSeconds > 0 => new RestInShelterRequest(rest.ShelterId, rest.RestSeconds),
+        LeaveShelterCheckpoint when animal?.Inventory is not null => new LeaveShelterRequest(),
         SpawnAnimalCheckpoint when animal is null => new SpawnAnimalRequest(),
         _ => throw new InvalidDataException("Invalid or incompatible activity request.")
     };

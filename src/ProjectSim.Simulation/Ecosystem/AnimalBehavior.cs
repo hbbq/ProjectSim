@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome, Builder, ShelterRest }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,
@@ -154,6 +154,8 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         if(selection<restWeight)
         {
             var duration=Sample(random,settings.MinRestSeconds,settings.MaxRestSeconds);
+            var sheltered = RestInAvailableShelter(observation, animal, duration);
+            if (sheltered is not null) return ValueTask.FromResult<Decision<EcosystemActorContext>>(sheltered);
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(Decision(
                 new(AnimalBehavior.Rest,null,null,Array.Empty<int>(),null),new WaitRequest(duration,"Rest")) with { NewDurationSeconds=duration });
         }

@@ -10,7 +10,7 @@ internal static class IndividualRegistryTests
             await timeline.AppendAsync([
                 timeline.Record(1, 1, 1, "event", "WorldCreated", new { }),
                 Death(timeline, 2, 45, "Species A", "OldAge"),
-                Death(timeline, 3, 10, "Species B", "Predation")
+                Death(timeline, 3, 10, "Species B", "Predation", "Alva")
             ]);
             Check(timeline.RecentEvents(10).Count == 1, "Routine deaths appeared as milestones.");
             Check(timeline.Query("lifecycle", null, null, null, 10).Records.Count == 2, "Lifecycle query lost a record.");
@@ -20,6 +20,9 @@ internal static class IndividualRegistryTests
 
             var restored = TimelineHistory.Restore(directory, world, timeline.PublishedCursor);
             var profile = restored.ReadDeath(10) ?? throw new InvalidOperationException("Death was lost on restore.");
+            Check(restored.SearchDeaths("Alva", long.MaxValue, 10).Single().Summary.Id == 10, "Persistent human name lookup failed.");
+            Check(restored.SearchDeaths("45", long.MaxValue, 1).Single().Summary.DisplayName is null, "An unnamed historic individual acquired a name.");
+            Check(profile.GetProperty("displayName").GetString() == "Alva", "Biography lost its human name.");
             Check(profile.GetProperty("lifetime").GetProperty("observedSeconds").GetDouble() == 12, "Lifetime was lost on restore.");
             Check(profile.GetProperty("diagnostics").GetArrayLength() == 1, "Death diagnostics were lost on restore.");
 
@@ -34,10 +37,10 @@ internal static class IndividualRegistryTests
         }
     }
 
-    private static HistoryRecord Death(TimelineHistory timeline, long sequence, int id, string species, string cause) =>
+    private static HistoryRecord Death(TimelineHistory timeline, long sequence, int id, string species, string cause, string? displayName = null) =>
         timeline.Record(sequence, sequence, sequence, "lifecycle", "Death", new
         {
-            id, species, death = new { cause, ageSeconds = 12 },
+            id, displayName, species, death = new { cause, ageSeconds = 12 },
             lifetime = new { observedSeconds = 12 },
             diagnostics = new[] { new { simulatedSeconds = sequence } }
         });

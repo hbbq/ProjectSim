@@ -24,6 +24,10 @@ public sealed partial class ForagingController
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,Math.Max(1,reserve));
         }
 
+        if (human.HasPlan && current.Kind == AnimalBehavior.ShelterRest) return new(null, current);
+        if (human.HasPlan && current.Kind == AnimalBehavior.Builder && BuilderDaytime(observation) && carried >= reserve)
+            return new(null, current);
+
         // Finish a resource operation before selecting another task. Need and danger checks run first.
         if(activity is "Gather" or "Deposit" or "Withdraw") return new(null,current);
         if(current.Kind==AnimalBehavior.ReturnHome && activity=="MoveTo" && human.HomeSettlement is not null &&
@@ -73,6 +77,8 @@ public sealed partial class ForagingController
             return null;
         if(carried<reserve)
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.Gather,reserve);
+        var builderTask = ChooseBuilderTask(observation, human, random);
+        if (builderTask is not null) return builderTask;
         if(inventory.Available>0 && storage is not null &&
             storage.Inventory.Occupied<human.Human.SharedStorageTarget && random.NextDouble()<.25)
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.GatherForStorage,

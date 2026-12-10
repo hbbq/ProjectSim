@@ -194,6 +194,7 @@ public sealed partial class EcosystemSimulation
             new Dictionary<string, AnimalBehaviorConfig> { [observer.Species.Name] = observer.Species.Behavior });
         return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
-            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime);
+            settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime,
+            Builders: observer.Species.Human is null ? null : ObserveBuilders());
     }
 }

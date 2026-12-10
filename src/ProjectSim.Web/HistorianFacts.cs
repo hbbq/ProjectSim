@@ -47,7 +47,9 @@ internal static class HistorianFacts
         "animal.observed_seconds", "animal.hungry_seconds", "animal.thirsty_seconds",
         "animal.critical_reserve_seconds", "animal.critical_satiety_seconds", "animal.critical_hydration_seconds",
         "food.consumed", "water.hydration_received",
-        "hunting.attacks_rejected", "storage.transferred"
+        "hunting.attacks_rejected", "storage.transferred", "materials.gathered", "materials.deposited", "materials.withdrawn",
+        "tools.crafted", "construction.projects_initiated", "construction.work_seconds", "buildings.completed",
+        "shelter.occupied_seconds", "shelter.resting_seconds"
     };
 
     public static HistorianEvidence Build(TimelineHistory history, double start, double end,
@@ -83,7 +85,7 @@ internal static class HistorianFacts
         var versionRecord = history.LatestAtOrBefore("event", start, "ApplicationUpgraded") ??
             history.LatestAtOrBefore("event", start, "WorldCreated");
         var startVersion = ReadVersion(versionRecord);
-        foreach (var type in new[] { "WorldObservabilityIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
+        foreach (var type in new[] { "WorldObservabilityIntroduced", "BuildersIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
         {
             var definitionBaseline = history.LatestAtOrBefore("event", start, type);
             if (definitionBaseline is not null) AddDefinitionChange(definitionBaseline);
@@ -103,7 +105,7 @@ internal static class HistorianFacts
                     firstUtc = firstUtc is null || record.AtUtc < firstUtc ? record.AtUtc : firstUtc;
                     if (record.Category == "event")
                     {
-                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced")
+                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced" or "BuildersIntroduced")
                         {
                             AddDefinitionChange(record);
                         }
@@ -318,7 +320,7 @@ internal static class HistorianFacts
     {
         if (payload.ValueKind != JsonValueKind.Object) return JsonSerializer.SerializeToElement(new { unavailable = true });
         var fields = new Dictionary<string, object?>();
-        foreach (var name in new[] { "id", "species", "position", "simulatedSeconds", "birthSimulatedSeconds",
+        foreach (var name in new[] { "id", "displayName", "species", "position", "simulatedSeconds", "birthSimulatedSeconds",
             "birthPosition", "origin", "parentIds", "parentageKnown", "spawnerId", "cause", "death", "lifetime" })
             if (payload.TryGetProperty(name, out var value))
                 fields[name] = name == "lifetime" ? CompactLifetime(value) : value.GetRawText().Length <= 3000 ? value.Clone() :

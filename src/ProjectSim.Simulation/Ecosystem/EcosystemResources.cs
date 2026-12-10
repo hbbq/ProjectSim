@@ -33,7 +33,7 @@ public sealed partial class EcosystemSimulation
         new(id, config.Position, config.InteractionRange, new Inventory(config.Capacity, config.AcceptedTypes), InventoryContainerKind.Storage);
 
     private static InventoryContainer CreateDroppedResources(int id, Position position, int capacity) =>
-        new(id, position, GroundInteractionRange, new Inventory(capacity, [FoodType.Apple, FoodType.Berry]), InventoryContainerKind.DroppedResources);
+        new(id, position, GroundInteractionRange, new Inventory(capacity, Enum.GetValues<FoodType>()), InventoryContainerKind.DroppedResources);
 
     internal FoodSourceConfig? FindStoredFood(FoodType type) => storedFood.GetValueOrDefault(type);
 
@@ -47,7 +47,8 @@ public sealed partial class EcosystemSimulation
     {
         if (id == actor.Id) return null;
         if (FindContainer(id) is { } container)
-            return (!deposit || container.Kind == InventoryContainerKind.Storage) &&
+            return (container.Kind != InventoryContainerKind.Storage || !container.Inventory.Accepts(FoodType.Wood) || HomeOf(actor)?.AssociatedEntityIds.Contains(container.Id) == true) &&
+                (!deposit || container.Kind == InventoryContainerKind.Storage) &&
                 actor.Position.DistanceTo(container.Position) <= container.InteractionRange ? container.Inventory : null;
         if (animalById.TryGetValue(id, out var other) && other.IsAlive &&
             actor.Position.DistanceTo(other.Position) <= GroundInteractionRange) return other.Inventory;
@@ -67,11 +68,12 @@ public sealed partial class EcosystemSimulation
     internal void RecordGather() => ResourceTotals = ResourceTotals with { Gathered = ResourceTotals.Gathered + 1 };
     internal void RecordInventoryMeal() => ResourceTotals = ResourceTotals with { Consumed = ResourceTotals.Consumed + 1 };
 
-    internal void RecordTransfer(bool deposit, int quantity)
+    internal void RecordTransfer(FoodType resource, bool deposit, int quantity)
     {
-        ResourceTotals = deposit
-            ? ResourceTotals with { Deposited = ResourceTotals.Deposited + quantity }
-            : ResourceTotals with { Withdrawn = ResourceTotals.Withdrawn + quantity };
+        if (resource.IsFood())
+            ResourceTotals = deposit
+                ? ResourceTotals with { Deposited = ResourceTotals.Deposited + quantity }
+                : ResourceTotals with { Withdrawn = ResourceTotals.Withdrawn + quantity };
         if (!deposit) droppedResources.RemoveAll(container => container.Inventory.Occupied == 0);
     }
 
@@ -82,8 +84,8 @@ public sealed partial class EcosystemSimulation
         var living = animals.Where(animal => animal.Species.Human is not null).ToArray();
         var consuming = living.Count(animal => Actor(animal.Id).Execution.Current is ConsumeFromInventoryActivity { HasReservation: true });
         return new(living.Length, humans.Sum(species => births[species.Name]), humans.Sum(species => deaths[species.Name]),
-            humans.Sum(species => spawned[species.Name]), living.Sum(animal => animal.Inventory!.UnreservedUnits) + consuming,
-            storages.Sum(container => container.Inventory.Occupied),
+            humans.Sum(species => spawned[species.Name]), living.Sum(animal => animal.Inventory!.Observe().Quantities.Where(pair => pair.Key.IsFood()).Sum(pair => pair.Value)) + consuming,
+            storages.Sum(container => container.Inventory.Observe().Quantities.Where(pair => pair.Key.IsFood()).Sum(pair => pair.Value)),
             living.Count(animal => animal.Behavior.Kind is AnimalBehavior.Gather or AnimalBehavior.GatherForStorage), consuming,
             living.Count(animal => animal.Behavior.Kind == AnimalBehavior.Deposit),
             living.Count(animal => animal.Behavior.Kind == AnimalBehavior.Withdraw), ResourceTotals);

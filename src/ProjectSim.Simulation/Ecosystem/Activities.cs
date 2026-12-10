@@ -44,6 +44,7 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
             return ActivityOutcome.Fail;
         }
         if (!TryResolveDestination(context, out var destination)) return ActivityOutcome.Fail;
+        context.World.LeaveShelter(context.Animal);
         initialDistance = remainingDistance = context.Animal.Position.DistanceTo(destination);
         return remainingDistance <= request.Range ? ActivityOutcome.Complete : ActivityOutcome.Continue;
     }
@@ -73,7 +74,7 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
             return false;
         }
         if (request.SourceId is int sourceId &&
-            context.World.FindWater(sourceId) is null && !context.World.HasInventoryTarget(sourceId) &&
+            context.World.FindWater(sourceId) is null && !context.World.HasInventoryTarget(sourceId) && !context.World.HasBuilderTarget(sourceId) &&
             (context.World.FindFood(sourceId) is not { } source || source.IsExpired(context.World.Clock.SimulatedSeconds)))
         {
             Reason = "Source is no longer available";

@@ -44,7 +44,8 @@ try
                     builder.Configuration.GetValue("World:RefineBehavior", false),
                     builder.Configuration.GetValue("World:IntroduceHumans", false),
                     builder.Configuration.GetValue("World:IntroduceSettlements", false),
-                    builder.Configuration.GetValue("World:IntroduceObservability", false));
+                    builder.Configuration.GetValue("World:IntroduceObservability", false),
+                    builder.Configuration.GetValue("World:IntroduceBuilders", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -260,13 +261,13 @@ internal sealed partial class ExperimentHost : IDisposable
                 species = statistics.Species.Select(s => new { s.Name, s.Living }).ToArray(),
                 statistics.Food,
                 containers = world.ObserveContainers(),
-                world.WorldTime, settlements = world.ObserveSettlements(),
+                world.WorldTime, settlements = world.ObserveSettlements(), observation.Builders,
                 sources = observation.Sources.Select(s => new { s.Id, s.Kind, s.FoodType, s.X, s.Y, s.Food, s.Capacity }).ToArray(),
                 waterSources = observation.WaterSources.Select(s => new { s.Id, s.X, s.Y }).ToArray(),
                 spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
                 animals = observation.Animals.Select(a => new
                 {
-                    a.Id, a.Species, a.X, a.Y, a.Behavior, a.CurrentActivity,
+                    a.Id, a.Species, a.DisplayName, a.ShelterId, a.X, a.Y, a.Behavior, a.CurrentActivity,
                     targetSourceId = a.Behavior == AnimalBehavior.Hunt ? null : a.TargetSourceId,
                     hungry = a.Satiety < a.HungerThreshold,
                     thirsty = a.Hydration < a.HydrationSettings.ThirstThreshold,
@@ -297,7 +298,7 @@ internal sealed partial class ExperimentHost : IDisposable
             session.IsRunning, session.StepPending, session.Speed, executionState, isWaitingForDecisions = waiting,
             world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.WaterSources, observation.Animals,
             Containers = world.ObserveContainers(), world.ResourceTotals,
-            world.WorldTime, Settlements = world.ObserveSettlements(),
+            world.WorldTime, Settlements = world.ObserveSettlements(), observation.Builders,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
             statistics.PredationDeaths, statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,

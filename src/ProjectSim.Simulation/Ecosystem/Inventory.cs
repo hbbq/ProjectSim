@@ -97,6 +97,8 @@ public sealed record InventoryCheckpoint(Dictionary<FoodType, int> Quantities);
 public sealed record HumanConfig
 {
     public int InventoryCapacity { get; init; } = 10;
+    public double BuilderPreference { get; init; } = .65;
+    public double CraftAxePreference { get; init; } = .35;
     public int DesiredFoodReserve { get; init; } = 3;
     public int SharedStorageTarget { get; init; } = 12;
     public int? DesignatedStorageIndex { get; init; }

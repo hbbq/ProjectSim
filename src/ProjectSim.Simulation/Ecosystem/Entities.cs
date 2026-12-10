@@ -103,6 +103,8 @@ public sealed class Animal : Entity, ISpatial, INourishable
         if ((Inventory is null) != (state.Inventory is null)) throw new InvalidDataException("Inventory does not match species.");
         if (state.Inventory is { } inventory) Inventory!.Restore(inventory);
         Position = state.Position;
+        DisplayName = state.DisplayName;
+        ShelterId = state.ShelterId;
         Speed = state.Speed;
         BasalEnergyPerSecond = state.BasalEnergyPerSecond;
         MaximumLifespanSeconds = state.MaximumLifespanSeconds;
@@ -114,11 +116,13 @@ public sealed class Animal : Entity, ISpatial, INourishable
 
     public AnimalBehaviorState Behavior { get; internal set; } = AnimalBehaviorState.None;
     public int? HomeSettlementId { get; internal set; }
+    public string? DisplayName { get; internal set; }
+    public int? ShelterId { get; internal set; }
     internal double? AwayFromHomeSince { get; set; }
     public SpeciesDefinition Species { get; }
     public Inventory? Inventory { get; }
     private static Inventory? CreateInventory(SpeciesDefinition species) => species.Human is { } human
-        ? new Inventory(human.InventoryCapacity, [FoodType.Apple, FoodType.Berry]) : null;
+        ? new Inventory(human.InventoryCapacity, [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe]) : null;
     public AnimalOrigin Origin { get; internal set; }
     public Position Position { get; private set; }
     public double Speed { get; }
@@ -140,12 +144,12 @@ public sealed class Animal : Entity, ISpatial, INourishable
         Satiety=Math.Max(0,Satiety-energy);
         if(Satiety<=0) DeathCause=Ecosystem.DeathCause.Starvation;
     }
-    internal void AdvanceMetabolism(double seconds)
+    internal void AdvanceMetabolism(double seconds, double basalMultiplier = 1)
     {
         if(!IsAlive) return;
         AgeSeconds+=seconds;
-        Consume(BasalEnergyPerSecond*seconds);
-        ConsumeWater(Species.Hydration.BasalWaterPerSecond*seconds);
+        Consume(BasalEnergyPerSecond*seconds*basalMultiplier);
+        ConsumeWater(Species.Hydration.BasalWaterPerSecond*seconds*basalMultiplier);
         if(IsAlive && AgeSeconds+1e-9>=MaximumLifespanSeconds) DeathCause=Ecosystem.DeathCause.OldAge;
     }
     internal void Feed(double energy) { if(IsAlive) Satiety=Math.Min(MaxSatiety,Satiety+energy); }
@@ -167,6 +171,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
         ConsumeWater(distance*Species.Hydration.WaterPerMeter*parameters.WaterCostPerMeterMultiplier);
         return distance;
     }
+    internal void SetPosition(Position position) => Position = position;
     internal void KillByPredation() => DeathCause = Ecosystem.DeathCause.Predation;
     internal void PayReproduction()
     {
@@ -190,11 +195,11 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null,
     InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null,
     int? HomeSettlementId=null, HomeSettlementObservation? HomeSettlement=null, double? DistanceFromHome=null,
-    double? SecondsAwayFromHome=null, bool IsAtHome=false)
+    double? SecondsAwayFromHome=null, bool IsAtHome=false, string? DisplayName=null, int? ShelterId=null)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,
-    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null);
+    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null, BuilderObservation? Builders=null);
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);

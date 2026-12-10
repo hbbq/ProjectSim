@@ -6,7 +6,7 @@ namespace ProjectSim.Ecosystem;
 [JsonConverter(typeof(JsonStringEnumConverter<ExperimentKind>))]
 public enum ExperimentKind { AppleWorld, PopulationDynamics }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodType>))]
-public enum FoodType { Apple, Berry, Meat }
+public enum FoodType { Apple, Berry, Meat, Wood, Stone, StoneAxe }
 [JsonConverter(typeof(JsonStringEnumConverter<FoodSourceKind>))]
 public enum FoodSourceKind { AppleTree, BerryBush, Carcass }
 
@@ -80,6 +80,7 @@ public sealed record EcosystemConfig
     public CarcassConfig? Carcass { get; init; }
     public WaterSourceConfig[] WaterSources { get; init; } = [];
     public StorageConfig[] Storages { get; init; } = [];
+    public MaterialSourceConfig[] MaterialSources { get; init; } = [];
     public SettlementConfig[] Settlements { get; init; } = [];
     public WorldClockConfig DayNight { get; init; } = new();
     public IndividualDiagnosticsConfig Diagnostics { get; init; } = new();
@@ -104,7 +105,11 @@ public sealed record EcosystemConfig
         Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&
             bounds.Contains(storage.Position) && storage.Capacity is >= 1 and <= 100000 &&
             In(storage.InteractionRange, .001, 10000) && storage.AcceptedTypes is { Length: > 0 } &&
-            storage.AcceptedTypes.All(type => type is FoodType.Apple or FoodType.Berry)), "Invalid storage configuration.");
+            storage.AcceptedTypes.All(Enum.IsDefined)), "Invalid storage configuration.");
+        Check(MaterialSources is not null && MaterialSources.Length <= 500 && MaterialSources.All(source => source is not null &&
+            source.Resource.IsMaterial() && bounds.Contains(source.Position) && source.Capacity is >= 1 and <= 100000 &&
+            In(source.GatherDurationSeconds, .001) && In(source.InteractionRange, .001, 10000) &&
+            (source.ReplenishmentSeconds is null || In(source.ReplenishmentSeconds.Value, .001))), "Invalid material sources.");
         Check(DayNight is not null, "Missing day/night clock settings.");
         DayNight!.Validate();
         Check(Settlements is not null && Settlements.All(settlement => settlement is not null &&
@@ -132,7 +137,7 @@ public sealed record EcosystemConfig
             Check(!string.IsNullOrWhiteSpace(s.Name)&&s.Name.Length<=80&&s.InitialPopulation>=0,"Invalid species name or population.");
             Check(In(s.MovementSpeed,0,10000)&&In(s.BasalEnergyPerSecond,0)&&In(s.MovementEnergyPerMeter,0),"Invalid movement or energy costs.");
             Check(In(s.MaxSatiety,.001)&&In(s.InitialSatiety,0,s.MaxSatiety)&&In(s.HungerThreshold,0,s.MaxSatiety),"Invalid species satiety.");
-            Check(s.CompatibleFoodTypes is not null&&s.CompatibleFoodTypes.All(Enum.IsDefined),"Invalid compatible food types.");
+            Check(s.CompatibleFoodTypes is not null&&s.CompatibleFoodTypes.All(type => type.IsFood()),"Invalid compatible food types.");
             Check(In(s.MinimumReproductiveAgeSeconds,0)&&In(s.ReproductionCooldownSeconds,.001)&&In(s.ReproductionSatietyThreshold,0,s.MaxSatiety),"Invalid reproduction age, cooldown or threshold.");
             Check(In(s.ReproductionEnergyCost,0,s.MaxSatiety)&&In(s.OffspringInitialSatiety,.001,s.MaxSatiety)&&s.ReproductionEnergyCost>=s.OffspringInitialSatiety,"Reproduction cost must cover offspring satiety.");
             Check(In(s.MaximumLifespanSeconds, .001, 100 * 365 * 86400.0), "Invalid maximum lifespan.");
@@ -143,7 +148,7 @@ public sealed record EcosystemConfig
                     human.DesiredFoodReserve >= 0 && human.DesiredFoodReserve <= human.InventoryCapacity &&
                     human.SharedStorageTarget >= 0 && human.DesignatedStorageIndex is null or >= 0 &&
                     (human.DesignatedStorageIndex is not int storageIndex || storageIndex < Storages!.Length) &&
-                    In(human.GatherDurationSeconds, .001) && s.Predator is null &&
+                    In(human.GatherDurationSeconds, .001) && In(human.BuilderPreference, 0, 1) && In(human.CraftAxePreference, 0, 1) && s.Predator is null &&
                     s.CompatibleFoodTypes!.All(type => type is FoodType.Apple or FoodType.Berry),
                     "Invalid human inventory, food, storage reference or gathering duration.");
             if (s.Human is { } person)

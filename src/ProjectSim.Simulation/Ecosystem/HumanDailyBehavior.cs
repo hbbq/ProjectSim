@@ -22,6 +22,7 @@ public sealed record HumanDailyBehaviorConfig
     public double HomeSeekingWeight { get; init; } = 1;
     public double HomeDistanceScaleMeters { get; init; } = 30;
     public double HomeAwayTimeScaleSeconds { get; init; } = 3600;
+    public double ConstructionWorkChunkSeconds { get; init; } = 30;
     public double NightResourceActivityProbability { get; init; } = .15;
 
     public HumanDailyWeights Weights(DaylightPhase phase) => phase switch
@@ -38,12 +39,13 @@ public sealed record HumanDailyBehaviorConfig
         Day.Validate();
         Dusk.Validate();
         Night.Validate();
-        if (!double.IsFinite(HomeSeekingWeight) || HomeSeekingWeight < 0 || HomeSeekingWeight > 1000000 ||
+        if (!double.IsFinite(ConstructionWorkChunkSeconds) || ConstructionWorkChunkSeconds <= 0 || ConstructionWorkChunkSeconds > 600 ||
+            !double.IsFinite(HomeSeekingWeight) || HomeSeekingWeight < 0 || HomeSeekingWeight > 1000000 ||
             !double.IsFinite(HomeDistanceScaleMeters) || HomeDistanceScaleMeters <= 0 ||
             !double.IsFinite(HomeAwayTimeScaleSeconds) || HomeAwayTimeScaleSeconds <= 0 ||
             !double.IsFinite(NightResourceActivityProbability) || NightResourceActivityProbability < 0 ||
             NightResourceActivityProbability > 1)
-            throw new ArgumentException("Invalid human home-seeking or nightly resource activity settings.");
+            throw new ArgumentException("Invalid human home-seeking, construction, or nightly resource activity settings.");
         return this;
     }
 }

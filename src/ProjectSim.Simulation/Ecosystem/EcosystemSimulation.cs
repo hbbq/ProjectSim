@@ -67,7 +67,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             return new SpeciesStatistics(s.Name,living.Length,births[s.Name],deaths[s.Name],living.Length==0?0:living.Average(a=>a.Satiety),spawned[s.Name],behavior,
                 living.Length==0?0:living.Average(a=>a.Hydration),living.Count(a=>a.Hydration<s.Hydration.ThirstThreshold));
         }).ToArray()),
-        Array.AsReadOnly(Enum.GetValues<FoodType>().Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
+        Array.AsReadOnly(Enum.GetValues<FoodType>().Where(t => t.IsFood()).Select(t=>new FoodStatistics(t,VisibleSources().Where(s=>s.FoodType==t).Sum(s=>s.Food))).ToArray()),PopulationLimitReached,TotalSpawned,
         predationDeaths,VisibleCarcasses().Count(),successfulAttacks,failedAttacks,dehydrationDeaths,completedDrinks,
         attackProbabilityFailures,attackEligibilityFailures,HumanStatistics());
 
@@ -76,7 +76,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     private EcosystemSimulation(EcosystemConfig config,bool initialize,IReadOnlyList<Position>? animalPositions=null)
     {
         config.Validate();
-        Config=config with { Carcass=config.Carcass??new(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray(),Settlements=config.Settlements.Select(DetachSettlement).ToArray() };
+        Config=config with { Carcass=config.Carcass??new(),MaterialSources=config.MaterialSources.ToArray(),WaterSources=config.WaterSources.ToArray(),Sources=config.Sources.ToArray(),Species=config.Species.Select(DetachSpecies).ToArray(),Spawners=config.Spawners.ToArray(),Storages=config.Storages.Select(DetachStorage).ToArray(),Settlements=config.Settlements.Select(DetachSettlement).ToArray() };
         storedFood = Config.Sources.GroupBy(source => source.FoodType).ToDictionary(group => group.Key, group => group.First());
         behaviorBySpecies = new System.Collections.ObjectModel.ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             Config.Species.ToDictionary(s => s.Name, s => s.Behavior, StringComparer.Ordinal));
@@ -93,6 +93,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         foreach (var configStorage in Config.Storages) storages.Add(CreateStorage(checked(++nextEntityId), configStorage));
         foreach (var settlement in Config.Settlements)
             settlements.Add(new(checked(++nextEntityId), settlement, SettlementStorageIds(settlement)));
+        foreach (var source in Config.MaterialSources) materialSources.Add(new(checked(++nextEntityId), source, source.Capacity, source.ReplenishmentSeconds));
         var index=0;
         foreach(var species in Config.Species)
         {
@@ -112,6 +113,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         var animal=new Animal(checked(++nextEntityId),position,species,Config.IndividualVariation,random,satiety,
             origin==AnimalOrigin.NaturalBirth?species.Hydration.OffspringInitialHydration:null) { Origin=origin };
+        if (species.Human is not null) animal.DisplayName = HumanNames.Select(Config.Seed, animal.Id);
         SetHome(animal, homeSettlementId);
         RegisterAnimal(animal);
         StartIndividual(animal, parentId, spawnerId);
@@ -179,6 +181,7 @@ public sealed partial class EcosystemSimulation : ISimulation
     {
         if(!animalById.TryGetValue(actorId,out var animal)) throw new ArgumentException($"No active animal {actorId}.");
         var actor=Actor(actorId); decisions.Cancel(actor); actor.Execution.ForceAbort("Actor removed");
+        LeaveShelter(animal);
         DropInventory(animal);
         agents.Remove(actor); actorById.Remove(actorId); animals.Remove(animal); animalById.Remove(actorId);
         individuals.Remove(actorId); nextDiagnosticAt.Remove(actorId);
@@ -210,7 +213,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             a.Hydration, a.Species.Hydration, a.Species.Perception, detected, behavior.TargetId,
             behavior.FleeUntil, behavior.LastThreatPosition, behavior.WanderLegsRemaining, behavior.SearchHeadingRadians,
             a.Inventory?.Observe(), a.Species.Human, designated?.Id, designated?.Position,
-            a.HomeSettlementId, home?.ObserveHome(), distanceFromHome, awaySeconds, atHome);
+            a.HomeSettlementId, home?.ObserveHome(), distanceFromHome, awaySeconds, atHome, a.DisplayName, a.ShelterId);
     }
     public WorldObservation Observe() => Observe(inspectAnimals: true);
     public WorldObservation ObserveLiving() => Observe(inspectAnimals: false);
@@ -259,7 +262,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         Array.AsReadOnly(inspectAnimals
             ? animals.Select(InspectAnimal).OrderBy(a=>a.Id).ToArray()
             : animals.Select(a => AnimalSnapshot(a)).ToArray()),Config.WaitDurationSeconds,behaviorBySpecies,Bounds,Config.Seed,
-            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers(), WorldTime: WorldTime);
+            Array.AsReadOnly(waterSources.Select(WaterSnapshot).ToArray()), Containers: ObserveContainers(), WorldTime: WorldTime, Builders: ObserveBuilders());
 
     public bool TryStep()
     {
@@ -276,6 +279,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         foreach(var actor in order) actor.Execution.StartReady();
         Clock.Advance();
         foreach(var source in sources) source.Advance(Clock.SimulatedSeconds,random);
+        foreach(var source in materialSources) source.Advance(Clock.SimulatedSeconds);
         var parents=new List<Animal>();
         foreach(var actor in order)
         {
@@ -287,8 +291,12 @@ public sealed partial class EcosystemSimulation : ISimulation
                 actor.Execution.Reconsider=false;
                 continue;
             }
-            AccumulateIndividualInterval(animal, Clock.SimulatedSeconds - Clock.TickSeconds, Clock.TickSeconds);
-            animal.AdvanceMetabolism(Clock.TickSeconds);
+            if (animal.ShelterId is not null && actor.Execution.Current is { Status: ActivityStatus.Running } current &&
+                current is not RestInShelterActivity) LeaveShelter(animal);
+            var shelterMultiplier = animal.ShelterId is not null ? ShelterMetabolismMultiplier(animal) : 1;
+            AccumulateIndividualInterval(animal, Clock.SimulatedSeconds - Clock.TickSeconds, Clock.TickSeconds, shelterMultiplier);
+            if (animal.ShelterId is not null) RecordShelterInterval(animal, Clock.TickSeconds, shelterMultiplier < 1);
+            animal.AdvanceMetabolism(Clock.TickSeconds, shelterMultiplier);
             if(animal.IsAlive)
             {
                 AccumulateActivityTime(animal, actor.Execution.Current, Clock.TickSeconds);
@@ -349,6 +357,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             animal.Position, animal.Satiety, animal.Hydration, finalIntention, finalActivityName, attackerId,
             carcasses.LastOrDefault(carcass => carcass.AnimalId == animal.Id)?.Id, animal.HomeSettlementId, finalActivityStatus, finalActivityReason, animal.MaxSatiety,
             animal.Species.Hydration.MaxHydration, animal.Species.HungerThreshold, animal.Species.Hydration.ThirstThreshold));
+        LeaveShelter(animal);
         DropInventory(animal);
         animal.Behavior = AnimalBehaviorState.None;
         deadHistory.Add(AnimalSnapshot(animal)); if(deadHistory.Count>1000) deadHistory.RemoveAt(0);
