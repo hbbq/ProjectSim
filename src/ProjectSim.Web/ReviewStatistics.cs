@@ -2,7 +2,8 @@ using System.Text;
 
 internal static class ReviewStatistics
 {
-    internal static void Write(StringBuilder b, HistorianEvidence e, HistorianEvidence? previous, bool detailed)
+    internal static void Write(StringBuilder b, HistorianEvidence e, HistorianEvidence? previous, bool detailed,
+        (double From, double To)? comparisonInterval = null)
     {
         var s = e.Sampling;
         b.AppendLine("## Uppmätt utveckling").AppendLine()
@@ -21,13 +22,18 @@ internal static class ReviewStatistics
             .AppendLine("Registrerade händelser inom urvalet. Individjournalen kan ha börjat senare än populationsmätningarna.").AppendLine();
         foreach (var group in (e.LifecycleCounts ?? []).GroupBy(x => x.Species))
             b.AppendLine($"- {group.Key} · {string.Join(", ", group.Select(x => $"{x.Type} {x.Cause} {x.Count}"))}");
-        foreach (var d in e.IndividualDeathAggregates ?? [])
-            b.AppendLine($"- {d.Species} · {d.Cause} · ålder i s min/medel/max {d.MinimumAgeSeconds:0.#}/{d.AverageAgeSeconds:0.#}/{d.MaximumAgeSeconds:0.#} · hela/delvis uppmätta liv {d.FullLifetimeRecords}/{d.PartialLifetimeRecords}");
-        b.AppendLine().AppendLine("### Journalens mätserier").AppendLine()
+        b.AppendLine();
+        WriteDeathCohorts(b, e.IndividualDeathAggregates ?? [], previous?.IndividualDeathAggregates ?? []);
+        WriteIntentionDurations(b, e.Statistics, previous?.Statistics);
+
+        b.AppendLine("### Journalens mätserier").AppendLine()
             .AppendLine("Räknare visar förändring (Δ) mellan angivna gränser, inklusive eventuellt slutprov. Baslinjen kan ligga före urvalet. Sekundräknare summerar simulerad tid över individer. Övriga värden är stickprov med aritmetiskt medel. Beteendeantal mäter inte varaktighet.")
             .AppendLine("Dimensionerna kan överlappa totaler. Lägg inte ihop dem. Fas avser när värdet registrerades.").AppendLine();
         if (previous != null)
-            b.AppendLine($"Föregående lika långa period har prov {previous.Sampling.FirstSampleSeconds}–{previous.Sampling.LastSampleSeconds} s. Jämför samma mått (Δ eller medel) med hänsyn till mätluckor och versionsbyten.").AppendLine();
+        {
+            var selection = comparisonInterval is { } bounds ? $" [{bounds.From:R}, {bounds.To:R}) s" : "";
+            b.AppendLine($"Jämförelseperiod{selection} har prov {previous.Sampling.FirstSampleSeconds}–{previous.Sampling.LastSampleSeconds} s. Ta hänsyn till periodlängd, mätluckor och versionsbyten när samma mått (Δ eller medel) jämförs.").AppendLine();
+        }
         var prior = previous?.Statistics.ToDictionary(Key);
         var series = detailed ? e.Statistics.Concat(e.DaylightStatistics ?? []) : e.Statistics;
         if (!detailed) b.AppendLine("Extra fasindelade stickprov finns i detaljerad export.").AppendLine();
@@ -35,8 +41,8 @@ internal static class ReviewStatistics
         foreach (var counters in new[] { true, false })
         {
             b.AppendLine(counters
-                ? "|Räknare|Dimensioner|Uppmätt intervall (s)|Δ|Föreg.|Saknade prov|Nollställningar|"
-                : "|Stickprov|Dimensioner|Min–max|Medel|Föreg.|Saknade prov|Sista|");
+                ? "|Räknare|Dimensioner|Uppmätt intervall (s)|Δ|Jämförelse|Saknade prov|Nollställningar|"
+                : "|Stickprov|Dimensioner|Min–max|Medel|Jämförelse|Saknade prov|Sista|");
             b.AppendLine("|---|---|---|---|---|---|---|");
             foreach (var m in series.Where(m => (m.Kind == "counter") == counters))
             {
@@ -60,6 +66,79 @@ internal static class ReviewStatistics
         b.AppendLine();
 
         static string Key(HistorianMetricSummary m) => m.Metric + System.Text.Json.JsonSerializer.Serialize(m.Dimensions);
-        static string N(decimal? value) => value?.ToString("0.###") ?? "—";
     }
+
+    private static void WriteDeathCohorts(StringBuilder b, HistorianDeathAggregate[] cohorts, HistorianDeathAggregate[] previous)
+    {
+        if (cohorts.Length == 0 && previous.Length == 0) return;
+        b.AppendLine("### Grupper av avlidna per art och dödsorsak").AppendLine()
+            .AppendLine("Dödsfall räknas inom respektive urval. Livstidsexponeringen kan börja före urvalets början. Avstånd avser tillgängliga mätvärden vid döden.").AppendLine()
+            .AppendLine("|Art|Dödsorsak|Antal (jämförelse)|Ålder i s min/medel/max (jämförelsens medel)|Hela/delvis uppmätta liv|Avsikter vid döden|")
+            .AppendLine("|---|---|---|---|---|---|");
+        var prior = previous.ToDictionary(item => (item.Species, item.Cause));
+        var current = cohorts.ToDictionary(item => (item.Species, item.Cause));
+        foreach (var key in current.Keys.Union(prior.Keys).OrderBy(key => key.Species, StringComparer.Ordinal).ThenBy(key => key.Cause, StringComparer.Ordinal))
+        {
+            var row = current.GetValueOrDefault(key);
+            var old = prior.GetValueOrDefault(key);
+            var ages = $"{D(row?.MinimumAgeSeconds)}/{D(row?.AverageAgeSeconds)}/{D(row?.MaximumAgeSeconds)}";
+            var coverage = row is null ? "—" : $"{row.FullLifetimeRecords}/{row.PartialLifetimeRecords}";
+            var intentions = row?.IntentionsAtDeath?.OrderByDescending(entry => entry.Value).ThenBy(entry => entry.Key, StringComparer.Ordinal)
+                .Select(entry => $"{entry.Key} {entry.Value}");
+            b.AppendLine($"|{key.Species}|{key.Cause}|{D(row?.Count)} ({D(old?.Count)})|{ages} ({D(old?.AverageAgeSeconds)})|{coverage}|{(intentions is null ? "—" : string.Join(", ", intentions))}|");
+        }
+        b.AppendLine().AppendLine("|Art och dödsorsak|Uppmätt livstid (s)|Flykt (s)|Kritisk mättnad (s)|Kritisk vätskenivå (s)|Avstånd vid döden i m (medel, n)|")
+            .AppendLine("|---|---|---|---|---|---|");
+        foreach (var row in cohorts)
+        {
+            var old = prior.GetValueOrDefault((row.Species, row.Cause));
+            var distances = row.RecordedDistances?.Select(distance =>
+                $"{DistanceLabel(distance.Category)} {D(distance.AverageMeters)} (n={distance.Count})");
+            b.AppendLine($"|{row.Species} · {row.Cause}|{Pair(row.RecordedLifetimeObservedSeconds, old?.RecordedLifetimeObservedSeconds)}|{Pair(row.RecordedLifetimeFleeingSeconds, old?.RecordedLifetimeFleeingSeconds)}|{Pair(row.RecordedLifetimeCriticalSatietySeconds, old?.RecordedLifetimeCriticalSatietySeconds)}|{Pair(row.RecordedLifetimeCriticalHydrationSeconds, old?.RecordedLifetimeCriticalHydrationSeconds)}|{(distances is null ? "—" : string.Join(", ", distances))}|");
+        }
+        b.AppendLine().AppendLine("Jämförelsens livstidsexponering visas inom parentes där mätningar finns.").AppendLine();
+
+        static string Pair(double? value, double? previous) => previous is null ? D(value) : $"{D(value)} ({D(previous)})";
+        static string DistanceLabel(string category) => category switch
+        {
+            "threatDistance" => "upptäckt hot",
+            "foodDistance" => "upptäckt föda",
+            "waterDistance" => "upptäckt vatten",
+            "rememberedFoodDistance" => "ihågkommen föda",
+            "rememberedWaterDistance" => "ihågkommet vatten",
+            _ => category
+        };
+    }
+
+    private static void WriteIntentionDurations(StringBuilder b, HistorianMetricSummary[] statistics, HistorianMetricSummary[]? previous)
+    {
+        var data = Series(statistics).ToArray();
+        if (data.Length == 0) return;
+        var prior = Series(previous ?? []).ToDictionary(row => (row.Dimensions["species"], row.Dimensions["intention"]));
+        b.AppendLine("### Avsikternas varaktighet per art").AppendLine()
+            .AppendLine("Simulerade individsekunder mellan angivna prov. De fem längsta avsikterna och flykt visas per art och mätintervall.").AppendLine();
+        if (previous is not null && prior.Count == 0)
+            b.AppendLine("Jämförelseperioden saknar mätningar av avsikternas varaktighet för populationen.").AppendLine();
+        foreach (var group in data.GroupBy(row => (Species: row.Dimensions["species"], row.ObservedFromSeconds, row.ObservedToSeconds)))
+        {
+            var values = group.OrderByDescending(row => row.Delta).ThenBy(row => row.Dimensions["intention"], StringComparer.Ordinal).ToArray();
+            var leading = values.Take(5).Concat(values.Skip(5).Where(row => row.Dimensions["intention"] == "Flee"));
+            b.AppendLine($"- {group.Key.Species} · {group.Key.ObservedFromSeconds:R}–{group.Key.ObservedToSeconds:R} s · {string.Join(", ", leading.Select(Label))}");
+
+            string Label(HistorianMetricSummary row)
+            {
+                var name = row.Dimensions["intention"];
+                var old = prior.GetValueOrDefault((group.Key.Species, name));
+                return old is null ? $"{name} {N(row.Delta)}" : $"{name} {N(row.Delta)} (jämförelse {N(old.Delta)})";
+            }
+        }
+        b.AppendLine();
+
+        static IEnumerable<HistorianMetricSummary> Series(HistorianMetricSummary[] rows) =>
+            rows.Where(row => row.Metric == "animal.intention_seconds" && row.Delta is not null &&
+                row.Dimensions.Count == 2 && row.Dimensions.ContainsKey("species") && row.Dimensions.ContainsKey("intention"));
+    }
+
+    private static string N(decimal? value) => value?.ToString("0.###") ?? "—";
+    private static string D(double? value) => value?.ToString("0.#") ?? "—";
 }

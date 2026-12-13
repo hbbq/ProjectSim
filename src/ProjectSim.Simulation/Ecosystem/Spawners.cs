@@ -10,8 +10,17 @@ public sealed record SpawnerConfig
     public double SpawnRadius { get; init; }
     public int MinimumPopulation { get; init; } = 1;
     public double DecisionIntervalSeconds { get; init; } = 8;
+    public double CooldownSeconds { get; init; }
     public bool Enabled { get; init; } = true;
     public int? HomeSettlementIndex { get; init; }
+
+    public static double ForeverCooldown(string species) => species switch
+    {
+        "Species A" or "Species B" => 1_800,
+        "Species C" => 21_600,
+        "Human" => 3_600,
+        _ => throw new ArgumentException($"No Forever World cooldown for {species}.", nameof(species))
+    };
 }
 
 public sealed class Spawner(int id, SpawnerConfig config) : Entity(id), ISpatial
@@ -19,11 +28,14 @@ public sealed class Spawner(int id, SpawnerConfig config) : Entity(id), ISpatial
     public SpawnerConfig Config { get; } = config;
     public Position Position => Config.Position;
     public long TotalSpawned { get; internal set; }
+    public double NextSpawnAt { get; internal set; }
+    public long CooldownRestrictions { get; internal set; }
 }
 
 public sealed record SpawnerState(int Id, string Species, double X, double Y, double SpawnRadius, int MinimumPopulation,
     double DecisionIntervalSeconds, bool Enabled, int LivingPopulation, long TotalSpawned, double NextDecisionAt,
-    bool DecisionPending, string Activity, int? HomeSettlementId = null);
+    bool DecisionPending, string Activity, int? HomeSettlementId = null,
+    double CooldownSeconds = 0, double NextSpawnAt = 0, long CooldownRestrictions = 0);
 
 public sealed class SpawnerController(string species, int minimumPopulation) : IController<WorldObservation, EcosystemActorContext>
 {

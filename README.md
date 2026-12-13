@@ -6,6 +6,8 @@ ProjectSim is a small .NET simulation sandbox. The same viewer and command-line 
 
 [ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, 18 wood trees, 12 stone deposits, and shared food and material storage at First Settlement. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
+The [survival upgrade and observation interval](docs/forever-world.md#survival-and-resource-intelligence) describe the active spawner cooldowns, seed reserve, memory limits and exact next World Review export.
+
 ## Markdown exports
 
 Open **World Review** in the [detailed viewer](http://127.0.0.1:5272/) for a Swedish UTF-8 review of the last seven simulated days. Select sections, another interval or detailed records as needed. Custom bounds are seconds since creation, inclusive at the start and exclusive at the end. The snapshot and living biographies always describe the current world. **Since previous review** starts at the last downloaded review’s end in this browser on this timeline. **Preview size** prepares the exact file for download. Change a filter to refresh it.
@@ -30,7 +32,7 @@ Forever World preserves the registry across restarts. Lives already in progress 
 
 ## The first humans
 
-Humans carry up to ten units of food, material and tools. They aim to keep three units of food for themselves and sometimes deliver surplus food to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover food and water through local perception. They flee Species C. On death, the carcass and any carried resources remain at the death site.
+Humans carry up to ten units of food, material and tools. They aim to keep three units of food for themselves and sometimes deliver surplus food to shared storage. Gathering takes three simulated seconds, and a carried meal uses the food's normal duration, energy and hydration. Humans know the location of their designated storage and discover food and water through local perception. They remember locally observed resources and assess Species C at 15 m for awareness, 6 m for avoidance and 2 m for escape. They can recover useful drops and combine seed holdings through the shared store. On death, the carcass and any carried resources remain at the death site.
 
 Select **The First Humans** in Lab to watch three humans arrive through the asynchronous spawner. Their home is **First Settlement**, centered on the shared storage at (82, 55). Select the settlement to see its storage and inhabitants. Human inspection includes home distance, time away and active return plans.
 
@@ -85,7 +87,7 @@ Apple World includes Asynchronous, Scheduled and Synchronous demonstration prese
 
 Animals lose hydration over simulated time and during movement. Finished meals supply some water. Thirsty animals can seek detected water, search for it, or drink at an unlimited source. A completed eight-second drink supplies up to 100 hydration. When both hunger and thirst are active, the lower fraction of reserve relative to its need threshold takes priority. Predators can interrupt prey meals and drinks by triggering an escape.
 
-Animals search for food or water in successive 8–16 m Forage legs, retaining each destination and varying the next heading by up to 30 degrees. A detected resource can interrupt the search. Detected predators can interrupt meals and trigger an escape that continues past the detection boundary. Species A aims for 18 m of clearance and flees for at least 10 simulated seconds. Species B aims for 14 m and flees for at least 15 simulated seconds. New escapes vary up to 30 degrees around the direction away from threats. World bounds can limit the achievable clearance.
+Animals search for food or water in successive 8–16 m Forage legs, retaining each destination and varying the next heading by up to 30 degrees. A detected resource can interrupt the search. Immediate danger can interrupt meals and trigger an escape that continues past the detection boundary. Critical hunger or thirst allows an earlier return to survival tasks once immediate danger clears. Species A aims for 18 m of clearance and flees for at least 10 simulated seconds. Species B aims for 14 m and flees for at least 15 simulated seconds. New escapes vary up to 30 degrees around the direction away from threats. World bounds can limit the achievable clearance.
 
 Species C takes opportunities to scavenge detected carcasses below 210 satiety. Active food seeking and hunting begin below 150, and spontaneous Wander gains weight below 230. A spontaneous excursion spans 3–6 Wander legs of 10–25 m each where space permits. Hunger and visible carcasses can interrupt an excursion at normal decision opportunities.
 

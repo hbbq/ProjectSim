@@ -150,13 +150,15 @@ public sealed partial class EcosystemSimulation
                 Within(animal.Position, source.Position, Math.Max(animal.Species.Perception.PlantFood, source.Config.InteractionRange)))
             .Select(source => new DetectedEntity(source.Id, DetectionKind.PlantFood));
 
-    private AnimalState InspectAnimal(Animal animal) => AnimalSnapshot(animal,
+    private AnimalState InspectAnimal(Animal animal) => ObserveMemory(animal, AnimalSnapshot(animal,
         Array.AsReadOnly(AnimalDetections(animal).Select(d => new DetectedEntity(d.Animal.Id, d.Kind))
             .Concat(FoodDetections(animal).Select(d => new DetectedEntity(d.Source.Id, d.Kind)))
             .Concat(WaterDetections(animal).Select(source => new DetectedEntity(source.Id, DetectionKind.WaterSource)))
-            .Concat(SeedDetections(animal)).ToArray()));
+            .Concat(SeedDetections(animal)).ToArray())));
 
-    public WorldObservation ObserveForAnimal(int actorId)
+    public WorldObservation ObserveForAnimal(int actorId) => ObserveForAnimal(actorId, remember: false);
+
+    private WorldObservation ObserveForAnimal(int actorId, bool remember)
     {
         var observer = animalById.TryGetValue(actorId, out var animal) ? animal : throw new ArgumentException($"No active animal {actorId}.");
         var contacts = AnimalDetections(observer).ToArray();
@@ -200,9 +202,14 @@ public sealed partial class EcosystemSimulation
         });
         var settings = new ReadOnlyDictionary<string, AnimalBehaviorConfig>(
             new Dictionary<string, AnimalBehaviorConfig> { [observer.Species.Name] = observer.Species.Behavior });
-        return new(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
-            Array.AsReadOnly(visibleAnimals.Append(self).OrderBy(a => a.Id).ToArray()), Config.WaitDurationSeconds,
+        var observation = new WorldObservation(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
+            [], Config.WaitDurationSeconds,
             settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime,
             Builders: observer.Species.Human is null ? null : ObserveBuilders(observer), Agriculture: ObserveAgriculture(observer));
+        if (remember) RememberObservations(observer, observation);
+        return observation with
+        {
+            Animals = Array.AsReadOnly(visibleAnimals.Append(ObserveMemory(observer, self)).OrderBy(a => a.Id).ToArray())
+        };
     }
 }

@@ -73,6 +73,46 @@ internal static class BuilderBehaviorTests
         Check(continuedAtNight.Behavior.Kind == AnimalBehavior.Rest, "Night failed to end a routine production errand");
     }
 
+    public static async Task DroppedToolsAndMaterials()
+    {
+        using var initial = CreateWorld();
+        var human = initial.Animals.First();
+        var home = initial.Settlements.Single();
+        initial.AssignPlan(human.Id, new StartConstructionRequest(home.Id), new WaitRequest(10000));
+        await initial.StepAsync();
+        var saved = initial.CaptureCheckpoint();
+        var droppedId = saved.LastAllocatedEntityId + 1;
+        using var world = EcosystemSimulation.RestoreCheckpoint(saved with
+        {
+            LastAllocatedEntityId = droppedId,
+            Storages = [..saved.Storages!, new(droppedId, new(new()
+            {
+                [FoodType.StoneAxe] = 1,
+                [FoodType.Wood] = 1
+            }), home.Position, 2)]
+        });
+        var observation = world.ObserveForAnimal(human.Id);
+        var eligible = observation.Animals.Single(animal => animal.Id == human.Id) with
+            { HasPlan = false, Behavior = AnimalBehavior.None };
+        var recoverTool = await Choose(observation, eligible);
+        Check(recoverTool.Plan is [WithdrawRequest { FoodType: FoodType.StoneAxe, Quantity: 1 }] &&
+            recoverTool.Behavior.TargetId == droppedId, "A nearby axe did not displace crafting for needed wood gathering");
+        world.AssignPlan(human.Id, recoverTool.Plan![0], new WaitRequest(10000));
+        await world.StepAsync();
+        Check(world.Animals[0].Inventory!.Quantity(FoodType.StoneAxe) == 1, "The recovered axe did not reach inventory");
+        observation = world.ObserveForAnimal(human.Id);
+        eligible = observation.Animals.Single(animal => animal.Id == human.Id) with
+            { HasPlan = false, Behavior = AnimalBehavior.None };
+        var recoverWood = await Choose(observation, eligible);
+        Check(recoverWood.Plan is [WithdrawRequest { FoodType: FoodType.Wood, Quantity: 1 }] &&
+            recoverWood.Behavior.TargetId == droppedId, "Nearby needed wood was not recovered");
+        world.AssignPlan(human.Id, recoverWood.Plan![0], new WaitRequest(10000));
+        await world.StepAsync();
+        Check(world.Animals[0].Inventory!.Quantity(FoodType.Wood) == 1 &&
+            world.ObserveContainers().All(container => container.Id != droppedId) &&
+            world.BuilderTotals.ToolsCrafted == 0, "Recovery duplicated resources, retained an empty drop, or crafted a replacement");
+    }
+
     public static async Task AutonomousBuilders()
     {
         using var world = CreateWorld();

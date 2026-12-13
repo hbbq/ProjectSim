@@ -11,7 +11,7 @@ internal static class WorldMetrics
 
     internal static object Definition(EcosystemSimulation world) => new
     {
-        metricDefinitionVersion = 3,
+        metricDefinitionVersion = 4,
         instrumentedSince = world.ObservabilityTotals.InstrumentedSinceSeconds,
         world.Config.Diagnostics,
         world.Config.DayNight,
@@ -188,8 +188,29 @@ internal static class WorldMetrics
         var foodTypes = Enum.GetValues<FoodType>();
         Add("world.daylight_phase", 1, ("daylightPhase", world.WorldTime.Phase.ToString()));
 
+        var survival = observed.Species.Select(row => row.Survival).ToArray();
+        Add("memory.destinations", survival.Sum(s => s.MemoryDestinations));
+        Add("memory.successes", survival.Sum(s => s.MemorySuccesses));
+        Add("memory.misses", survival.Sum(s => s.MemoryMisses));
+        Add("agriculture.seeds_withdrawn", observed.Transfers.Where(t => t.FoodType == FoodType.RootVegetableSeed).Sum(t => t.Withdrawn));
+        foreach (var resource in foodTypes)
+            Add("dropped_resources.recovered", survival.Sum(s => s.Recovered.GetValueOrDefault(resource)), ("resourceType", resource.ToString()));
+
         foreach (var species in world.Config.Species)
         {
+            var rows = observed.Species.Where(row => row.Species == species.Name).ToArray();
+            var dimension = ("species", species.Name);
+            foreach (var intention in Enum.GetNames<AnimalBehavior>())
+                Add("animal.intention_seconds", (decimal)rows.Sum(row => row.IntentionSeconds.GetValueOrDefault(intention)),
+                    dimension, ("intention", intention));
+            Add("threat.aware_seconds", (decimal)rows.Sum(row => row.Survival.AwareSeconds), dimension);
+            Add("threat.avoidance_seconds", (decimal)rows.Sum(row => row.Survival.AvoidanceSeconds), dimension);
+            Add("threat.critical_seconds", (decimal)rows.Sum(row => row.Survival.CriticalSeconds), dimension);
+            Add("threat.critical_flee_seconds", (decimal)rows.Sum(row => row.Survival.CriticalFleeSeconds), dimension);
+            Add("threat.food_interruptions", rows.Sum(row => row.Survival.FoodInterruptions), dimension);
+            Add("threat.water_interruptions", rows.Sum(row => row.Survival.WaterInterruptions), dimension);
+            Add("spawner.cooldown_restrictions", world.Spawners.Where(s => s.Config.Species == species.Name).Sum(s => s.CooldownRestrictions), dimension);
+
             foreach (var cause in causes)
                 Add("population.deaths", observed.Species.Where(row => row.Species == species.Name)
                     .Sum(row => row.Deaths.GetValueOrDefault(cause)), ("species", species.Name), ("cause", cause.ToString()));

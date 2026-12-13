@@ -3,9 +3,10 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
+using ProjectSim.Ecosystem;
 
 internal sealed record ExportQuery(string? Range, double? From, double? To, string? Sections,
-    bool? Detailed, string? Level, string? Id, int? Revision);
+    bool? Detailed, string? Level, string? Id, int? Revision, double? CompareFrom = null, double? CompareTo = null);
 
 internal sealed record ExportCapture(HistorianWorld World, long Tick, double Now, DateTimeOffset Utc,
     TimelineHistory History, long Dropped, object? Snapshot);
@@ -27,6 +28,11 @@ internal sealed partial class ExperimentHost
                 snapshot = new
                 {
                     config, session.IsRunning, session.Speed, world.Clock.Tick, world.Clock.SimulatedSeconds,
+                    threats = config.Species.Select(species =>
+                    {
+                        var ranges = ForagingController.ThreatRanges(species);
+                        return new { species.Name, awareness = species.Perception.Predators, ranges.Avoidance, ranges.Escape };
+                    }).ToArray(),
                     observation.Sources, observation.WaterSources, observation.Animals, observation.Containers,
                     world.ResourceTotals, world.WorldTime, settlements = world.ObserveSettlements(),
                     observation.Builders, observation.Agriculture, spawners = world.ObserveSpawners(),
@@ -52,7 +58,7 @@ internal static partial class MarkdownExport
 
     internal static (double From, double To) Interval(ExportQuery q, bool review, double now, double day)
     {
-        var (from, to) = (review ? q.Range ?? "7" : "custom") switch
+        var (from, to) = (review ? q.Range ?? (q.From.HasValue || q.To.HasValue ? "custom" : "7") : "custom") switch
         {
             "1" or "7" or "30" when q.From is null && q.To is null =>
                 (Math.Max(0, now - day * int.Parse(q.Range ?? "7", CultureInfo.InvariantCulture)), now),
@@ -63,6 +69,16 @@ internal static partial class MarkdownExport
         if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || from >= to || to > now)
             throw new ArgumentException("Välj ett positivt intervall inom världens hittillsvarande tid.");
         return (from, to);
+    }
+
+    internal static (double From, double To)? ComparisonInterval(ExportQuery q, double from, double to)
+    {
+        if (q.CompareFrom is null && q.CompareTo is null)
+            return from >= to - from ? (from - (to - from), from) : null;
+        if (q.CompareFrom is not double start || q.CompareTo is not double end ||
+            !double.IsFinite(start) || !double.IsFinite(end) || start < 0 || start >= end || end > from)
+            throw new ArgumentException("Välj ett fullständigt jämförelseintervall som slutar senast vid urvalets början.");
+        return (start, end);
     }
 
     public static IResult Download(string kind, [AsParameters] ExportQuery query, ExperimentHost host,
@@ -82,6 +98,7 @@ internal static partial class MarkdownExport
             var c = host.CaptureExport(review && (people || sections.Contains("state") || sections.Contains("config")), people);
             var w = c.World;
             var (from, to) = Interval(query, review, c.Now, w.DaySeconds);
+            var comparison = review ? ComparisonInterval(query, from, to) : null;
             var detailed = !review || query.Detailed == true;
             double Day(double time) => 1 + Math.Floor(time / w.DaySeconds);
             var b = new StringBuilder();
@@ -90,6 +107,7 @@ internal static partial class MarkdownExport
                 .AppendLine($"Skapad {w.CreatedAtUtc:O} · version {WorldStore.ApplicationVersion} · export {c.Utc:O}  ")
                 .AppendLine($"Ögonblicksbild vid {c.Now:R} simulerade sekunder (dag {Day(c.Now)}, tick {c.Tick}). Ett dygn är {w.DaySeconds:R} s.  ")
                 .AppendLine($"Urval [{from:R}, {to:R}) s från världens start. Händelser på slutgränsen ingår inte.  ")
+                .AppendLine("Nuläge, aktuell konfiguration och levande individers profiler hämtas vid exporten. Historikens avsnitt följer urvalet.  ")
                 .AppendLine($"Detaljnivå {(detailed ? "Detaljerad" : "Standard")}").AppendLine();
             var reports = new StringBuilder();
             if (!review || sections.Contains("reports"))
@@ -97,6 +115,7 @@ internal static partial class MarkdownExport
                     review ? null : query.Id, review ? null : query.Revision);
             if (review)
             {
+                response.Headers["X-Review-Start"] = from.ToString("R", CultureInfo.InvariantCulture);
                 response.Headers["X-Review-End"] = to.ToString("R", CultureInfo.InvariantCulture);
                 var omitted = Categories.Except(sections).ToArray();
                 if (omitted.Length > 0) b.AppendLine($"Bortvalda avsnitt: {string.Join(", ", omitted)}").AppendLine();
@@ -107,9 +126,9 @@ internal static partial class MarkdownExport
                 {
                     if (c.Dropped > 0) b.AppendLine($"Journalen saknar {c.Dropped} ännu ej redovisade poster.");
                     var evidence = HistorianFacts.Build(c.History, from, to, true, true, token);
-                    var previous = facts && from >= to - from ?
-                        HistorianFacts.Build(c.History, from - (to - from), from, true, true, token) : null;
-                    if (facts) ReviewStatistics.Write(b, evidence, previous, detailed);
+                    var previous = facts && comparison is { } bounds
+                        ? HistorianFacts.Build(c.History, bounds.From, bounds.To, true, true, token) : null;
+                    if (facts) ReviewStatistics.Write(b, evidence, previous, detailed, comparison);
                     ReviewFacts.Write(b, evidence, c.History, snapshot, from, to, changes, people, detailed);
                 }
             }

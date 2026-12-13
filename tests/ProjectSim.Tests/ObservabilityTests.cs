@@ -180,10 +180,48 @@ internal static class ObservabilityTests
         await nearby.StepAsync();
         var death = nearby.DrainLifecycleRecords().Single(record => record.Type == "Death");
         Equal(predator, death.Individual.Death!.AttackerId!.Value);
+        Near(.5, death.Individual.Death.ThreatDistance!.Value);
+        Check(death.Individual.Death.FoodDistance is null && death.Individual.Death.WaterDistance is null,
+            "Missing resource detections were reported as known distances.");
         Equal(prey, death.Individual.Id);
         Equal(DeathCause.Predation, death.Individual.Death.Cause);
         Equal(1L, nearby.InspectIndividual(predator)!.Lifetime.HuntingOutcomes["Successful"]);
         Equal(1L, nearby.Statistics.SuccessfulAttacks);
+    }
+
+    public static async Task ReviewBoundary()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            await WorldStore.InitializeAsync(directory.FullName, 600);
+            using var store = WorldStore.Open(directory.FullName);
+            var saved = await WorldStore.ReadAsync(store.SavePath, WorldStore.ApplicationVersion);
+            var initial = saved with { ReviewSampleAt = saved.Simulation.Config.TickSeconds * 3 };
+            var timeline = TimelineHistory.Restore(store.HistoryDirectory, saved.Id, saved.HistoryCursor);
+            using (var host = new ExperimentHost(store, initial, WorldStore.Restore(initial), timeline, 60, null, false))
+            {
+                host.Advance(.2);
+                Check(await host.SaveAsync() is null, "Could not save before the one-off review boundary");
+            }
+            var resumed = await WorldStore.ReadAsync(store.SavePath, WorldStore.ApplicationVersion);
+            Equal(initial.ReviewSampleAt, resumed.ReviewSampleAt);
+            using (var host = new ExperimentHost(store, resumed, WorldStore.Restore(resumed), timeline, 60, null, false))
+            {
+                host.Advance(.2);
+                host.Advance(.2);
+                Check(await host.SaveAsync() is null, "Could not save after the review boundary");
+            }
+            var after = await WorldStore.ReadAsync(store.SavePath, WorldStore.ApplicationVersion);
+            Check(after.IsRunning && after.ReviewSampleAt is null && after.NextMetricAt == 600 &&
+                after.Simulation.SimulatedSeconds > initial.ReviewSampleAt, "Review affected ongoing playback or sampling");
+            var metric = timeline.Query("metric", .01, 1, null, 10).Records.Single();
+            Near(initial.ReviewSampleAt!.Value, metric.SimulatedSeconds);
+            var seconds = metric.Payload.EnumerateArray().Where(p => p.GetProperty("metric").GetString() == "animal.intention_seconds")
+                .Sum(p => p.GetProperty("value").GetDouble());
+            Near(saved.Simulation.Animals.Length * metric.SimulatedSeconds, seconds);
+        }
+        finally { directory.Delete(true); }
     }
 
     private static EcosystemCheckpoint RoundTrip(EcosystemCheckpoint value) =>

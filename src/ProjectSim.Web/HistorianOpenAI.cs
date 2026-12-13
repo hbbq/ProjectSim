@@ -72,6 +72,13 @@ internal sealed class HistorianOpenAI : IHistorianApi, IDisposable
         resource availability and unexpected outcomes. Compare upgrades only when evidence permits.
         Look for stable population counts maintained by high individual turnover, natural reproduction versus
         spawner dependence, recurring daylight patterns and abundant resources alongside unmet physiological needs.
+        Use the effective configuration and its simulated-time boundaries in DefinitionChanges. Compare crop
+        sowing and maturation with configured growth time and the recorded phases of plots. Compare spawner
+        restrictions with configured cooldown, decision interval and minimum population. A cooldown restriction
+        is an expected decision outcome. Relate resource abundance to individual accessibility using detected
+        distances, remembered locations and visit outcomes where measured. Separate threat awareness from
+        avoidance, executed fleeing intentions and interruptions to food or water attempts. These measures
+        can overlap. An absent measurement is unknown.
         Distinguish configured behavior from measured outcomes. Follow up on observations and open questions
         from the optional preceding same-level report when present. Its content is historical background outside
         the current evidence interval. Prioritize interesting mechanisms, individual events and unusual deaths

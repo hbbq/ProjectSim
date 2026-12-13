@@ -854,7 +854,10 @@ function renderInspector() {
       ['Next decision', entity.enabled ? `${format(entity.nextDecisionAt, 2)} sim s` : '—'],
       ['Decision pending', entity.decisionPending ? 'Yes' : 'No'],
       ['Activity', entity.activity ?? 'Idle'],
-      ['Successful spawns', entity.totalSpawned]
+      ['Successful spawns', entity.totalSpawned],
+      ['Spawn cooldown', `${format(entity.cooldownSeconds)} sim s`],
+      ['Cooldown remaining', duration(Math.max(0, entity.nextSpawnAt - state.simulatedSeconds))],
+      ['Restricted attempts', entity.cooldownRestrictions]
     ];
   } else {
     const activity = entity.currentActivity;
@@ -1077,6 +1080,20 @@ function renderBiography(individual) {
       ...(death?.homeSettlementId != null || individual.homeSettlementId != null
         ? [['At home / away', `${duration(lifetime.homeSeconds)} / ${duration(lifetime.awaySeconds)}`]] : [])
     ]);
+    if (lifetime.survival) {
+      const survival = lifetime.survival;
+      const section = historySection(panel, 'Survival since instrumentation');
+      historyDetails(section, [
+        ['Threat detected', duration(survival.awareSeconds)],
+        ['In avoidance band', duration(survival.avoidanceSeconds)],
+        ['Critical during detection', duration(survival.criticalSeconds)],
+        ['Critical while fleeing', duration(survival.criticalFleeSeconds)],
+        ['Food / water interruptions', `${survival.foodInterruptions} / ${survival.waterInterruptions}`],
+        ['Recovered from drops', resourceTotals(survival.recovered)],
+        ['Memory destinations', survival.memoryDestinations],
+        ['Located / unavailable', `${survival.memorySuccesses} / ${survival.memoryMisses}`]
+      ]);
+    }
     distribution(panel, 'Intention durations', lifetime.intentionSeconds, lifetime.observedSeconds);
     distribution(panel, 'Activity durations', lifetime.activitySeconds, lifetime.observedSeconds);
     const handling = historySection(panel, 'Resource handling and hunting');
@@ -1117,6 +1134,10 @@ function renderBiography(individual) {
       ['Position', death.position ? `${format(death.position.x)}, ${format(death.position.y)} m` : null],
       ['Final satiety', `${format(death.satiety)}${death.maxSatiety == null ? '' : ` of ${format(death.maxSatiety)}`}`],
       ['Final hydration', `${format(death.hydration)}${death.maxHydration == null ? '' : ` of ${format(death.maxHydration)}`}`],
+      ...[['Nearest threat', death.threatDistance], ['Visible or carried food', death.foodDistance],
+        ['Visible water', death.waterDistance], ['Remembered food', death.rememberedFoodDistance],
+        ['Remembered water', death.rememberedWaterDistance]]
+        .filter(([, distance]) => distance != null).map(([label, distance]) => [label, `${format(distance)} m`]),
       ['Final intention', death.intention ?? 'None'],
       ['Final activity', [death.activity, death.activityStatus, death.activityReason].filter(Boolean).join(' · ') || 'None'],
       ...(death.attackerId == null ? [] : [['Attacker', individualReferences([death.attackerId], '')]]),
@@ -1140,6 +1161,8 @@ function renderBiography(individual) {
     const hunger = entry.criticalSatiety ? ' · critical satiety' : entry.hungry ? ' · hungry' : '';
     const thirst = entry.criticalHydration ? ' · critical hydration' : entry.thirsty ? ' · thirsty' : '';
     description.textContent = `${entry.kind ?? 'Sample'} ${position} · satiety ${format(entry.satiety)}, hydration ${format(entry.hydration)} · ${entry.intention ?? 'None'} / ${entry.activity ?? 'None'}${hunger}${thirst}${entry.reason ? ` · ${entry.reason}` : ''}`;
+    if (entry.destinationId != null) description.textContent += ` / target #${entry.destinationId}`;
+    if (entry.threatDistance != null) description.textContent += ` / nearest threat ${format(entry.threatDistance)} m`;
     item.append(time, description);
     if (entry.threatIds?.length) {
       const threats = document.createElement('div');

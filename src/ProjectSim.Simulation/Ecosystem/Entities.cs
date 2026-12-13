@@ -87,6 +87,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
     {
         Position=position; Species=species;
         Inventory = CreateInventory(species);
+        SpatialMemory = species.Human is null ? null : [];
         double Sample(double value) => variation==0?value:value*(1+(random.NextDouble()*2-1)*variation);
         Speed=Sample(species.MovementSpeed); BasalEnergyPerSecond=Sample(species.BasalEnergyPerSecond);
         MaximumLifespanSeconds=Sample(species.MaximumLifespanSeconds);
@@ -100,6 +101,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
     {
         Species = species;
         Inventory = CreateInventory(species);
+        SpatialMemory = species.Human is null ? null : [];
         if ((Inventory is null) != (state.Inventory is null)) throw new InvalidDataException("Inventory does not match species.");
         if (state.Inventory is { } inventory) Inventory!.Restore(inventory);
         Position = state.Position;
@@ -121,6 +123,8 @@ public sealed class Animal : Entity, ISpatial, INourishable
     internal double? AwayFromHomeSince { get; set; }
     public SpeciesDefinition Species { get; }
     public Inventory? Inventory { get; }
+    internal Dictionary<(int, FoodType?), SpatialMemoryRecord>? SpatialMemory { get; }
+    internal SpatialMemoryRecord? MemoryDestination { get; set; }
     private static Inventory? CreateInventory(SpeciesDefinition species) => species.Human is { } human
         ? new Inventory(human.InventoryCapacity, species.CompatibleFoodTypes.Contains(FoodType.RootVegetable)
             ? [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe, FoodType.RootVegetable, FoodType.RootVegetableSeed]
@@ -197,7 +201,8 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     double? FleeUntil=null,Position? LastThreatPosition=null,int WanderLegsRemaining=0,double? SearchHeadingRadians=null,
     InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null,
     int? HomeSettlementId=null, HomeSettlementObservation? HomeSettlement=null, double? DistanceFromHome=null,
-    double? SecondsAwayFromHome=null, bool IsAtHome=false, string? DisplayName=null, int? ShelterId=null)
+    double? SecondsAwayFromHome=null, bool IsAtHome=false, string? DisplayName=null, int? ShelterId=null,
+    IReadOnlyList<SpatialMemoryRecord>? SpatialMemory=null, int? MemoryDestinationId=null)
 { public Position Position => new(X,Y); }
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,

@@ -86,7 +86,8 @@ internal static class ReviewState
             foreach (var spawner in Items(snapshot, "spawners"))
                 Line(b, $"Spawner #{Number(spawner, "id")} för {Name(spawner, "species")}", spawner,
                     ("enabled", "aktiv"), ("livingPopulation", "levande i arten"), ("totalSpawned", "tillskott totalt"),
-                    ("decisionPending", "väntar på beslut"));
+                    ("decisionPending", "väntar på beslut"), ("nextSpawnAt", "tidigaste nästa tillskott (sim-s)"),
+                    ("cooldownRestrictions", "uppskjutna beslut på grund av väntetid"));
 
         }
 
@@ -159,7 +160,10 @@ internal static class ReviewState
         }
 
         b.AppendLine().AppendLine("### Arter och prioriteringar").AppendLine();
-        b.AppendLine("- Beslutsordning · flykt vid hot, fortsätt pågående måltid eller dryck, prioritera vatten när törsten väger tyngre, därefter möjlighet till mänsklig resurshantering, kadaverföda eller födosök vid behov, sedan fritid eller hemgång.");
+        b.AppendLine("- Beslutsordning · flykt vid omedelbar fara, fortsätt pågående måltid eller dryck, prioritera vatten när törsten väger tyngre, därefter resurshantering eller födosök, sedan fritid eller hemgång. Riskbedömningen påverkar val av mål. Vid kritiska behov kan individer tolerera närliggande hot utanför flyktgränsen.");
+        foreach (var threat in Items(snapshot, "threats").Where(threat => Number(threat, "awareness") != "0"))
+            Line(b, $"Hotavstånd för {Name(threat, "name")} (m)", threat,
+                ("awareness", "upptäckt"), ("avoidance", "undvikande"), ("escape", "flykt"));
         foreach (var species in Items(config, "species"))
             Species(b, species);
 
@@ -174,12 +178,14 @@ internal static class ReviewState
             ("capacity", "kapacitet"), ("gatherDurationSeconds", "insamling (sim-s)"),
             ("replenishmentSeconds", "återväxt (sim-s)"), ("interactionRange", "räckvidd (m)"));
         Entries(b, config, "storages", detailed, _ => "lager",
-            ("capacity", "kapacitet"), ("acceptedTypes", "tar emot"), ("interactionRange", "räckvidd (m)"));
+            ("capacity", "kapacitet"), ("acceptedTypes", "tar emot"), ("acceptanceLimits", "inlämningsgränser"),
+            ("interactionRange", "räckvidd (m)"));
         Entries(b, config, "settlements", true, home => Name(home, "name"),
             ("radius", "radie (m)"), ("associatedStorageIndexes", "lagerindex (från 0)"));
         Entries(b, config, "spawners", true, spawner => $"Spawner för {Name(spawner, "species")}",
             ("enabled", "aktiv"), ("minimumPopulation", "minimipopulation"), ("decisionIntervalSeconds", "beslutsintervall (sim-s)"),
-            ("spawnRadius", "radie (m)"), ("homeSettlementIndex", "bosättningsindex (från 0)"));
+            ("cooldownSeconds", "minsta tid mellan tillskott (sim-s)"), ("spawnRadius", "radie (m)"),
+            ("homeSettlementIndex", "bosättningsindex (från 0)"));
 
         var carcass = Property(config, "carcass");
         if (carcass.ValueKind == JsonValueKind.Object)
@@ -205,7 +211,7 @@ internal static class ReviewState
         {
             b.AppendLine().AppendLine("### Jordbruk").AppendLine();
             Line(b, "Odlingslotter", agriculture, ("humansPerPlot", "invånare/lott"), ("preference", "odlingspreferens"),
-                ("establishmentSeconds", "anläggning (sim-s, utan materialkrav)"));
+                ("establishmentSeconds", "anläggning (sim-s, utan materialkrav)"), ("seedReserveMultiplier", "mål för fröreserv (multipel av såddbehovet)"));
             Line(b, "Gröda", Property(agriculture, "crop"), ("foodResource", "föda"), ("seedResource", "utsäde"),
                 ("requiredSeeds", "frön för sådd"), ("sowingSeconds", "sådd (sim-s)"), ("growthDurationSeconds", "till mognad (sim-s)"),
                 ("foodYield", "föda/skörd"), ("seedYield", "frön/skörd"), ("harvestSecondsPerUnit", "skördearbete (sim-s/enhet)"));
@@ -300,6 +306,8 @@ internal static class ReviewState
         JsonValueKind.False => "nej",
         JsonValueKind.String => Resource(value.GetString()!.ReplaceLineEndings(" ")),
         JsonValueKind.Array when value.GetArrayLength() > 0 => string.Join("/", value.EnumerateArray().Select(Value)),
+        JsonValueKind.Object when value.EnumerateObject().Any() => string.Join(", ",
+            value.EnumerateObject().Select(field => $"{Resource(field.Name)} {Value(field.Value)}")),
         _ => "—"
     };
 

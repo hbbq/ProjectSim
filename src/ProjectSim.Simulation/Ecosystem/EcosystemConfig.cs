@@ -107,7 +107,10 @@ public sealed record EcosystemConfig
         Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&
             bounds.Contains(storage.Position) && storage.Capacity is >= 1 and <= 100000 &&
             In(storage.InteractionRange, .001, 10000) && storage.AcceptedTypes is { Length: > 0 } &&
-            storage.AcceptedTypes.All(Enum.IsDefined)), "Invalid storage configuration.");
+            storage.AcceptedTypes.All(Enum.IsDefined) &&
+            (storage.AcceptanceLimits is null || storage.AcceptanceLimits.All(pair =>
+                storage.AcceptedTypes.Contains(pair.Key) && pair.Value >= 0 && pair.Value <= storage.Capacity))),
+            "Invalid storage configuration.");
         Check(MaterialSources is not null && MaterialSources.Length <= 500 && MaterialSources.All(source => source is not null &&
             (source.Resource.IsMaterial() || Agriculture?.Crop.SeedResource == source.Resource) && bounds.Contains(source.Position) && source.Capacity is >= 1 and <= 100000 &&
             In(source.GatherDurationSeconds, .001) && In(source.InteractionRange, .001, 10000) &&
@@ -179,6 +182,8 @@ public sealed record EcosystemConfig
             Check(definitions.Any(s=>s.Name==spawner.Species && s.InitialSatiety>0),"Spawner species must exist and start with positive satiety.");
             Check(bounds.Contains(spawner.Position)&&In(spawner.SpawnRadius,0),"Invalid spawner position or radius.");
             Check(spawner.MinimumPopulation>=0&&spawner.MinimumPopulation<=PopulationLimit,"Spawner minimum must fit the population limit.");
+            Check(double.IsFinite(spawner.CooldownSeconds) && spawner.CooldownSeconds >= 0,
+                "Spawner cooldown must be finite and nonnegative.");
             ValidateActorSettings(new(DecisionPolicy,spawner.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds));
         }
         return this;

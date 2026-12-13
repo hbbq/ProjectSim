@@ -9,6 +9,32 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Survival and Resource Intelligence
+
+Release `1.0.0-forever.20` migrated format 13 to 14 at tick **16,905,944**, elapsed **1690594.4000000001 s** on Day 20. The world ID is `e423f55c-b478-4664-897b-e5a8ba14c8c6` and the timeline remains `dd91f207-9411-4e05-9ee8-367cac36c644`. The matched rollback pair is in `artifacts/forever/upgrade-survival-20261213T103254036Z/before`. The old deployment is separately retained under `previous`. Use the controlled procedure below and a paused working copy only. The migration command for this release was
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade --World:PreviousVersion=1.0.0-forever.19 --World:IntroduceSurvival=true --World:DataDirectory="$working"
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate --World:DataDirectory="$working"
+~~~
+
+The migration added ApplicationUpgraded, SurvivalConfigurationChanged, a WorldMetrics sample and SaveMigrated (sequences 4782 through 4785). All existing spawners started a full cooldown from cutover because their last successful spawn time was unavailable in the checkpoint. The next eligible attempt still requires an observed population deficit and room under the existing global ceiling of 60. Decisions remain asynchronous at 5x.
+
+| Species | Awareness / avoidance / immediate escape (m) | Minimum living | Decision interval (s) | Cooldown (s) |
+| --- | --- | ---: | ---: | ---: |
+| Species A | 9 / 9 / 6 | 3 | 8 | 1,800 |
+| Species B | 7 / 7 / 4.667 | 2 | 10 | 1,800 |
+| Species C | No perceived predators | 1 | 30 | 21,600 |
+| Human | 15 / 6 / 2 | 3 | 30 | 3,600 |
+
+Below 10% of either maximum reserve, non-immediate danger can be tolerated. Humans started with empty general memory and kept their settlement knowledge. They retain up to 64 local observations for 172,800 s. The preferred reserve is twice the sowing cost for existing and planned cultivation, initially eight seeds for two plots. The 100-unit material store allows new seed deposits up to 25 seeds. All 97 existing seeds remain withdrawable. The two plots continue their original 172,800 s growth intervals.
+
+### Seven-day follow-up
+
+[Download the exact comparison once the end is reached](http://127.0.0.1:5272/api/export/review?range=custom&from=1690594.4000000001&to=2295394.4&compareFrom=1070395.2000000002&compareTo=1675195.2000000002). The new interval is `[1690594.4000000001, 2295394.4)` s, ending at tick 22,953,944. The baseline is the original `artifacts/exports/projectsim-world-review-day-013-to-020.md` selection `[1070395.2000000002, 1675195.2000000002)`. The gap between baseline and upgrade is excluded. The comparison uses those historical journal bounds. The original export retains the contemporary snapshot. Future exports label live state, configuration and living biographies separately. Custom `compareFrom` and `compareTo` override the default preceding interval.
+
+The checkpoint carries a one-time metric deadline at the end of day seven after upgrade. Playback and the existing 600-second cadence continue unchanged. Events use half-open bounds and a sample exactly at the end closes cumulative counter deltas. Earlier periods lack the new dimensions. Compare lifecycle deaths, age and cause cohorts, time fleeing, critical physiology, births and spawns, predator and prey trajectories, stock, recovery, cultivation and memory visit outcomes. Review findings do not trigger any automatic change.
+
 ## World Review and Chronicle export
 
 Release `1.0.0-forever.19` retains format 13. Use the controlled upgrade procedure below with `--World:PreviousVersion=1.0.0-forever.18` and no migration or feature switches. Only ApplicationUpgraded is appended by preparation. The matched pre-upgrade backup is under `artifacts/forever/upgrade-review-20261213T094000861Z/before`.

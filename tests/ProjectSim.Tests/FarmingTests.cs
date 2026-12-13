@@ -46,6 +46,110 @@ internal static class FarmingTests
         Check(world.Config.Species.Single().CompatibleFoodTypes.Contains(FoodType.RootVegetableSeed) == false, "Seeds became edible");
     }
 
+    public static async Task ReserveDemandAndAdmission()
+    {
+        const FoodType seed = FoodType.RootVegetableSeed;
+        using var initial = Scenario(2);
+        var ids = initial.Animals.Select(human => human.Id).ToArray();
+        await Prepare(initial, ids[0]);
+        var storage = initial.CaptureCheckpoint().Storages![1].Id;
+        using var abundant = Restore(initial, saved => saved with
+        {
+            Config = saved.Config with
+            {
+                Storages = [saved.Config.Storages[0], saved.Config.Storages[1] with
+                {
+                    AcceptanceLimits = new Dictionary<FoodType, int> { [seed] = 4 }
+                }]
+            },
+            Storages = [saved.Storages![0], saved.Storages[1] with { Inventory = new(new() { [seed] = 97 }) }],
+            Animals = saved.Animals.Select(human => human with { Position = Home }).ToArray()
+        });
+
+        var observation = abundant.ObserveForAnimal(ids[0]);
+        var decision = await Choose(observation, Ready(observation, ids[0]));
+        Check(decision.Plan is [WithdrawRequest { FoodType: seed, Quantity: 2 }],
+            "A prepared plot did not choose to withdraw existing seeds before gathering");
+        abundant.AssignPlan(ids[0], decision.Plan!.ToArray());
+        await Steps(abundant, 2);
+        Equal(95, Stored(abundant, storage, seed));
+        Equal(2, abundant.Animals[0].Inventory!.Quantity(seed));
+        await Action(abundant, ids[0], new DepositRequest(storage, seed));
+        Equal(95, Stored(abundant, storage, seed));
+        Equal(2, abundant.Animals[0].Inventory!.Quantity(seed));
+        using var restored = Restore(abundant);
+        Equal(95, Stored(restored, storage, seed));
+        Equal(4, restored.ObserveContainers().Single(container => container.Id == storage).Inventory.AcceptanceLimits![seed]);
+        Equal(4, restored.MaterialSources.Single().Available);
+
+        using var unseenStore = Restore(abundant, saved => saved with
+        {
+            Config = saved.Config with
+            {
+                Species = saved.Config.Species.Select(species => species with
+                    { Perception = species.Perception with { PlantFood = 3 } }).ToArray()
+            },
+            Animals = saved.Animals.Select(human => human with
+                { Position = new(7.1, 10), Inventory = new(new()) }).ToArray()
+        });
+        var unseen = unseenStore.ObserveForAnimal(ids[0]);
+        Check(unseen.Builders!.Sources.Count == 1 && unseen.Containers!.All(container => container.Id != storage) &&
+            unseen.Agriculture!.SeedStorages.Single().Inventory.Quantities.Count == 0,
+            "The storage-check fixture leaked unseen seed stock or failed to expose a nearby wild source");
+        var checkStock = await Choose(unseen, Ready(unseen, ids[0]));
+        Check(checkStock.Plan is [MoveToRequest { SourceId: var nearbyStorage }, WaitRequest] && nearbyStorage == storage,
+            "Humans bypassed their known store for visible wild seeds before checking stock");
+
+        using var fragments = Restore(initial, saved => saved with
+        {
+            Animals = saved.Animals.Select(human => human with
+                { Position = Home, Inventory = new(new() { [seed] = 1 }) }).ToArray()
+        });
+        var fragmentObservation = fragments.ObserveForAnimal(ids[0]);
+        var consolidation = await Choose(fragmentObservation, Ready(fragmentObservation, ids[0]));
+        Check(consolidation.Plan is [DepositRequest { FoodType: seed, Quantity: 1 }],
+            "Nearby growers could not combine partial seed holdings through shared storage");
+        await Action(fragments, ids[0], consolidation.Plan!.Single());
+        var otherObservation = fragments.ObserveForAnimal(ids[1]);
+        var withdrawal = await Choose(otherObservation, Ready(otherObservation, ids[1]));
+        Check(withdrawal.Plan is [WithdrawRequest { FoodType: seed, Quantity: 1 }], "A grower did not complete their seed holding");
+        await Action(fragments, ids[1], withdrawal.Plan!.Single());
+        Equal(2, fragments.Animals[1].Inventory!.Quantity(seed));
+
+        var dropId = initial.CaptureCheckpoint().LastAllocatedEntityId + 1;
+        using var dropped = Restore(initial, saved => saved with
+        {
+            LastAllocatedEntityId = dropId,
+            Storages = [..saved.Storages!, new(dropId, new(new() { [seed] = 2 }), Home, 2)],
+            Animals = saved.Animals.Select(human => human with { Position = Home }).ToArray()
+        });
+        var droppedObservation = dropped.ObserveForAnimal(ids[0]);
+        var collect = await Choose(droppedObservation, Ready(droppedObservation, ids[0]));
+        Check(collect.Plan is [WithdrawRequest { FoodType: seed, Quantity: 2, TargetId: var collected }] && collected == dropId,
+            "Humans bypassed nearby dropped seeds for a new harvest from a wild source");
+        await Action(dropped, ids[0], collect.Plan!.Single());
+        Equal(2, dropped.Animals[0].Inventory!.Quantity(seed));
+        Equal(4, dropped.MaterialSources.Single().Available);
+        Check(dropped.ObserveContainers().All(container => container.Id != dropId), "Empty drop remained after recovering seeds");
+
+        using var growing = Restore(initial, saved => saved with
+        {
+            Storages = [saved.Storages![0], saved.Storages[1] with { Inventory = new(new() { [seed] = 4 }) }],
+            Agriculture = saved.Agriculture!.Select(plot => plot with
+                { State = PlotState.Growing, SownAt = saved.SimulatedSeconds, SownById = ids[0] }).ToArray(),
+            Animals = saved.Animals.Select(human => human with { Position = Home }).ToArray()
+        });
+        var noDemand = growing.ObserveForAnimal(ids[0]);
+        var idle = await Choose(noDemand, Ready(noDemand, ids[0]));
+        Check(idle.Plan?.Any(request => request is GatherMaterialRequest) != true,
+            "Humans gathered beyond the configured reserve while a plot was growing");
+
+        static AnimalState Ready(WorldObservation view, int id) => view.Animals.Single(animal => animal.Id == id) with
+        {
+            HasPlan = false, Behavior = AnimalBehavior.None
+        };
+    }
+
     public static async Task SowingReservationsAndDeath()
     {
         using var world = Scenario(2);

@@ -1,4 +1,3 @@
-using System.Collections.ObjectModel;
 using System.Text.Json.Serialization;
 using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
@@ -21,6 +20,7 @@ public sealed record AgricultureConfig
 {
     public CropDefinition Crop { get; init; } = new();
     public int HumansPerPlot { get; init; } = 2;
+    public double SeedReserveMultiplier { get; init; } = 2;
     public double Preference { get; init; } = .45;
     public double EstablishmentSeconds { get; init; } = 180;
 
@@ -28,6 +28,7 @@ public sealed record AgricultureConfig
     {
         static bool Duration(double seconds) => double.IsFinite(seconds) && seconds is >= .001 and <= 1000000;
         if (HumansPerPlot is < 1 or > 10000 || !double.IsFinite(Preference) || Preference is < 0 or > 1 ||
+            !double.IsFinite(SeedReserveMultiplier) || SeedReserveMultiplier is < 0 or > 100 ||
             !Duration(EstablishmentSeconds) || Crop is not { SeedResource: FoodType.RootVegetableSeed, FoodResource: FoodType.RootVegetable,
                 RequiredSeeds: >= 1 and <= 100000, FoodYield: >= 1 and <= 100000, SeedYield: >= 1 and <= 100000 } ||
             !Duration(Crop.SowingSeconds) || !Duration(Crop.GrowthDurationSeconds) || !Duration(Crop.HarvestSecondsPerUnit))
@@ -125,7 +126,8 @@ public sealed record FarmPlotState(int Id, Position Position, int SettlementId, 
     double InteractionRange, bool SowingReserved, double Size);
 public sealed record FarmPlotCheckpoint(int Id, Position Position, int SettlementId, PlotState State, double? SownAt,
     int? SownById, int FoodLeft, int SeedsLeft);
-public sealed record SettlementFarmState(int Id, int Population, int PlannedPlots, bool HasActiveProject);
+public sealed record SettlementFarmState(int Id, int Population, int PlannedPlots, bool HasActiveProject,
+    int ObservedCarriedSeeds = 0, int LargestObservedOtherSeedHolding = 0);
 public sealed record AgricultureObservation(AgricultureConfig Settings, IReadOnlyList<FarmPlotState> Plots,
     IReadOnlyList<SettlementFarmState> Settlements, IReadOnlyList<ConstructionProjectState> Projects,
     IReadOnlyList<InventoryContainerState> SeedStorages);
@@ -154,19 +156,21 @@ public sealed partial class EcosystemSimulation
         bool Knows(int settlementId) => observer is null || observer.HomeSettlementId == settlementId;
         var home = observer is null ? null : HomeOf(observer);
         var seedStorages = storages.Where(storage => storage.Inventory.Accepts(settings.Crop.SeedResource) &&
-            (observer is null || home?.AssociatedEntityIds.Contains(storage.Id) == true)).Select(storage =>
-            {
-                if (observer is null || Within(observer.Position, storage.Position,
-                    Math.Max(observer.Species.Perception.PlantFood, storage.InteractionRange))) return storage.Observe();
-                return new InventoryContainerState(storage.Id, storage.Position, storage.InteractionRange, storage.Kind,
-                    new InventoryState(storage.Inventory.Capacity, 0, 0,
-                        new ReadOnlyDictionary<FoodType, int>(new Dictionary<FoodType, int>()),
-                        Array.AsReadOnly(new[] { settings.Crop.SeedResource })));
-            });
+            (observer is null || home?.AssociatedEntityIds.Contains(storage.Id) == true))
+            .Select(storage => ObserveKnownStorage(storage, observer));
         return new(settings,
             Array.AsReadOnly(farmPlots.Where(plot => Knows(plot.SettlementId)).Select(plot => plot.Observe(Clock.SimulatedSeconds)).ToArray()),
             Array.AsReadOnly(settlements.Where(settlement => Knows(settlement.Id)).Select(settlement =>
-                new SettlementFarmState(settlement.Id, HomePopulation(settlement.Id), PlannedFarmPlots(settlement.Id), HasActiveFarmProject(settlement.Id))).ToArray()),
+            {
+                var holdings = animals.Where(human => human.IsAlive && human.HomeSettlementId == settlement.Id &&
+                        human.Inventory is not null && (observer is null || human.Id == observer.Id ||
+                            Within(observer.Position, human.Position, observer.Species.Perception.SameSpecies) &&
+                            human.Species.Name == observer.Species.Name))
+                    .Select(human => (human.Id, Seeds: human.Inventory!.Quantity(settings.Crop.SeedResource))).ToArray();
+                return new SettlementFarmState(settlement.Id, HomePopulation(settlement.Id), PlannedFarmPlots(settlement.Id),
+                    HasActiveFarmProject(settlement.Id), holdings.Sum(holding => holding.Seeds),
+                    holdings.Where(holding => holding.Id != observer?.Id).Select(holding => holding.Seeds).DefaultIfEmpty().Max());
+            }).ToArray()),
             Array.AsReadOnly(projects.Where(project => project.Result == BuildingKind.FarmPlot && Knows(project.SettlementId)).Select(project => project.Observe()).ToArray()),
             Array.AsReadOnly(seedStorages.ToArray()));
     }

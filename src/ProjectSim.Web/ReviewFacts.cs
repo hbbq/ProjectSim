@@ -33,12 +33,12 @@ internal static class ReviewFacts
             cursor = page.NextCursor;
         }
 
-        if (changes) WriteChanges(b, evidence, upgrades, changeCount, gaps, detailed);
+        if (changes) WriteChanges(b, evidence, upgrades, changeCount, gaps, from, detailed);
         if (people) WriteIndividuals(b, evidence, snapshot, milestones, from, to, detailed);
     }
 
     private static void WriteChanges(StringBuilder b, HistorianEvidence evidence, Queue<(double Time, string Label)> upgrades,
-        int changeCount, int gaps, bool detailed)
+        int changeCount, int gaps, double from, bool detailed)
     {
         b.AppendLine("## Uppgraderingar och begränsningar").AppendLine();
         if (evidence.StartApplicationVersion is { } version)
@@ -69,6 +69,31 @@ internal static class ReviewFacts
             b.AppendLine("- Stickprovsmedelvärden väger varje mätpunkt lika. Räknarnas förändringar gäller deras observerade intervall.");
             b.AppendLine("- Mätdefinitioner kan ha ändrats vid en uppgradering. Jämför perioder med samma mätdefinitioner.");
         }
+        b.AppendLine();
+        foreach (var boundary in (evidence.DefinitionChanges ?? []).Where(change => change.Type == "SurvivalConfigurationChanged"))
+            WriteSurvivalSettings(b, boundary, from);
+    }
+
+    private static void WriteSurvivalSettings(StringBuilder b, HistorianDefinitionChange change, double from)
+    {
+        var settings = change.Payload;
+        var moment = change.SimulatedSeconds <= from ? "Gällde vid urvalets början" : "Infördes under urvalet";
+        b.AppendLine("### Konfiguration för överlevnad och resurser").AppendLine()
+            .AppendLine($"{moment} · registrerad vid {Seconds(change.SimulatedSeconds)}.").AppendLine();
+        var spawners = Items(settings, "spawners").Select(spawner =>
+            $"{String(spawner, "species")} {Number(Double(spawner, "cooldownSeconds"))}/{Number(Double(spawner, "decisionIntervalSeconds"))}/{Number(Double(spawner, "minimumPopulation"))}").ToArray();
+        if (spawners.Length > 0)
+            b.AppendLine($"- Spawners (väntetid och beslutsintervall i s, därefter minimipopulation) · {string.Join(", ", spawners)}");
+        var threats = Items(settings, "threats").Where(threat => Double(threat, "awareness") > 0).Select(threat =>
+            $"{String(threat, "species")} {Number(Double(threat, "awareness"))}/{Number(Double(threat, "avoidance"))}/{Number(Double(threat, "escape"))}").ToArray();
+        if (threats.Length > 0)
+            b.AppendLine($"- Hotavstånd (upptäckt/undvikande/flykt i m) · {string.Join(", ", threats)}");
+        if (Double(settings, "cropGrowthSeconds") is double growth)
+            b.AppendLine($"- Tid från sådd till mognad · {Seconds(growth)}");
+        if (Double(settings, "seedReserveMultiplier") is double reserve)
+            b.AppendLine($"- Mål för fröreserv · {Number(reserve)} gånger såddbehovet");
+        if (Double(settings, "seedAdmissionLimit") is double limit)
+            b.AppendLine($"- Inlämningsgräns för frön · {Number(limit)} frön i lagret. Tidigare frön kan hämtas ut.");
         b.AppendLine();
     }
 
@@ -112,6 +137,11 @@ internal static class ReviewFacts
             };
             b.Append($"- {Seconds(item.SimulatedSeconds)} — {Person(Id(payload, "id")!.Value, name)} — {lifecycle}");
             if (Double(death, "ageSeconds") is double age) b.Append($" vid åldern {Seconds(age)}");
+            var distances = new[] { ("threatDistance", "hot"), ("foodDistance", "föda"), ("waterDistance", "vatten"),
+                    ("rememberedFoodDistance", "ihågkommen föda"), ("rememberedWaterDistance", "ihågkommet vatten") }
+                .Where(field => Double(death, field.Item1).HasValue).Select(field => $"{field.Item2} {Number(Double(death, field.Item1))} m")
+                .ToArray();
+            if (distances.Length > 0) b.Append($" · avstånd vid döden {string.Join(", ", distances)}");
             WriteLifeDetails(b, payload, detailed);
             b.AppendLine();
             rows++;
@@ -220,6 +250,7 @@ internal static class ReviewFacts
         "WorldObservabilityIntroduced" => "Individhistorik och mätningar över simulerad tid infördes",
         "BuildersIntroduced" => "Materialinsamling, stenyxor och gemensamt byggande infördes",
         "AgricultureIntroduced" => "Vilda frökällor, odlingslotter och odling infördes",
+        "SurvivalConfigurationChanged" => "Hotbedömning, spawners, fröreserver, resursåtervinning och platsminne fick nya regler",
         "SaveMigrated" when Id(record.Payload, "formatVersion") is int format => $"Sparfilen migrerades till format {format}",
         "SaveMigrated" => "Sparfilen migrerades",
         "WorldExpanded" => "Världen utökades",
@@ -287,5 +318,6 @@ internal static class ReviewFacts
         string.IsNullOrWhiteSpace(name) ? $"Individ #{id}" : $"{name} (#{id})";
 
     private static string Number(double value) => value.ToString("0.##", Swedish);
+    private static string Number(double? value) => value is double number ? Number(number) : "—";
     private static string Seconds(double value) => $"{Number(value)} simulerade s";
 }

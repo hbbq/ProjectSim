@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
@@ -24,13 +25,22 @@ public sealed partial class EcosystemSimulation
             .Select(container => container.Observe()).ToArray());
     }
 
+    private InventoryContainerState ObserveKnownStorage(InventoryContainer storage, Animal? observer) =>
+        storage.Observe(includeStock: observer is null || Within(observer.Position, storage.Position,
+            Math.Max(observer.Species.Perception.PlantFood, storage.InteractionRange)));
+
     private InventoryContainer? DesignatedStorage(Animal animal) =>
         animal.Species.Human?.DesignatedStorageIndex is int index ? storages[index] : null;
 
-    private static StorageConfig DetachStorage(StorageConfig config) => config with { AcceptedTypes = config.AcceptedTypes.ToArray() };
+    private static StorageConfig DetachStorage(StorageConfig config) => config with
+    {
+        AcceptedTypes = config.AcceptedTypes.ToArray(),
+        AcceptanceLimits = config.AcceptanceLimits is null ? null :
+            new ReadOnlyDictionary<FoodType, int>(new Dictionary<FoodType, int>(config.AcceptanceLimits))
+    };
 
     private static InventoryContainer CreateStorage(int id, StorageConfig config) =>
-        new(id, config.Position, config.InteractionRange, new Inventory(config.Capacity, config.AcceptedTypes), InventoryContainerKind.Storage);
+        new(id, config.Position, config.InteractionRange, new Inventory(config.Capacity, config.AcceptedTypes, config.AcceptanceLimits), InventoryContainerKind.Storage);
 
     private static InventoryContainer CreateDroppedResources(int id, Position position, int capacity) =>
         new(id, position, GroundInteractionRange, new Inventory(capacity, Enum.GetValues<FoodType>()), InventoryContainerKind.DroppedResources);

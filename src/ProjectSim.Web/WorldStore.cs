@@ -8,11 +8,11 @@ using ProjectSim.Mechanisms;
 
 internal sealed record WorldSave(int FormatVersion, Guid Id, string Name, DateTimeOffset CreatedAtUtc,
     string ApplicationVersion, DateTimeOffset SavedAtUtc, bool IsRunning, double Speed,
-    HistoryCursor HistoryCursor, double MetricsIntervalSeconds, double NextMetricAt, EcosystemCheckpoint Simulation);
+    HistoryCursor HistoryCursor, double MetricsIntervalSeconds, double NextMetricAt, EcosystemCheckpoint Simulation, double? ReviewSampleAt = null);
 
 internal sealed class WorldStore : IDisposable
 {
-    internal const int SaveFormatVersion = 13;
+    internal const int SaveFormatVersion = 14;
     private const string LockName = ".world.lock";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -62,7 +62,8 @@ internal sealed class WorldStore : IDisposable
                 new { entityTypes = new[] { "appleTree", "berryBush", "animal", "populationSpawner" },
                     species = simulation.Config.Species.Select(s => s.Name).ToArray() },
                 "Introduced apple trees, berry bushes, Species A, Species B, and their population spawners."),
-            journal.Record(3, 0, 0, "event", "WorldObservabilityIntroduced", WorldMetrics.Definition(simulation))
+            journal.Record(3, 0, 0, "event", "WorldObservabilityIntroduced", WorldMetrics.Definition(simulation)),
+            journal.Record(4, 0, 0, "event", "SurvivalConfigurationChanged", SurvivalConfiguration(simulation.Config))
         };
         foreach (var lifecycle in simulation.DrainLifecycleRecords())
             records.Add(journal.Record(records.Count + 1, lifecycle.Tick, lifecycle.SimulatedSeconds, "lifecycle", lifecycle.Type,
@@ -80,7 +81,7 @@ internal sealed class WorldStore : IDisposable
             refineBehavior: false, introduceHumans: false, introduceSettlements: false, introduceObservability: false, introduceBuilders: false, introduceAgriculture: false);
 
     private static async Task<WorldSave> ReadAsync(string path, string expectedVersion, bool expandWorld, bool introducePredators,
-        bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements, bool introduceObservability, bool introduceBuilders, bool introduceAgriculture)
+        bool updateBehavior, bool introduceWater, bool refineBehavior, bool introduceHumans, bool introduceSettlements, bool introduceObservability, bool introduceBuilders, bool introduceAgriculture, bool introduceSurvival = false)
     {
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
             bufferSize: 4096, FileOptions.Asynchronous | FileOptions.SequentialScan);
@@ -101,7 +102,7 @@ internal sealed class WorldStore : IDisposable
         else
         {
             var expectedFormat = introducePredators ? 4 : updateBehavior ? 5 : introduceWater ? 6 : refineBehavior ? 7 :
-                introduceHumans ? 8 : introduceSettlements ? 9 : introduceObservability ? 10 : introduceBuilders ? 11 : introduceAgriculture ? 12 : SaveFormatVersion;
+                introduceHumans ? 8 : introduceSettlements ? 9 : introduceObservability ? 10 : introduceBuilders ? 11 : introduceAgriculture ? 12 : introduceSurvival ? 13 : SaveFormatVersion;
             if (version != expectedFormat)
                 throw new InvalidDataException($"Unsupported world save format. Expected format {expectedFormat} for this operation.");
             if (version is >= 5 and <= 7)
@@ -124,7 +125,7 @@ internal sealed class WorldStore : IDisposable
             save.Simulation is null || !ValidMetricsInterval(save.MetricsIntervalSeconds) ||
             !double.IsFinite(save.NextMetricAt) || save.NextMetricAt < save.Simulation.SimulatedSeconds)
             throw new InvalidDataException("Invalid world metadata or history cursor.");
-        if (version == SaveFormatVersion &&
+        if (version >= 13 &&
             (save.Simulation.Observability is null || save.Simulation.Animals.Any(animal => animal.Individual is null)))
             throw new InvalidDataException("Missing individual observability in the current checkpoint.");
         return save;
@@ -140,7 +141,7 @@ internal sealed class WorldStore : IDisposable
     }
 
     public static async Task PrepareUpgradeAsync(string directory, string previousVersion, string? migration,
-        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false, bool introduceObservability = false, bool introduceBuilders = false, bool introduceAgriculture = false)
+        bool expandWorld = false, bool reduceFoodProduction = false, double? metricsInterval = null, bool introducePredators = false, bool updateBehavior = false, bool introduceWater = false, bool refineBehavior = false, bool introduceHumans = false, bool introduceSettlements = false, bool introduceObservability = false, bool introduceBuilders = false, bool introduceAgriculture = false, bool introduceSurvival = false)
     {
         using var store = Open(directory);
         if (introducePredators && (expandWorld || reduceFoodProduction))
@@ -164,8 +165,12 @@ internal sealed class WorldStore : IDisposable
         if (introduceAgriculture && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater ||
             refineBehavior || introduceHumans || introduceSettlements || introduceObservability || introduceBuilders || metricsInterval is not null))
             throw new ArgumentException("Agriculture introduction must be prepared as its own upgrade.");
+        if (introduceSurvival && (expandWorld || reduceFoodProduction || introducePredators || updateBehavior || introduceWater ||
+            refineBehavior || introduceHumans || introduceSettlements || introduceObservability || introduceBuilders ||
+            introduceAgriculture || metricsInterval is not null))
+            throw new ArgumentException("Survival must be prepared as its own upgrade.");
         var previous = await ReadAsync(store.SavePath, previousVersion, expandWorld, introducePredators, updateBehavior,
-            introduceWater, refineBehavior, introduceHumans, introduceSettlements, introduceObservability, introduceBuilders, introduceAgriculture);
+            introduceWater, refineBehavior, introduceHumans, introduceSettlements, introduceObservability, introduceBuilders, introduceAgriculture, introduceSurvival);
         if (previousVersion == ApplicationVersion)
             throw new InvalidOperationException("Publish the upgrade with a new application version.");
         WorldExpansionReport? expansion = null;
@@ -233,10 +238,11 @@ internal sealed class WorldStore : IDisposable
             previous = previous with { FormatVersion = SaveFormatVersion, Simulation = result.Checkpoint };
             agricultureIntroduction = result.Report;
         }
+        if (introduceSurvival) previous = UpgradeSurvival(previous);
         using var simulation = Restore(previous);
         var now = DateTimeOffset.UtcNow;
         var history = TimelineHistory.Restore(store.HistoryDirectory, previous.Id, previous.HistoryCursor,
-            allowFork: !introduceBuilders && !introduceAgriculture, maxTick: simulation.Clock.Tick, maxSimulatedSeconds: simulation.Clock.SimulatedSeconds);
+            allowFork: !introduceBuilders && !introduceAgriculture && !introduceSurvival, maxTick: simulation.Clock.Tick, maxSimulatedSeconds: simulation.Clock.SimulatedSeconds);
         var sequence = history.PublishedCursor.Sequence;
         var tick = simulation.Clock.Tick;
         var seconds = simulation.Clock.SimulatedSeconds;
@@ -260,6 +266,13 @@ internal sealed class WorldStore : IDisposable
                 new { parent = previous.HistoryCursor }, "Continued from an older saved boundary."));
         records.Add(history.Record(++sequence, tick, seconds, "event", "ApplicationUpgraded",
             new { previousVersion, currentVersion = ApplicationVersion }, $"{previousVersion} to {ApplicationVersion}."));
+        if (introduceSurvival)
+        {
+            migration ??= "Format 13 to 14. Empty general memory, full initial cooldowns from cutover, existing stock grandfathered. New counters begin here.";
+            records.Add(history.Record(++sequence, tick, seconds, "event", "SurvivalConfigurationChanged",
+                SurvivalConfiguration(simulation.Config), "Distance-based threats, spawn cooldowns, demand-based seed reserves, recovery and individual spatial memory."));
+            records.Add(history.Record(++sequence, tick, seconds, "metric", "WorldMetrics", WorldMetrics.Sample(simulation)));
+        }
         if (expansion is not null)
         {
             migration = string.IsNullOrWhiteSpace(migration)
@@ -411,6 +424,45 @@ internal sealed class WorldStore : IDisposable
         });
         Console.WriteLine($"Prepared paused world {previous.Id} at tick {simulation.Clock.Tick} for {ApplicationVersion}.");
     }
+
+    internal static WorldSave UpgradeSurvival(WorldSave previous)
+    {
+        var world = previous.Simulation;
+        if (previous.FormatVersion != 13 || previous.IsRunning || world.Config.Agriculture is null ||
+            world.Spawners.Length != world.Config.Spawners.Length)
+            throw new InvalidDataException("Expected a paused format 13 agricultural world.");
+        var spawners = world.Config.Spawners.Select(s => s with
+            { CooldownSeconds = SpawnerConfig.ForeverCooldown(s.Species) }).ToArray();
+        var stores = world.Config.Storages.Select(s => s.AcceptedTypes.Contains(FoodType.RootVegetableSeed)
+            ? s with { AcceptanceLimits = new Dictionary<FoodType, int> { [FoodType.RootVegetableSeed] = 25 } }
+            : s).ToArray();
+        return previous with
+        {
+            FormatVersion = SaveFormatVersion,
+            ReviewSampleAt = (world.Tick + Math.Round(7 * world.Config.DayNight.DayLengthSeconds / world.Config.TickSeconds)) * world.Config.TickSeconds,
+            Simulation = world with
+            {
+                Config = world.Config with { Spawners = spawners, Storages = stores },
+                Spawners = world.Spawners.Select((state, index) => state with
+                    { NextSpawnAt = world.SimulatedSeconds + spawners[index].CooldownSeconds }).ToArray()
+            }
+        };
+    }
+
+    private static object SurvivalConfiguration(EcosystemConfig config) => new
+    {
+        spawners = config.Spawners.Select(s => new { s.Species, s.CooldownSeconds, s.MinimumPopulation, s.DecisionIntervalSeconds }),
+        threats = config.Species.Select(s =>
+        {
+            var ranges = ForagingController.ThreatRanges(s);
+            return new { species = s.Name, awareness = s.Perception.Predators, ranges.Avoidance, ranges.Escape, s.Behavior.CriticalThreatNeedFraction };
+        }),
+        config.Diagnostics.CriticalReserveFraction,
+        cropGrowthSeconds = config.Agriculture?.Crop.GrowthDurationSeconds,
+        seedReserveMultiplier = config.Agriculture?.SeedReserveMultiplier,
+        seedAdmissionLimit = config.Storages.FirstOrDefault(s => s.AcceptedTypes.Contains(FoodType.RootVegetableSeed))
+            ?.AcceptanceLimits?.GetValueOrDefault(FoodType.RootVegetableSeed)
+    };
 
     private static void IntroduceMovementModes(JsonObject save)
     {

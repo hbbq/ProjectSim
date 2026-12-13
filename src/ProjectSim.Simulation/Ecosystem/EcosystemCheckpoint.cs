@@ -29,9 +29,11 @@ public sealed record AnimalCheckpoint(
     double Speed, double BasalEnergyPerSecond, double MaximumLifespanSeconds, double NextReproductionAgeSeconds,
     ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null,
     int? HomeSettlementId = null, double? AwayFromHomeSince = null, IndividualHistory? Individual = null,
-    string? DisplayName = null, int? ShelterId = null);
+    string? DisplayName = null, int? ShelterId = null,
+    SpatialMemoryRecord[]? SpatialMemory = null, SpatialMemoryRecord? MemoryDestination = null);
 
-public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor);
+public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor,
+    double NextSpawnAt = 0, long CooldownRestrictions = 0);
 
 public sealed record ActorCheckpoint(
     DecisionSettings Settings, double NextDecisionAt, long RequestsIssued, long ResultsApplied,
@@ -112,8 +114,11 @@ public sealed partial class EcosystemSimulation
             sources.Select(s => new FoodSourceCheckpoint(s.Id, s.Food, s.NextProductionAt)).ToArray(),
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
                 a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture(),
-                a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id), a.DisplayName, a.ShelterId)).ToArray(),
-            spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)))).ToArray(),
+                a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id), a.DisplayName, a.ShelterId,
+                a.SpatialMemory?.Values.OrderBy(record => record.EntityId).ThenBy(record => record.Resource).ToArray(),
+                a.MemoryDestination)).ToArray(),
+            spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)),
+                s.NextSpawnAt, s.CooldownRestrictions)).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray(),
             carcasses.Select(c => new CarcassCheckpoint(c.Id, c.Position, c.Food, c.ExpiresAt!.Value, c.Capacity, c.AnimalId, c.Species, c.DeathCause)).ToArray(),
@@ -312,6 +317,8 @@ public sealed partial class EcosystemSimulation
         {
             AddId(spawner.Id);
             Require(spawner.TotalSpawned >= 0 && spawner.TotalSpawned <= nextEntityId, $"Invalid spawn count for spawner {spawner.Id}.");
+            Require(double.IsFinite(spawner.NextSpawnAt) && spawner.NextSpawnAt >= 0 &&
+                spawner.CooldownRestrictions >= 0, $"Invalid cooldown state for spawner {spawner.Id}.");
             configuredSpawners.Add(spawner.Id, (spawner, config));
         }
 
@@ -335,11 +342,17 @@ public sealed partial class EcosystemSimulation
                 RegisterAnimal(restored);
                 RestoreIndividual(restored, animal.Individual);
                 RestoreActor(Actor(id), actor, restored);
+                RestoreSpatialMemory(restored, animal);
             }
             else
             {
                 var (state, config) = configuredSpawners[id];
-                RegisterSpawner(new Spawner(id, config) { TotalSpawned = state.TotalSpawned });
+                RegisterSpawner(new Spawner(id, config)
+                {
+                    TotalSpawned = state.TotalSpawned,
+                    NextSpawnAt = state.NextSpawnAt,
+                    CooldownRestrictions = state.CooldownRestrictions
+                });
                 RestoreActor(Actor(id), state.Actor, animal: null);
             }
         }

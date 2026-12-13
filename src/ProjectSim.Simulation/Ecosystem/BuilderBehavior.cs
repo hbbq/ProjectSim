@@ -12,7 +12,7 @@ public sealed partial class ForagingController
     private static AnimalDecision? ChooseBuilderTask(WorldObservation observation, AnimalState human,
         DeterministicRandom random)
     {
-        if (observation.Builders is not { Sources.Count: > 0 } builders || human.HomeSettlementId is not int homeId || human.HomeSettlement is not { } home ||
+        if (observation.Builders is not { ShelterConstructionEnabled: true } builders || human.HomeSettlementId is not int homeId || human.HomeSettlement is not { } home ||
             !BuilderDaytime(observation) || random.NextDouble() >= human.Human!.BuilderPreference)
             return null;
 
@@ -33,6 +33,17 @@ public sealed partial class ForagingController
         if (missing.Length == 0)
             return BuilderAt(human, project.Position, 1.5, project.Id,
                 new BuildRequest(project.Id, human.Human!.DailyBehavior.ConstructionWorkChunkSeconds));
+
+        if (inventory.Quantities.GetValueOrDefault(FoodType.StoneAxe) == 0 &&
+            missing.Any(pair => pair.Key == FoodType.Wood) && MaterialRoom(human) > 0)
+        {
+            var droppedAxe = NearbyDrop(observation, human, FoodType.StoneAxe);
+            if (droppedAxe is not null)
+                return BuilderAt(human, droppedAxe.Position, droppedAxe.InteractionRange, droppedAxe.Id,
+                    new WithdrawRequest(droppedAxe.Id, FoodType.StoneAxe));
+            if (RememberedResource(observation, human, AnimalBehavior.Builder, FoodType.StoneAxe) is { } rememberedAxe)
+                return rememberedAxe;
+        }
 
         // A stable individual preference keeps a prospective toolmaker committed while collecting inputs.
         var toolPreference = new DeterministicRandom(unchecked(observation.Seed ^ human.Id * 214013 ^ 0x415845));
@@ -70,39 +81,53 @@ public sealed partial class ForagingController
         return DepositSurplusMaterials(builders, human);
     }
 
+    private static int MaterialRoom(AnimalState human)
+    {
+        var inventory = human.Inventory!;
+        var carriedFood = inventory.Quantities.Where(pair => human.CompatibleFoodTypes.Contains(pair.Key)).Sum(pair => pair.Value);
+        return inventory.Available - Math.Max(0, human.Human!.DesiredFoodReserve - carriedFood);
+    }
+
     private static AnimalDecision? AcquireBuilderMaterial(BuilderObservation builders, WorldObservation observation,
         AnimalState human, FoodType resource, int desired)
     {
-        var inventory = human.Inventory!;
-        var food = inventory.Quantities.Where(pair => human.CompatibleFoodTypes.Contains(pair.Key)).Sum(pair => pair.Value);
-        var capacity = inventory.Available - Math.Max(0, human.Human!.DesiredFoodReserve - food);
+        var capacity = MaterialRoom(human);
         if (capacity <= 0) return null;
-        var container = builders.MaterialStorages.Concat(observation.Containers ?? [])
+        var container = builders.MaterialStorages.Concat((observation.Containers ?? [])
+                .Where(container => container.Kind == InventoryContainerKind.DroppedResources))
             .Where(container => container.Inventory.Quantities.GetValueOrDefault(resource) > 0)
-            .DistinctBy(container => container.Id)
-            .OrderBy(container => human.Position.DistanceTo(container.Position)).ThenBy(container => container.Id)
-            .FirstOrDefault();
+            .OrderBy(ContainerCost).ThenBy(container => container.Id).FirstOrDefault();
         var source = builders.Sources.Where(source => source.Resource == resource && source.Available > 0)
-            .OrderBy(source => human.Position.DistanceTo(source.Position)).ThenBy(source => source.Id).FirstOrDefault();
+            .OrderBy(source => ResourceTravelCost(observation, human, source.Position)).ThenBy(source => source.Id).FirstOrDefault();
         if (container is not null && (source is null ||
-            human.Position.DistanceTo(container.Position) <= human.Position.DistanceTo(source.Position)))
+            ContainerCost(container) <= ResourceTravelCost(observation, human, source.Position)))
             return BuilderAt(human, container.Position, container.InteractionRange, container.Id,
                 new WithdrawRequest(container.Id, resource,
                     Math.Min(desired, Math.Min(capacity, container.Inventory.Quantities.GetValueOrDefault(resource)))));
-        return source is null ? null : BuilderAt(human, source.Position, source.InteractionRange, source.Id,
-            new GatherMaterialRequest(source.Id));
+        if (source is not null)
+            return BuilderAt(human, source.Position, source.InteractionRange, source.Id, new GatherMaterialRequest(source.Id));
+        if (RememberedResource(observation, human, AnimalBehavior.Builder, resource) is { } remembered)
+            return remembered;
+        var unknownStorage = builders.MaterialStorages.Where(storage =>
+                storage.Inventory.AcceptedTypes.Contains(resource) && !VisibleContainer(observation, storage.Id))
+            .OrderBy(ContainerCost).ThenBy(container => container.Id).FirstOrDefault();
+        return unknownStorage is null ? null : BuilderAt(human, unknownStorage.Position,
+            unknownStorage.InteractionRange, unknownStorage.Id, new WaitRequest(observation.WaitDurationSeconds));
+
+        double ContainerCost(InventoryContainerState container) =>
+            ResourceTravelCost(observation, human, container.Position) -
+            (container.Kind == InventoryContainerKind.DroppedResources ? DropPreferenceMeters : 0);
     }
 
     private static AnimalDecision? DepositSurplusMaterials(BuilderObservation builders, AnimalState human)
     {
         foreach (var (resource, quantity) in human.Inventory!.Quantities.Where(pair => pair.Key.IsMaterial()).OrderBy(pair => pair.Key))
         {
-            var storage = builders.MaterialStorages.Where(storage => storage.Inventory.Available > 0 &&
-                    storage.Inventory.AcceptedTypes.Contains(resource))
+            var storage = builders.MaterialStorages.Where(storage => storage.Inventory.AvailableFor(resource) > 0)
                 .OrderBy(storage => human.Position.DistanceTo(storage.Position)).ThenBy(storage => storage.Id).FirstOrDefault();
             if (storage is not null)
                 return BuilderAt(human, storage.Position, storage.InteractionRange, storage.Id,
-                    new DepositRequest(storage.Id, resource, Math.Min(quantity, storage.Inventory.Available)));
+                    new DepositRequest(storage.Id, resource, Math.Min(quantity, storage.Inventory.AvailableFor(resource))));
         }
         return null;
     }

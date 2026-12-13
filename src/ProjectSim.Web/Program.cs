@@ -46,7 +46,8 @@ try
                     builder.Configuration.GetValue("World:IntroduceSettlements", false),
                     builder.Configuration.GetValue("World:IntroduceObservability", false),
                     builder.Configuration.GetValue("World:IntroduceBuilders", false),
-                    builder.Configuration.GetValue("World:IntroduceAgriculture", false));
+                    builder.Configuration.GetValue("World:IntroduceAgriculture", false),
+                    builder.Configuration.GetValue("World:IntroduceSurvival", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -179,6 +180,7 @@ internal sealed partial class ExperimentHost : IDisposable
     private readonly List<HistoryRecord> recentHistory = [];
     private readonly double metricsIntervalSeconds;
     private double nextMetricAt;
+    private double? reviewSampleAt;
     private long historySequence;
     private long droppedHistory;
     private IReadOnlyDictionary<string, int>? previousPopulations;
@@ -220,6 +222,7 @@ internal sealed partial class ExperimentHost : IDisposable
         persistedHistorianBoundary = new(restored.Simulation.SimulatedSeconds, restored.SavedAtUtc);
         metricsIntervalSeconds = metricsInterval ?? restored.MetricsIntervalSeconds;
         nextMetricAt = restored.NextMetricAt;
+        reviewSampleAt = restored.ReviewSampleAt;
         historySequence = timeline!.PublishedCursor.Sequence;
         recentHistory.AddRange(timeline.RecentEvents(100));
         previousPopulations = WorldMetrics.LivingPopulations(session.Simulation);
@@ -406,9 +409,12 @@ internal sealed partial class ExperimentHost : IDisposable
             populationChanges = currentChanges;
         }
         var now = world.Clock.SimulatedSeconds;
-        if (now + 1e-9 < nextMetricAt) return;
+        var regular = now + 1e-9 >= nextMetricAt;
+        var review = now + 1e-9 >= reviewSampleAt;
+        if (!regular && !review) return;
         RecordHistory("metric", "WorldMetrics", WorldMetrics.Sample(world));
-        nextMetricAt = now + metricsIntervalSeconds;
+        if (regular) nextMetricAt = now + metricsIntervalSeconds;
+        if (review) reviewSampleAt = null;
     }
 
     public object Reset(EcosystemConfig next)
@@ -479,7 +485,7 @@ internal sealed partial class ExperimentHost : IDisposable
                 snapshot = new(WorldStore.SaveFormatVersion, worldId, worldName!, worldCreatedAtUtc,
                     WorldStore.ApplicationVersion, DateTimeOffset.UtcNow, session.IsRunning, session.Speed,
                     new(timeline!.TimelineId, historySequence), metricsIntervalSeconds, nextMetricAt,
-                    session.Simulation.CaptureCheckpoint() with { History = [], Events = [] });
+                    session.Simulation.CaptureCheckpoint() with { History = [], Events = [] }, reviewSampleAt);
             }
             await timeline!.AppendAsync(historyBatch);
             lock (gate)

@@ -107,7 +107,8 @@ public sealed record ConstructionProjectState(int Id, Position Position, int Set
 public sealed record ShelterState(int Id, Position Position, int SettlementId, int Capacity, IReadOnlyList<int> OccupantIds, double InteractionRange);
 public sealed record SettlementBuilderState(int Id, int Population, int PlannedCapacity);
 public sealed record BuilderObservation(IReadOnlyList<MaterialSourceState> Sources, IReadOnlyList<ConstructionProjectState> Projects,
-    IReadOnlyList<ShelterState> Shelters, IReadOnlyList<SettlementBuilderState> Settlements, IReadOnlyList<InventoryContainerState> MaterialStorages);
+    IReadOnlyList<ShelterState> Shelters, IReadOnlyList<SettlementBuilderState> Settlements, IReadOnlyList<InventoryContainerState> MaterialStorages,
+    bool ShelterConstructionEnabled = true);
 public sealed record MaterialSourceCheckpoint(int Id, int Available, double? NextReplenishmentAt);
 public sealed record ConstructionProjectCheckpoint(int Id, Position Position, int SettlementId, BuildingKind Result,
     Dictionary<FoodType, int> RequiredMaterials, Dictionary<FoodType, int> DeliveredMaterials,
@@ -129,7 +130,7 @@ public sealed partial class EcosystemSimulation
     internal bool HasBuilderTarget(int id) => FindMaterialSource(id) is not null || FindProject(id) is not null || FindShelter(id) is not null || FindSettlement(id) is not null || FindFarmPlot(id) is not null;
     public BuilderObservation ObserveBuilders() => ObserveBuilders(null);
     private BuilderObservation ObserveBuilders(Animal? observer) => new(
-        Array.AsReadOnly(materialSources.Where(source => observer is null || source.Config.Resource != FoodType.RootVegetableSeed ||
+        Array.AsReadOnly(materialSources.Where(source => observer is null ||
             Within(observer.Position, source.Position, Math.Max(observer.Species.Perception.PlantFood, source.Config.InteractionRange)))
             .Select(source => source.Observe()).ToArray()),
         Array.AsReadOnly(projects.Where(project => observer is null || project.Result != BuildingKind.FarmPlot ||
@@ -137,7 +138,10 @@ public sealed partial class EcosystemSimulation
         Array.AsReadOnly(shelters.Select(shelter => shelter.Observe()).ToArray()),
         Array.AsReadOnly(settlements.Select(home => new SettlementBuilderState(home.Id,
             animals.Count(animal => animal.IsAlive && animal.Species.Human is not null && animal.HomeSettlementId == home.Id), PlannedShelterCapacity(home.Id))).ToArray()),
-        Array.AsReadOnly(storages.Where(storage => storage.Inventory.Accepts(FoodType.Wood)).Select(storage => storage.Observe()).ToArray()));
+        Array.AsReadOnly(storages.Where(storage => storage.Inventory.Accepts(FoodType.Wood) &&
+                (observer is null || HomeOf(observer)?.AssociatedEntityIds.Contains(storage.Id) == true))
+            .Select(storage => ObserveKnownStorage(storage, observer)).ToArray()),
+        materialSources.Any(source => source.Config.Resource.IsMaterial()));
     private int PlannedShelterCapacity(int homeId) => shelters.Where(shelter => shelter.SettlementId == homeId).Sum(shelter => shelter.Capacity) + 2 * projects.Count(project => project.SettlementId == homeId && project.Result == BuildingKind.Shelter);
     internal static bool HasMaterialRoom(Animal animal, int quantity = 1)
     {

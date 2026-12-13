@@ -173,7 +173,7 @@ internal static class ResourceTests
             [
                 Human() with { MaximumLifespanSeconds = 5, Human = new() { InventoryCapacity = 3,
                     DesiredFoodReserve = 1, GatherDurationSeconds = 1 } },
-                Human() with { Name = "Survivor" }
+                Human() with { Name = "Survivor", Human = Human().Human! with { DesiredFoodReserve = 2 } }
             ],
             Sources = [Apple() with { ConsumptionDurationSeconds = 4 }]
         });
@@ -196,10 +196,16 @@ internal static class ResourceTests
         using var restored = EcosystemSimulation.RestoreCheckpoint(RoundTrip(world.CaptureCheckpoint()));
         Equal(dropped.Id, restored.ObserveContainers().Single(container => container.Kind == InventoryContainerKind.DroppedResources).Id);
         Equal(2, restored.ObserveContainers().Single(container => container.Kind == InventoryContainerKind.DroppedResources).Inventory.Occupied);
-        await Action(restored, survivor.Id, new WithdrawRequest(dropped.Id, FoodType.Apple, 2));
+        var decision = await new ForagingController().DecideAsync(restored.ObserveForAnimal(survivor.Id),
+            new(1, survivor.Id, 0, restored.Clock.SimulatedSeconds, null, DecisionTimingPolicy.Synchronous), default);
+        if (decision is not AnimalDecision { Plan: [WithdrawRequest { FoodType: FoodType.Apple, Quantity: 2 } recover] } ||
+            recover.TargetId != dropped.Id)
+            throw new InvalidOperationException("The hungry survivor bypassed dropped food and would gather new food.");
+        await Action(restored, survivor.Id, recover);
         Equal(2, restored.Animals.Single().Inventory!.Quantity(FoodType.Apple));
         Equal(0, restored.ObserveContainers().Count(container => container.Kind == InventoryContainerKind.DroppedResources));
         Equal(2L, restored.ResourceTotals.Withdrawn);
+        Equal(2L, restored.InspectIndividual(survivor.Id)!.Lifetime.Survival.Recovered[FoodType.Apple]);
     }
 
     private static SpeciesDefinition Human() => new()

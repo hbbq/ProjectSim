@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ProjectSim.Domain;
 using ProjectSim.Ecosystem;
 using ProjectSim.Mechanisms;
@@ -66,6 +67,47 @@ internal static class SpawnerSpecifications
         await full.StepAsync();
         Check(full.TotalSpawned == 0 && full.LivingAnimals == 1 && full.PopulationLimitBlocks == 1,
             "A global shortage did not bypass the world safety limit.");
+    }
+
+    public static async Task CooldownAndRestore()
+    {
+        using var original = new EcosystemSimulation(Config() with
+        {
+            Spawners = [new() { DecisionIntervalSeconds = .5, CooldownSeconds = 3 }]
+        });
+        await original.StepAsync();
+        Check(original.TotalSpawned == 1 && original.ObserveSpawners().Single().NextSpawnAt == 3,
+            "The deadline starts at the successful spawn boundary.");
+
+        original.RemoveAnimal(original.Animals.Single().Id);
+        await original.StepAsync();
+        var before = original.ObserveSpawners().Single();
+        Check(original.LivingAnimals == 0 && before.TotalSpawned == 1 &&
+            before.CooldownRestrictions == 1 && before.NextDecisionAt == 1,
+            "An empty species still waits for the cooldown while decisions follow their cadence.");
+
+        var saved = JsonSerializer.Deserialize<EcosystemCheckpoint>(
+            JsonSerializer.Serialize(original.CaptureCheckpoint()))!;
+        using var restored = EcosystemSimulation.RestoreCheckpoint(saved);
+        Check(restored.ObserveSpawners().Single() == before, "Restore preserves the deadline, cadence and restriction count.");
+        while (restored.Clock.SimulatedSeconds < 3) await restored.StepAsync();
+        Check(restored.TotalSpawned == 1 && restored.Spawners.Single().CooldownRestrictions == 5,
+            "Each eligible request before the deadline is restricted once.");
+
+        await restored.StepAsync();
+        Check(restored.LivingAnimals == 1 && restored.TotalSpawned == 2 && restored.Spawners.Single().NextSpawnAt == 6,
+            "The spawner can act at the exact deadline, then starts a new cooldown.");
+        while (restored.Clock.SimulatedSeconds < 20) await restored.StepAsync();
+        Check(restored.Spawners.Single().CooldownRestrictions == 5,
+            "A satisfied minimum contributes no cooldown restrictions.");
+
+        restored.RemoveAnimal(restored.Animals.Single().Id);
+        await restored.StepAsync();
+        restored.RemoveAnimal(restored.Animals.Single().Id);
+        await restored.StepAsync();
+        Check(restored.LivingAnimals == 0 && restored.TotalSpawned == 3 &&
+            restored.Spawners.Single().NextSpawnAt == 23 && restored.Spawners.Single().CooldownRestrictions == 6,
+            "Past opportunities were not accumulated for consecutive replacement spawns.");
     }
 
     public static async Task AsyncTimeout()

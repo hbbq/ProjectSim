@@ -20,19 +20,42 @@ public sealed partial class EcosystemSimulation
         if (decision is not AnimalDecision proposal) return decision;
         var kind = proposal.Behavior.Kind;
         var now = Clock.SimulatedSeconds;
+        var settings = animal.Species.Behavior;
+        var ranges = ForagingController.ThreatRanges(animal.Species);
+        var threats = AnimalDetections(animal).Where(contact => contact.Kind == DetectionKind.Predator)
+            .OrderBy(contact => animal.Position.DistanceTo(contact.Animal.Position)).ThenBy(contact => contact.Animal.Id)
+            .Select(contact => contact.Animal.Position).ToArray();
+        var immediate = ForagingController.InImmediateDanger(animal.Position, threats, ranges.Escape);
+        var critical = ForagingController.CriticalThreatNeed(settings, animal.Satiety, animal.MaxSatiety,
+            animal.Hydration, animal.Species.Hydration.MaxHydration);
+        var continuing = animal.Behavior.Kind == AnimalBehavior.Flee &&
+            (!critical || immediate) &&
+            (animal.Behavior.FleeUntil is double fleeUntil && now + 1e-9 < fleeUntil ||
+             execution.Current is MoveToActivity { Mode: MovementMode.Flee, Status: ActivityStatus.Running });
         if (kind == AnimalBehavior.Flee)
         {
+            // Decisions may return after the threat moved. Only start or redirect escape when danger is still immediate.
+            if (proposal.Plan is [MoveToRequest escape] &&
+                (!immediate || threats.Min(threat => escape.Destination.DistanceTo(threat)) <= animal.Position.DistanceTo(threats[0]) + .05) ||
+                proposal.Plan is not [MoveToRequest] && !continuing)
+            {
+                execution.Reconsider = true;
+                return Decision<EcosystemActorContext>.Keep();
+            }
+            if (animal.Behavior.Kind != AnimalBehavior.Flee && execution.HasPlan)
+            {
+                RecordThreatInterruption(animal);
+                execution.Abort("Immediate threat");
+            }
+            animal.MemoryDestination = null;
             animal.Behavior = proposal.NewDurationSeconds is double minimum
                 ? proposal.Behavior with { FleeUntil = now + minimum }
                 : proposal.Behavior;
             return decision;
         }
 
-        var threats = AnimalDetections(animal).Where(contact => contact.Kind == DetectionKind.Predator)
-            .Select(contact => contact.Animal.Position).OrderBy(animal.Position.DistanceTo).ToArray();
-        if (animal.Behavior.FleeUntil is double fleeUntil && now + 1e-9 < fleeUntil ||
-            threats.Length > 0 && ForagingController.EscapeDestination(Bounds, animal.Position, threats,
-                ForagingController.EscapeDistance(animal.Species.Behavior, animal.Species.Perception.Predators)) != animal.Position)
+        if (continuing || immediate && ForagingController.EscapeDestination(Bounds, animal.Position, threats,
+                ForagingController.EscapeDistance(settings, animal.Species.Perception.Predators)) != animal.Position)
         {
             execution.Reconsider = true;
             return Decision<EcosystemActorContext>.Keep();
@@ -118,6 +141,12 @@ public sealed partial class EcosystemSimulation
         if (proposal.NewDurationSeconds is not null && animal.Behavior.Kind != kind &&
             proposal.Plan is [WaitRequest { Name: "Rest" }] && execution.Current is WaitActivity { Name: "Rest" })
             execution.Abort("Rest intention changed");
+
+        if (!TryApplyMemoryDestination(animal, proposal))
+        {
+            execution.Reconsider = true;
+            return Decision<EcosystemActorContext>.Keep();
+        }
 
         animal.Behavior = proposal.NewDurationSeconds is double seconds
             ? proposal.Behavior with { ExpiresAt = Clock.SimulatedSeconds + seconds }

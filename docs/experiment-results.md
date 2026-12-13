@@ -1,5 +1,15 @@
 # Experiment 002 · Population Dynamics
 
+## Survival and Resource Intelligence (2026-12-13)
+
+The preserved Day 13 to 20 export showed 159 apples, 118 berries, 97 seeds in a full 100-unit material store, two growing plots and 13 predators at the snapshot. Its sampled counters show 62 wild seeds gathered, 119 seed deposits and 22 withdrawals. Withdrawal was already possible. The earlier controller could treat unseen stock as empty, bypass the reserve check for prepared plots and gather wild seeds before visiting storage. Material and tool retrieval lacked an explicit dropped-tool alternative to crafting. Food already used container withdrawals. Death creates drops and only empty containers are removed, so accumulation alone does not establish a transfer failure.
+
+The exact journal interval had 67 human dehydration deaths (50 ending in Flee), 12 human starvation deaths (all in Flee), and 80 Species A starvation deaths (62 in Flee). Eira #2199 lost two water approaches to fleeing. Saga #2107 lost two gathering approaches before starvation. Species A #1978 had two forage interruptions and started eating 2.5 seconds before starving. The controller and live validator gave every perceived predator escape priority. This explains interruptions, while stock totals cannot establish local access or prove a cause for each death. The former diagnostic window recorded threat IDs without distances. Species C did not hunt living humans. There was no Species C artificial spawn during this interval.
+
+The release preserved 21 lives including Liv #2371, Maja #2376 and Freja #2383, 13 predators, 58 dropped containers, both shelters, both growing plots and shared stock. All prior simulation fields matched on the prepared checkpoint. The journal prefix matched byte for byte and the 100 Chronicle files including scheduling and usage state matched hashes. The paused viewer agreed on activities, positions, queued plans and stock. A post-resume checkpoint restored successfully on an independent copy. The clean build, 109 automated cases and both browser runs passed. Lab's asynchronous First Farmers exercise demonstrated restricted attempts between successful spawns. No ecological outcome was used to gate deployment.
+
+See the [exact next observation interval](forever-world.md#seven-day-follow-up).
+
 ## The First Farmers · 2026-12-10
 
 - The final solution build completed with zero warnings and all 100 automated tests passed. The accelerated asynchronous scenario harvested 12 roots and two seeds by 126 simulated seconds in the final Debug run. The focused mechanism tests cover a complete harvest and reuse of the same plot.

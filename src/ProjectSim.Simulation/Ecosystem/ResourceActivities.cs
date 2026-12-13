@@ -144,15 +144,15 @@ internal sealed class TransferActivity(int targetId, FoodType foodType, int quan
     {
         if (!context.IsEligible || context.Actor is not Animal { Inventory: { } inventory } actor ||
             context.World.InventoryInRange(actor, targetId, deposit) is not { } target ||
-            (!deposit && (foodType.IsMaterial() || foodType == FoodType.RootVegetableSeed) && !EcosystemSimulation.HasMaterialRoom(actor, quantity)) ||
+            (!deposit && !foodType.IsFood() && !EcosystemSimulation.HasMaterialRoom(actor, quantity)) ||
             !(deposit ? inventory.TryTransferTo(target, foodType, quantity) : target.TryTransferTo(inventory, foodType, quantity)))
         {
             Reason = "Incompatible inventory, out of range, or insufficient resources or capacity";
             return ActivityOutcome.Fail;
         }
 
-        context.World.RecordTransfer(foodType, deposit, quantity);
         context.World.RecordIndividualTransfer(actor, targetId, foodType, deposit, quantity);
+        context.World.RecordTransfer(foodType, deposit, quantity);
         return ActivityOutcome.Complete;
     }
 

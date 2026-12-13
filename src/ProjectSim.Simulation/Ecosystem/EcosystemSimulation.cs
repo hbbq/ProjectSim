@@ -165,6 +165,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         decisions.Cancel(actor); actor.Execution.Replace(plan);
         if (animalById.TryGetValue(actorId, out var animal))
         {
+            animal.MemoryDestination = null;
             var move = plan.OfType<MoveToRequest>().FirstOrDefault(request => request.SourceId is not null);
             var drink = plan.OfType<DrinkRequest>().FirstOrDefault();
             var waterId = drink?.SourceId ?? (move?.SourceId is int target && FindWater(target) is not null ? target : (int?)null);
@@ -230,7 +231,8 @@ public sealed partial class EcosystemSimulation : ISimulation
         var config=spawner.Config; var agent=Actor(spawner.Id);
         return new SpawnerState(spawner.Id,config.Species,spawner.Position.X,spawner.Position.Y,config.SpawnRadius,config.MinimumPopulation,
             config.DecisionIntervalSeconds,config.Enabled,LivingPopulation(config.Species),spawner.TotalSpawned,agent.NextDecisionAt,
-            agent.DecisionPending,!config.Enabled?"Disabled":agent.Execution.HasPlan?(agent.Execution.Current?.Name??"Plan pending"):"Idle", ConfiguredHome(config)?.Id);
+            agent.DecisionPending,!config.Enabled?"Disabled":agent.Execution.HasPlan?(agent.Execution.Current?.Name??"Plan pending"):"Idle", ConfiguredHome(config)?.Id,
+            config.CooldownSeconds, spawner.NextSpawnAt, spawner.CooldownRestrictions);
     }).ToArray());
 
     private int LivingPopulation(string species) => animals.Count(animal=>animal.IsAlive&&animal.Species.Name==species);
@@ -244,9 +246,15 @@ public sealed partial class EcosystemSimulation : ISimulation
             PopulationLimitBlocks++;
             return "Population safety limit reached";
         }
+        if (Clock.SimulatedSeconds < spawner.NextSpawnAt)
+        {
+            spawner.CooldownRestrictions++;
+            return "Spawn cooldown active";
+        }
         var species=Config.Species.Single(s=>s.Name==config.Species);
         var animal=AddAnimal(species,SpawnPosition(spawner.Position,config.SpawnRadius),null,AnimalOrigin.Spawned,ConfiguredHome(config)?.Id, spawnerId: spawner.Id);
         spawner.TotalSpawned++; spawned[species.Name]++;
+        spawner.NextSpawnAt = Clock.SimulatedSeconds + config.CooldownSeconds;
         Log($"Spawn: {species.Name} animal {animal.Id}, spawner {spawner.Id}.");
         NotePopulationLimit();
         return null;
@@ -276,7 +284,7 @@ public sealed partial class EcosystemSimulation : ISimulation
         ObjectDisposedException.ThrowIf(disposed,this);
         WorldObservation? spawnerObservation = null;
         decisions.PrepareBoundary(agents, id => animalById.TryGetValue(id, out var animal)
-            ? ObserveForAnimal(animal.Id)
+            ? ObserveForDecision(animal.Id)
             : spawnerObservation ??= Observe(inspectAnimals: false), Clock.SimulatedSeconds, Clock.TickSeconds);
         if(!decisions.ApplyBoundary(agents,Clock.SimulatedSeconds)) return false;
         // Draw only after a boundary is ready, so wall-clock waiting cannot change the permutation.
@@ -314,6 +322,7 @@ public sealed partial class EcosystemSimulation : ISimulation
             else
             {
                 UpdateHomePresence(animal);
+                RevalidateMemoryDestination(animal, actor.Execution);
                 UpdateBehaviorAfterActivity(animal, actor.Execution);
                 SampleIndividual(animal);
                 if(animal.ReproductionEligible) parents.Add(animal);

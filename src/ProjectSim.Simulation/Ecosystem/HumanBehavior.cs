@@ -6,6 +6,13 @@ namespace ProjectSim.Ecosystem;
 
 public sealed partial class ForagingController
 {
+    private const double DropPreferenceMeters = 2;
+
+    private static InventoryContainerState? NearbyDrop(WorldObservation observation, AnimalState human, FoodType resource) =>
+        (observation.Containers ?? []).Where(container => container.Kind == InventoryContainerKind.DroppedResources &&
+                container.Inventory.Quantities.GetValueOrDefault(resource) > 0)
+            .OrderBy(container => ResourceTravelCost(observation, human, container.Position)).ThenBy(container => container.Id)
+            .FirstOrDefault();
     private static AnimalDecision? ChooseHumanResources(WorldObservation observation,AnimalState human,string? activity,
         AnimalBehaviorConfig settings,AnimalBehaviorState current,DeterministicRandom random)
     {
@@ -26,7 +33,8 @@ public sealed partial class ForagingController
         }
 
         if (human.HasPlan && current.Kind == AnimalBehavior.ShelterRest) return new(null, current);
-        if (human.HasPlan && (current.Kind is AnimalBehavior.Builder or AnimalBehavior.Farming) && BuilderDaytime(observation) && carried >= reserve)
+        if (human.HasPlan && human.MemoryDestinationId is null &&
+            (current.Kind is AnimalBehavior.Builder or AnimalBehavior.Farming) && BuilderDaytime(observation) && carried >= reserve)
             return new(null, current);
 
         // Finish a resource operation before selecting another task. Need and danger checks run first.
@@ -60,7 +68,7 @@ public sealed partial class ForagingController
                 .OrderBy(pair=>pair.Key).FirstOrDefault();
             var quantity=Math.Min(surplus,resource.Value);
             if(storage is not null)
-                quantity=Math.Min(quantity,Math.Min(storage.Inventory.Available,
+                quantity=Math.Min(quantity,Math.Min(storage.Inventory.AvailableFor(resource.Key),
                     Math.Max(0,human.Human.SharedStorageTarget-storage.Inventory.Occupied)));
             if(quantity>0)
             {
@@ -84,6 +92,10 @@ public sealed partial class ForagingController
         if (farmingTask is not null) return farmingTask;
         var builderTask = ChooseBuilderTask(observation, human, random);
         if (builderTask is not null) return builderTask;
+        if (human.HasPlan && human.MemoryDestinationId is not null && BuilderDaytime(observation) &&
+            current.Kind is AnimalBehavior.Builder or AnimalBehavior.Farming)
+            return new(null, current);
+
         if(inventory.Available>0 && storage is not null &&
             storage.Inventory.Occupied<human.Human.SharedStorageTarget && random.NextDouble()<.25)
             return AcquireHumanFood(observation,human,activity,settings,random,AnimalBehavior.GatherForStorage,
@@ -121,22 +133,24 @@ public sealed partial class ForagingController
         var inventory=human.Inventory!;
         var source=observation.Sources.Where(source=>source.Food>0 &&
                 human.CompatibleFoodTypes.Contains(source.FoodType) && inventory.AcceptedTypes.Contains(source.FoodType))
-            .OrderBy(source=>human.Position.DistanceTo(source.Position)).ThenBy(source=>source.Id).FirstOrDefault();
-        var container=allowWithdraw
-            ? (observation.Containers??Array.Empty<InventoryContainerState>())
-                .Where(container=>container.Inventory.Quantities.Any(pair=>pair.Value>0 &&
+            .OrderBy(source => ResourceTravelCost(observation, human, source.Position)).ThenBy(source => source.Id).FirstOrDefault();
+        double Cost(Position position) => ResourceTravelCost(observation, human, position);
+        double ContainerCost(InventoryContainerState container) =>
+            Cost(container.Position) - (container.Kind == InventoryContainerKind.DroppedResources ? DropPreferenceMeters : 0);
+        var container = (observation.Containers ?? [])
+            .Where(container => (allowWithdraw || container.Kind == InventoryContainerKind.DroppedResources) &&
+                container.Inventory.Quantities.Any(pair => pair.Value > 0 &&
                     human.CompatibleFoodTypes.Contains(pair.Key) && inventory.AcceptedTypes.Contains(pair.Key)))
-                .OrderBy(container=>human.Position.DistanceTo(container.Position)).ThenBy(container=>container.Id).FirstOrDefault()
-            : null;
+            .OrderBy(ContainerCost).ThenBy(container => container.Id).FirstOrDefault();
         var agriculture = observation.Agriculture;
         var plot = agriculture?.Plots.Where(plot => plot.State == PlotState.ReadyToHarvest && plot.RemainingFood > 0 &&
                 plot.SettlementId == human.HomeSettlementId &&
                 human.CompatibleFoodTypes.Contains(agriculture.Settings.Crop.FoodResource) &&
                 inventory.AcceptedTypes.Contains(agriculture.Settings.Crop.FoodResource))
-            .OrderBy(plot => human.Position.DistanceTo(plot.Position)).ThenBy(plot => plot.Id).FirstOrDefault();
+            .OrderBy(plot => Cost(plot.Position)).ThenBy(plot => plot.Id).FirstOrDefault();
         if (plot is not null && inventory.Available > 0 &&
-            (source is null || human.Position.DistanceTo(plot.Position) <= human.Position.DistanceTo(source.Position)) &&
-            (container is null || human.Position.DistanceTo(plot.Position) <= human.Position.DistanceTo(container.Position)))
+            (source is null || Cost(plot.Position) <= Cost(source.Position)) &&
+            (container is null || Cost(plot.Position) <= ContainerCost(container)))
         {
             var state = AnimalBehaviorState.None with { Kind = intention, Destination = plot.Position, TargetId = plot.Id };
             if (activity == "MoveTo" && human.TargetSourceId == plot.Id && human.Behavior == intention)
@@ -146,16 +160,17 @@ public sealed partial class ForagingController
                 : Decision(state, new MoveToRequest(plot.Position, MovementMode.Forage, plot.InteractionRange, plot.Id),
                     new HarvestCropRequest(plot.Id, agriculture!.Settings.Crop.FoodResource));
         }
-        if(container is not null && (source is null ||
-            human.Position.DistanceTo(container.Position)<=human.Position.DistanceTo(source.Position)))
+        if (container is not null && inventory.Available > 0 &&
+            (source is null || ContainerCost(container) <= Cost(source.Position)))
         {
             var resource=container.Inventory.Quantities.Where(pair=>pair.Value>0 &&
                     human.CompatibleFoodTypes.Contains(pair.Key) && inventory.AcceptedTypes.Contains(pair.Key))
                 .OrderBy(pair=>pair.Key).First();
             var carried=inventory.Quantities.Where(pair=>human.CompatibleFoodTypes.Contains(pair.Key)).Sum(pair=>pair.Value);
             var quantity=Math.Min(resource.Value,Math.Min(inventory.Available,Math.Max(1,target-carried)));
-            var state=new AnimalBehaviorState(AnimalBehavior.Withdraw,null,container.Position,Array.Empty<int>(),null,container.Id);
-            if(activity=="MoveTo" && human.TargetSourceId==container.Id && human.Behavior==AnimalBehavior.Withdraw)
+            var transferIntention = allowWithdraw ? AnimalBehavior.Withdraw : intention;
+            var state = new AnimalBehaviorState(transferIntention, null, container.Position, Array.Empty<int>(), null, container.Id);
+            if (activity == "MoveTo" && human.TargetSourceId == container.Id && human.Behavior == transferIntention)
                 return new(null,state);
             return human.Position.DistanceTo(container.Position)<=container.InteractionRange
                 ? Decision(state,new WithdrawRequest(container.Id,resource.Key,quantity))
@@ -172,6 +187,9 @@ public sealed partial class ForagingController
                 : Decision(state,new MoveToRequest(source.Position,MovementMode.Forage,source.InteractionRange,source.Id),
                     new GatherRequest(source.Id));
         }
+        if (allowWithdraw && inventory.Available > 0 && RememberedResource(observation, human, AnimalBehavior.SearchForFood,
+                human.CompatibleFoodTypes.Where(inventory.AcceptedTypes.Contains).ToArray()) is { } remembered)
+            return remembered;
         if(allowWithdraw && human.Satiety<human.HungerThreshold && human.Behavior!=AnimalBehavior.SearchForFood &&
             human.DesignatedStorageId is int storageId && human.DesignatedStoragePosition is Position home &&
             !(observation.Containers??Array.Empty<InventoryContainerState>()).Any(container=>container.Id==storageId))

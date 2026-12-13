@@ -16,7 +16,11 @@ internal sealed record HistorianLifecycleCount(string Type, string Species, stri
 internal sealed record HistorianDefinitionChange(string Type, double SimulatedSeconds, JsonElement Payload);
 internal sealed record HistorianDeathAggregate(string Species, string? Cause, int Count, double? MinimumAgeSeconds,
     double? MaximumAgeSeconds, double? AverageAgeSeconds, int FullLifetimeRecords, int PartialLifetimeRecords,
-    double? RecordedLifetimeObservedSeconds, double? RecordedLifetimeHungrySeconds, double? RecordedLifetimeThirstySeconds);
+    double? RecordedLifetimeObservedSeconds, double? RecordedLifetimeHungrySeconds, double? RecordedLifetimeThirstySeconds,
+    IReadOnlyDictionary<string, int>? IntentionsAtDeath = null, double? RecordedLifetimeFleeingSeconds = null,
+    double? RecordedLifetimeCriticalSatietySeconds = null, double? RecordedLifetimeCriticalHydrationSeconds = null,
+    HistorianDeathDistance[]? RecordedDistances = null);
+internal sealed record HistorianDeathDistance(string Category, int Count, double MinimumMeters, double AverageMeters);
 
 internal sealed record HistorianSampling(
     int MetricSamples, double? FirstSampleSeconds, double? LastSampleSeconds,
@@ -37,6 +41,11 @@ internal static class HistorianFacts
 {
     private const int EventLimit = 200;
     private const int EventPayloadLimit = 4096;
+    private static readonly string[] DefinitionTypes =
+    [
+        "WorldObservabilityIntroduced", "BuildersIntroduced", "AgricultureIntroduced", "ConfigurationChanged",
+        "ApplicationUpgraded", "SurvivalConfigurationChanged"
+    ];
     private static readonly HashSet<string> Counters = new(StringComparer.Ordinal)
     {
         "population.natural_births", "population.spawned", "population.deaths",
@@ -52,7 +61,11 @@ internal static class HistorianFacts
         "shelter.occupied_seconds", "shelter.resting_seconds",
         "agriculture.seeds_gathered", "agriculture.plots_established", "agriculture.crops_sown", "agriculture.crops_matured",
         "agriculture.food_harvested", "agriculture.seeds_harvested", "agriculture.work_seconds", "agriculture.food_produced",
-        "agriculture.root_vegetables_consumed", "agriculture.resources_deposited", "agriculture.resources_withdrawn"
+        "agriculture.root_vegetables_consumed", "agriculture.resources_deposited", "agriculture.resources_withdrawn",
+        "animal.intention_seconds", "threat.aware_seconds", "threat.avoidance_seconds",
+        "threat.critical_seconds", "threat.critical_flee_seconds", "threat.food_interruptions", "threat.water_interruptions",
+        "spawner.cooldown_restrictions", "memory.destinations", "memory.successes", "memory.misses",
+        "agriculture.seeds_withdrawn", "dropped_resources.recovered"
     };
 
     public static HistorianEvidence Build(TimelineHistory history, double start, double end,
@@ -88,7 +101,7 @@ internal static class HistorianFacts
         var versionRecord = history.LatestAtOrBefore("event", start, "ApplicationUpgraded") ??
             history.LatestAtOrBefore("event", start, "WorldCreated");
         var startVersion = ReadVersion(versionRecord);
-        foreach (var type in new[] { "WorldObservabilityIntroduced", "BuildersIntroduced", "AgricultureIntroduced", "ConfigurationChanged", "ApplicationUpgraded" })
+        foreach (var type in DefinitionTypes)
         {
             var definitionBaseline = history.LatestAtOrBefore("event", start, type);
             if (definitionBaseline is not null) AddDefinitionChange(definitionBaseline);
@@ -108,7 +121,7 @@ internal static class HistorianFacts
                     firstUtc = firstUtc is null || record.AtUtc < firstUtc ? record.AtUtc : firstUtc;
                     if (record.Category == "event")
                     {
-                        if (record.Type is "ApplicationUpgraded" or "ConfigurationChanged" or "WorldObservabilityIntroduced" or "BuildersIntroduced" or "AgricultureIntroduced")
+                        if (DefinitionTypes.Contains(record.Type))
                         {
                             AddDefinitionChange(record);
                         }
@@ -171,6 +184,10 @@ internal static class HistorianFacts
                 limitations.Add("Counter decreases were treated as resets. Deltas add the new value after each reset and are lower bounds if activity occurred before an unobserved reset.");
             if (statistics.Any(statistic => statistic.Kind == "counter" && statistic.BaselineSeconds is null))
                 limitations.Add("Some counters have no start baseline. Their delta, when available, begins at the first in-period observation.");
+            if (statistics.Any(statistic => statistic.Metric == "threat.aware_seconds"))
+                limitations.Add("Threat awareness measures perceived contact, including the avoidance band. Avoidance measures exposure between avoidance and immediate-escape distances. Flee is a distinct intention and can continue after contact is lost.");
+            if (statistics.Any(statistic => statistic.Metric == "memory.destinations"))
+                limitations.Add("Memory destinations count initiated visits. Success is revalidation of a usable target, while a miss is an unavailable target when rechecked. Interruptions and interval boundaries can separate visits from their outcomes.");
             if (malformedMetrics > 0) limitations.Add($"Skipped {malformedMetrics} unrecognized or invalid metric entries. Historical schema fields were not inferred.");
         }
         if (historyGaps > 0) limitations.Add($"The journal records {historyGaps} HistoryGap events inside this period. Missing historical activity cannot be reconstructed.");
@@ -191,7 +208,7 @@ internal static class HistorianFacts
         if (lifecycleCounts.Count > 0)
             limitations.Add("Lifecycle counts cover recorded events in this interval. Selected individual records contain at most two examples per lifecycle kind, species and cause, with 24 examples overall. Deaths take priority, with the shortest and longest recorded lifespans retained within each group. Examples contain at most six recent diagnostic entries and bounded fields. Earlier unrecorded biographies remain unavailable.");
         if (deathAggregates.Count > 0)
-            limitations.Add("IndividualDeathAggregates summarizes individuals who died within this interval. RecordedLifetime exposure totals cover each individual's instrumented life, which can begin before this report. FullLifetimeRecords and PartialLifetimeRecords distinguish coverage. These totals describe the deceased cohort and must not be used as period-wide population exposure.");
+            limitations.Add("IndividualDeathAggregates summarizes individuals who died within this interval. RecordedLifetime exposure totals cover each individual's instrumented life, which can begin before this report. FullLifetimeRecords and PartialLifetimeRecords distinguish coverage. Distance summaries include only deaths with a recorded distance for that category. These totals describe the deceased cohort and must not be used as period-wide population exposure.");
         if (definitionChanges.Count > 0)
             limitations.Add("DefinitionChanges identifies recorded instrumentation, configuration and application boundaries, including the latest known boundary of each type before this period. Period-wide summaries can cross these boundaries. Compare measurements within compatible definitions, and retrieve narrower intervals for comparisons across a changed definition. Newly introduced cumulative counters begin at instrumentation, with absent earlier fields left unknown. Daylight dimensions on elapsed-time and consumption counters describe the phase when the measurement accumulated.");
         if (definitionBoundaryCount > definitionChanges.Count)
@@ -355,7 +372,7 @@ internal static class HistorianFacts
 
     private static double? ReadNumber(JsonElement payload, string property) =>
         payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(property, out var number) &&
-        number.TryGetDouble(out var value) && double.IsFinite(value) ? value : null;
+        number.ValueKind == JsonValueKind.Number && number.TryGetDouble(out var value) && double.IsFinite(value) ? value : null;
 
     private sealed class DeathAccumulator
     {
@@ -369,18 +386,34 @@ internal static class HistorianFacts
         private double? observed;
         private double? hungry;
         private double? thirsty;
+        private double? fleeing;
+        private double? criticalSatiety;
+        private double? criticalHydration;
+        private readonly Dictionary<string, int> intentions = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, (int Count, double Min, double Sum)> distances = new(StringComparer.Ordinal);
 
         public void Add(JsonElement individual)
         {
             count++;
-            if (individual.TryGetProperty("death", out var death) && ReadNumber(death, "ageSeconds") is double age)
+            if (individual.TryGetProperty("death", out var death))
             {
-                ageCount++;
-                ageSum += age;
-                minimumAge = Math.Min(minimumAge ?? age, age);
-                maximumAge = Math.Max(maximumAge ?? age, age);
+                if (ReadNumber(death, "ageSeconds") is double age)
+                {
+                    ageCount++;
+                    ageSum += age;
+                    minimumAge = Math.Min(minimumAge ?? age, age);
+                    maximumAge = Math.Max(maximumAge ?? age, age);
+                }
+                if (ReadString(death, "intention") is { } intention)
+                    intentions[intention] = intentions.GetValueOrDefault(intention) + 1;
+                foreach (var field in new[] { "threatDistance", "foodDistance", "waterDistance", "rememberedFoodDistance", "rememberedWaterDistance" })
+                {
+                    if (ReadNumber(death, field) is not double distance || distance < 0) continue;
+                    var (count, minimum, sum) = distances.GetValueOrDefault(field, (0, distance, 0));
+                    distances[field] = (count + 1, Math.Min(minimum, distance), sum + distance);
+                }
             }
-            if (!individual.TryGetProperty("lifetime", out var lifetime)) return;
+            if (!individual.TryGetProperty("lifetime", out var lifetime) || lifetime.ValueKind != JsonValueKind.Object) return;
             if (lifetime.TryGetProperty("fullLifetime", out var coverage))
             {
                 if (coverage.ValueKind == JsonValueKind.True) full++;
@@ -389,10 +422,20 @@ internal static class HistorianFacts
             if (ReadNumber(lifetime, "observedSeconds") is double seconds) observed = (observed ?? 0) + seconds;
             if (ReadNumber(lifetime, "hungrySeconds") is double hunger) hungry = (hungry ?? 0) + hunger;
             if (ReadNumber(lifetime, "thirstySeconds") is double thirst) thirsty = (thirsty ?? 0) + thirst;
+            if (ReadNumber(lifetime, "criticalSatietySeconds") is double lowSatiety)
+                criticalSatiety = (criticalSatiety ?? 0) + lowSatiety;
+            if (ReadNumber(lifetime, "criticalHydrationSeconds") is double lowHydration)
+                criticalHydration = (criticalHydration ?? 0) + lowHydration;
+            if (lifetime.TryGetProperty("intentionSeconds", out var lifeIntentions) && lifeIntentions.ValueKind == JsonValueKind.Object)
+                fleeing = (fleeing ?? 0) + (ReadNumber(lifeIntentions, "Flee") ?? 0);
         }
 
         public HistorianDeathAggregate Summarize(string species, string? cause) => new(species, cause, count,
-            minimumAge, maximumAge, ageCount == 0 ? null : ageSum / ageCount, full, partial, observed, hungry, thirsty);
+            minimumAge, maximumAge, ageCount == 0 ? null : ageSum / ageCount, full, partial, observed, hungry, thirsty,
+            intentions.Count == 0 ? null : new SortedDictionary<string, int>(intentions, StringComparer.Ordinal),
+            fleeing, criticalSatiety, criticalHydration,
+            distances.Count == 0 ? null : distances.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                .Select(entry => new HistorianDeathDistance(entry.Key, entry.Value.Count, entry.Value.Min, entry.Value.Sum / entry.Value.Count)).ToArray());
     }
 
     private sealed class PopulationAccumulator
