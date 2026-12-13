@@ -1,0 +1,12 @@
+.export-form { display: grid; gap: 12px; }
+.export-form .export-field { display: grid; gap: 5px; font-size: 12px; margin: 0; min-width: 0; }
+.export-form .export-field input, .export-form select { width: 100%; }
+.export-bounds, .export-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 8px; }
+.export-sections { margin: 0; border: 1px solid var(--line); border-radius: 6px; min-width: 0; }
+.export-form input[type=checkbox] { margin: 0 3px 0 0; vertical-align: middle; }
+.export-form label { font-size: 13px; }
+.export-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.export-status { margin: 0; font-size: 12px; color: #607064; overflow-wrap: anywhere; }
+.export-status:empty { display: none; }
+.export-status[data-error] { color: #963d29; }
+.archive .export-form { margin-top: 12px; }

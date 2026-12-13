@@ -6,6 +6,7 @@
   <title>Forever World · Chronicle</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="chronicle.css">
+  <link rel="stylesheet" href="/export.css">
   <script type="module" src="chronicle.js"></script>
 </head>
 <body>
@@ -41,6 +42,23 @@
         <div class="section-heading"><h2 id="archiveHeading">Reports</h2></div>
         <label for="level">Report level</label><select id="level"><option value="period">Period</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select>
         <button id="latest" type="button" hidden>Latest report</button>
+        <details>
+          <summary>Export archive</summary>
+          <form id="chronicleExport" class="export-form" action="/api/export/chronicle">
+            <label class="export-field">Report levels
+              <select name="scope"><option value="current">Current report level</option><option value="all">All report levels</option></select>
+            </label>
+            <div class="export-bounds">
+              <label class="export-field">From (simulated seconds)<input name="from" type="number" min="0" step="any"></label>
+              <label class="export-field">To (simulated seconds)<input name="to" type="number" min="0" step="any"></label>
+            </div>
+            <div class="export-actions">
+              <button type="submit">Download archive</button>
+              <button type="submit" value="preview">Preview size</button>
+            </div>
+            <p class="export-status muted" role="status"></p>
+          </form>
+        </details>
         <p id="emptyArchive" class="muted" hidden>No reports for this level yet.</p>
         <ol id="reports"></ol>
         <button id="older" type="button" hidden>Earlier reports</button>

@@ -1,8 +1,68 @@
 import { WorldMap, sourceSprite, speciesSprite, worldTimeLabel } from './world-map.js';
 
+import { bindExport, exportBounds } from './export.js';
+
 'use strict';
 
 const $ = id => document.getElementById(id);
+const reviewExport = $('reviewExport');
+const reviewRange = reviewExport.elements.range;
+const previousRange = reviewRange.querySelector('option[value=previous]');
+let reviewTimeline = null;
+let previousReviewEnd = null;
+
+function reviewStorageKey(timeline) {
+  return `projectsim.review.end.${timeline}`;
+}
+
+function setReviewTimeline(timeline) {
+  if (timeline === reviewTimeline) return;
+  reviewTimeline = timeline;
+  previousReviewEnd = null;
+  if (timeline) {
+    try {
+      const end = localStorage.getItem(reviewStorageKey(timeline));
+      if (end?.trim() && Number.isFinite(Number(end)) && Number(end) >= 0) previousReviewEnd = end;
+    } catch { /* The browser may block storage. */ }
+  }
+  previousRange.disabled = previousReviewEnd === null;
+  if (previousRange.disabled && reviewRange.value === 'previous') reviewRange.value = '7';
+  invalidateReviewExport();
+}
+
+reviewRange.addEventListener('change', () => {
+  const custom = reviewRange.value === 'custom';
+  reviewExport.querySelector('[data-custom-range]').hidden = !custom;
+  reviewExport.elements.from.disabled = !custom;
+  reviewExport.elements.to.disabled = !custom;
+});
+const invalidateReviewExport = bindExport(reviewExport, fields => {
+  const parameters = exportBounds(fields);
+  const sections = fields.getAll('sections');
+  if (!sections.length) throw Error('Select at least one section to export.');
+  const range = fields.get('range');
+  if (range === 'previous') {
+    if (previousReviewEnd === null || Number(previousReviewEnd) >= state.simulatedSeconds)
+      throw Error('Wait until simulated time advances past the previous review.');
+    parameters.set('range', 'custom');
+    parameters.set('from', previousReviewEnd);
+  } else {
+    parameters.set('range', range);
+  }
+  parameters.set('sections', sections.join(','));
+  parameters.set('detailed', String(fields.has('detailed')));
+  return parameters;
+}, {
+  onDownload(headers) {
+    const end = headers.get('X-Review-End');
+    if (!reviewTimeline || !end?.trim() || !Number.isFinite(Number(end)) || Number(end) < 0) return;
+    previousReviewEnd = end;
+    previousRange.disabled = false;
+    try { localStorage.setItem(reviewStorageKey(reviewTimeline), end); }
+    catch { /* Keep the end available while this page is open. */ }
+  }
+});
+
 const speciesColors = ['#d1813c', '#487eb0', '#9d639c', '#6f8b3c'];
 const foodColors = { Apple: '#4d814b', Berry: '#8c5c9e', Meat: '#ad6654', RootVegetable: '#bb965c' };
 const foodNames = { Apple: 'Apples', Berry: 'Berries', Meat: 'Meat', Wood: 'Wood', Stone: 'Stone', StoneAxe: 'Stone axe', RootVegetable: 'Root vegetables', RootVegetableSeed: 'Root vegetable seeds' };
@@ -563,7 +623,8 @@ function render() {
   $('experimentSubtitle').textContent = forever ? 'ProjectSim · Persistent world' : `ProjectSim Lab · Experiment ${experimentNumber}`;
   document.title = title + (forever ? ' · ProjectSim' : ' · ProjectSim Lab');
   for (const id of ['stepButton', 'resetButton', 'experimentSetup']) $(id).hidden = forever;
-  for (const id of ['saveButton', 'worldDetails', 'worldHistory', 'chronicleLink']) $(id).hidden = !forever;
+  for (const id of ['saveButton', 'worldDetails', 'worldHistory', 'chronicleLink', 'reviewExportPanel']) $(id).hidden = !forever;
+  setReviewTimeline(forever ? world.historyTimelineId : null);
   $('recentEventsTitle').textContent = forever ? 'Recent simulation diagnostics' : 'Recent events';
   if (forever) {
     renderWorldDetails(world);

@@ -6,6 +6,7 @@
   <title>ProjectSim</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="export.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -50,6 +51,40 @@
       <p class="hint" id="historyNote"></p>
     </section>
     <aside class="side">
+      <section class="panel" id="reviewExportPanel" aria-labelledby="reviewExportHeading" hidden>
+        <h2 id="reviewExportHeading">World Review</h2>
+        <form id="reviewExport" class="export-form" action="/api/export/review">
+          <label class="export-field">Time range
+            <select name="range">
+              <option value="1">Last simulated day</option>
+              <option value="7" selected>Last 7 simulated days</option>
+              <option value="30">Last 30 simulated days</option>
+              <option value="all">All history</option>
+              <option value="previous" disabled>Since previous review</option>
+              <option value="custom">Custom range</option>
+            </select>
+          </label>
+          <div class="export-bounds" data-custom-range hidden>
+            <label class="export-field">From (simulated seconds)<input name="from" type="number" min="0" step="any" required disabled></label>
+            <label class="export-field">To (simulated seconds)<input name="to" type="number" min="0" step="any" required disabled></label>
+          </div>
+          <fieldset class="export-sections">
+            <legend>Sections</legend>
+            <label><input name="sections" type="checkbox" value="state" checked> World state</label>
+            <label><input name="sections" type="checkbox" value="config" checked> Configuration</label>
+            <label><input name="sections" type="checkbox" value="facts" checked> Facts</label>
+            <label><input name="sections" type="checkbox" value="people" checked> People</label>
+            <label><input name="sections" type="checkbox" value="reports" checked> Reports</label>
+            <label><input name="sections" type="checkbox" value="changes" checked> Changes</label>
+          </fieldset>
+          <label><input name="detailed" type="checkbox"> Include detailed records</label>
+          <div class="export-actions">
+            <button type="submit">Download review</button>
+            <button type="submit" value="preview">Preview size</button>
+          </div>
+          <p class="export-status" role="status"></p>
+        </form>
+      </section>
       <section class="panel" id="worldDetails" hidden>
         <h2>World details</h2>
         <div class="details">

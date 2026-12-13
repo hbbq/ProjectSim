@@ -6,6 +6,12 @@ ProjectSim is a small .NET simulation sandbox. The same viewer and command-line 
 
 [ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, 18 wood trees, 12 stone deposits, and shared food and material storage at First Settlement. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
+## Markdown exports
+
+Open **World Review** in the [detailed viewer](http://127.0.0.1:5272/) for a Swedish UTF-8 review of the last seven simulated days. Select sections, another interval or detailed records as needed. Custom bounds are seconds since creation, inclusive at the start and exclusive at the end. The snapshot and living biographies always describe the current world. **Since previous review** starts at the last downloaded review’s end in this browser on this timeline. **Preview size** prepares the exact file for download. Change a filter to refresh it.
+
+In [Chronicle](http://127.0.0.1:5272/chronicle/), download a specific revision or use **Export archive** for all levels or the selected level, optionally filtered by overlapping periods. Archive exports include full reports at their latest revision. Reviews prefer complete higher-level reports inside the interval and fill gaps with smaller reports. Both tools read existing evidence without sending prompts or scheduling reports.
+
 ## Aquarium Mode
 
 Open [Forever World Aquarium](http://127.0.0.1:5272/aquarium/) or [Lab Aquarium](http://127.0.0.1:5271/aquarium/) for a read-only display. The aspect-fitted meadow shows animals, humans, water sources, spawners, inventories on the ground, construction sites and shelters. Resource entities show available quantities and shelter occupants remain visible at their entrance. The display includes world age, playback status and speed, population and food totals, and fullscreen. Thought bubbles identify foraging, searching, water seeking, scavenging, hunting, fleeing, resting, gathering and hauling food. They can be turned off from the top bar.

@@ -5,6 +5,8 @@ using ProjectSim.Domain;
 using ProjectSim.Mechanisms;
 
 var tests = new (string Name, Func<Task> Run)[] {
+    ("Markdown reports preserve gaps and revisions", ReviewReportsTests.GapsAndRevisions),
+    ("Markdown intervals, credential filtering and consistent journal capture", ExportTests.Boundaries),
     ("Individual registry persists deaths and follows the active journal lineage", IndividualRegistryTests.JournalIndex),
     ("Individual statistics accumulate simulated durations and survive migration and restore", ObservabilityTests.SimulatedDurationsAndRestore),
     ("Lifecycle records preserve identities and bounded diagnostics through death", ObservabilityTests.LifecycleAndBoundedDiagnostics),

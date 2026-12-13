@@ -123,6 +123,19 @@ internal sealed class HistorianWorker : BackgroundService
         lock (gate) return archive.Read(id, revision);
     }
 
+    internal sealed record ExportArchive(IReadOnlyDictionary<string, HistorianReportSummary> Reports,
+        Dictionary<string, double> Intervals, (HistorianPeriod Period, string State, int Revision)[] Attempts);
+
+    internal ExportArchive? ReviewArchive()
+    {
+        lock (gate) return !initialized ? null : new(
+            archive.Latest.ToDictionary(StringComparer.Ordinal),
+            settings.Levels.Where(l => l.Enabled).ToDictionary(l => l.Id, l => l.Interval(world.DaySeconds)),
+            state.Attempts.Values.Select(a => (a.Period, a.State, a.Revision)).ToArray());
+    }
+
+    internal HistorianReport ReadReviewReport(HistorianReportSummary summary, int revision) =>
+        archive.ReadPublished(summary.Id, revision);
     public object? Revisions(string id)
     {
         lock (gate)

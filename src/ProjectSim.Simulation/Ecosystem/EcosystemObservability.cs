@@ -350,8 +350,12 @@ public sealed partial class EcosystemSimulation
             lifetime.HungrySeconds, lifetime.ThirstySeconds, lifetime.CriticalSatietySeconds, lifetime.CriticalHydrationSeconds,
             lifetime.HydrationReceived, lifetime.HomeSeconds, lifetime.AwaySeconds, lifetime.ConstructionWorkSeconds,
             lifetime.ShelterOccupiedSeconds, lifetime.ShelterRestingSeconds];
+        // Lifetime adds fractional ticks repeatedly. The clock multiplies tick by duration.
+        // Allow sub-millisecond roundoff on long lives, always below a fraction of a tick.
+        var elapsed = Clock.SimulatedSeconds - lifetime.InstrumentedSinceSeconds;
+        var tolerance = Math.Max(1e-8, Math.Min(Clock.TickSeconds / 100, elapsed * 1e-9));
         Require(durations.All(Nonnegative) && lifetime.InstrumentedSinceSeconds >= individual.BirthSimulatedSeconds - 1e-8 &&
-            lifetime.ObservedSeconds <= Clock.SimulatedSeconds - lifetime.InstrumentedSinceSeconds + 1e-8 &&
+            lifetime.ObservedSeconds <= elapsed + tolerance &&
             lifetime.CompletedDrinks >= 0 && lifetime.ToolsCrafted >= 0 && lifetime.BuildingsCompleted >= 0 && individual.Origin == animal.Origin &&
             (individual.BirthPosition is null || Bounds.Contains(individual.BirthPosition.Value)) &&
             (individual.SpawnerId is null || ValidTargetId(individual.SpawnerId.Value)) &&

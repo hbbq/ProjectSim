@@ -96,6 +96,7 @@ try
     });
     if (isForever)
     {
+        app.MapGet("/api/export/{kind}", MarkdownExport.Download);
         app.MapGet("/api/chronicle", (HistorianWorker historian) => historian.Status());
         app.MapGet("/api/chronicle/reports", (HistorianWorker historian, string? level, double? before, int? limit) =>
             historian.Reports(level, before, Math.Clamp(limit ?? 30, 1, 100)));

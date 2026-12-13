@@ -9,6 +9,12 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## World Review and Chronicle export
+
+Release `1.0.0-forever.19` retains format 13. Use the controlled upgrade procedure below with `--World:PreviousVersion=1.0.0-forever.18` and no migration or feature switches. Only ApplicationUpgraded is appended by preparation. The matched pre-upgrade backup is under `artifacts/forever/upgrade-review-20261213T094000861Z/before`.
+
+**Restore caveat** — the original .18 validator can reject long-lived individuals because accumulated fractional ticks drift from the multiplication-based clock. Animal 1841 exceeded the former absolute tolerance by about nine microseconds during rehearsal. Release .19 allows bounded floating-point drift on restore without changing any recorded measurement. For an authorized .18 rollback, use a separate working copy of the matched backup and the validated fallback at `artifacts/review-check/rollback` (original .18 application with only the tolerance-corrected simulation DLL). Revalidate before startup. Preserve the original backup unchanged.
+
 ## The First Farmers
 
 Release `1.0.0-forever.18` uses save format 13. Apply the [controlled upgrade procedure](#deliberate-upgrade-and-rollback) to a separate copy of the stopped format 12 data.

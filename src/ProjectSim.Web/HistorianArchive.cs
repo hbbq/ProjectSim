@@ -73,6 +73,18 @@ internal sealed class HistorianArchive
         }
     }
 
+    // Export reads an immutable, previously indexed revision outside the scheduler lock.
+    internal HistorianReport ReadPublished(string id, int revision)
+    {
+        var name = revision == 1 ? id + ".json" : $"{id}.r{revision.ToString(CultureInfo.InvariantCulture)}.json";
+        var path = Path.Combine(reportDirectory, name);
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidDataException("Expected a regular report file.");
+        var report = ReadFile(path);
+        Validate(report, id, revision);
+        return report;
+    }
+
     public HistorianReport? Read(string id, int? revision = null)
     {
         if (!revisions.TryGetValue(id, out var reportRevisions)) return null;

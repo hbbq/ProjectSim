@@ -1,6 +1,13 @@
+import { bindExport, exportBounds } from '../export.js';
+
 'use strict';
 
 const $ = id => document.getElementById(id);
+const invalidateArchiveExport = bindExport($('chronicleExport'), fields => {
+  const parameters = exportBounds(fields);
+  if (fields.get('scope') === 'current') parameters.set('level', $('level').value);
+  return parameters;
+}, { extraFilters: [$('level')] });
 const levelNames = { period: 'Period', daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly' };
 let status = null;
 let reportList = [];
@@ -126,6 +133,15 @@ function renderRevisionControls(container, report, revisions) {
   select.addEventListener('change', () => loadReport(report.id, Number(select.value)));
   label.append(select);
   toolbar.append(label);
+  const revisionExport = element('form', null, 'export-form');
+  revisionExport.action = '/api/export/chronicle';
+  const download = element('button', 'Download this revision');
+  download.type = 'submit';
+  const exportStatus = element('p', null, 'export-status');
+  exportStatus.setAttribute('role', 'status');
+  revisionExport.append(download, exportStatus);
+  bindExport(revisionExport, () => new URLSearchParams({ id: report.id, revision }));
+  toolbar.append(revisionExport);
   if (revision !== revisions.latestRevision) {
     const latest = element('button', 'Read latest revision');
     latest.type = 'button';
@@ -208,7 +224,10 @@ function renderStatus() {
 $('latest').addEventListener('click', async () => {
   const latest = status?.latestReport;
   if (!latest) return;
-  $('level').value = latest.level;
+  if ($('level').value !== latest.level) {
+    $('level').value = latest.level;
+    invalidateArchiveExport();
+  }
   try {
     await loadReport(latest.id);
     await loadReports();

@@ -47,6 +47,18 @@ internal sealed class TimelineHistory
     private readonly Dictionary<int, DeathLocation> deathsById = [];
     private readonly List<DeathLocation> deaths = [];
     private View view;
+    private HistoryRecord[]? capturedTail;
+
+    // Pin the published byte boundary. A save may already have published part of
+    // the host's queue while it waits to reacquire the simulation lock.
+    public TimelineHistory CaptureForAggregation(IEnumerable<HistoryRecord> pending)
+    {
+        var current = Volatile.Read(ref view);
+        return new(directory, worldId, ancestors, current.Active, current.Recent)
+        {
+            capturedTail = pending.Where(r => r.Sequence > current.Active.End.PreviousSequence).ToArray()
+        };
+    }
 
     private TimelineHistory(string directory, Guid worldId, Segment[] ancestors, Segment active, HistoryRecord[] recent,
         IEnumerable<DeathLocation>? indexedDeaths = null)
@@ -128,6 +140,7 @@ internal sealed class TimelineHistory
     // The host serializes writers. Readers see only the prefix published after the complete batch has flushed.
     public async Task AppendAsync(HistoryRecord[] records)
     {
+        if (capturedTail is not null) throw new InvalidOperationException("Read-only journal capture.");
         if (records.Length == 0) return;
         var current = Volatile.Read(ref view);
         var active = current.Active;
@@ -286,7 +299,9 @@ internal sealed class TimelineHistory
         var visible = ancestors.Append(active).ToArray();
         var lastSequence = after?.Sequence ?? 0;
         if (after is not null && !visible.Any(segment => segment.Descriptor.TimelineId == after.TimelineId &&
-            segment.Descriptor.BaseSequence <= lastSequence && lastSequence <= segment.End.PreviousSequence))
+            segment.Descriptor.BaseSequence <= lastSequence && lastSequence <= segment.End.PreviousSequence) &&
+            !(after.TimelineId == TimelineId && capturedTail is { Length: > 0 } &&
+              lastSequence > PublishedCursor.Sequence && lastSequence <= capturedTail[^1].Sequence))
             throw new HistoryDivergedException(after, active.Descriptor.TimelineId);
 
         var matches = new List<HistoryRecord>(limit);
@@ -303,6 +318,13 @@ internal sealed class TimelineHistory
                 if (matches.Count == limit) return Page();
             }
         }
+        foreach (var record in capturedTail ?? [])
+        {
+            if (record.Sequence <= lastSequence || record.SimulatedSeconds < from || record.SimulatedSeconds > to ||
+                category is not null && record.Category != category) continue;
+            matches.Add(record);
+            if (matches.Count == limit) break;
+        }
         return Page();
 
         HistoryPage Page()
@@ -314,6 +336,9 @@ internal sealed class TimelineHistory
 
     public HistoryRecord? LatestAtOrBefore(string? category, double seconds, string? type = null)
     {
+        if (capturedTail?.LastOrDefault(r => r.SimulatedSeconds <= seconds &&
+            (category is null || r.Category == category) && (type is null || r.Type == type)) is { } pending)
+            return pending;
         foreach (var segment in ancestors.Append(Volatile.Read(ref view).Active).Reverse())
         {
             if (segment.End.PreviousSequence <= segment.Descriptor.BaseSequence) continue;

@@ -87,3 +87,7 @@ The test harness covers simulated-period boundary selection, stable report ident
 The Forever browser check opens Chronicle from the detailed viewer and verifies world and timeline identity, the simulated schedule, level selection, blocked period controls, revision retrieval for available reports, and a read-only backfill preview. The standard paused Forever validation leaves the simulation unchanged. Use the existing disposable deployment option for checks that change playback.
 
 Observability checks also verify independent species balance and gross turnover, time-weighted phase counters, sampled phase summaries, bounded lifecycle evidence and optional preceding same-level context. The fake API exercises context selection without requesting a report from OpenAI.
+
+## Review and Chronicle
+
+The test runner checks simulated bounds, pending and concurrently published journal records, partial-life highlights, secret filtering, revision selection, gaps and lower-level fallback. With a populated Forever archive, run `node scripts/review-smoke.mjs` (defaults to port 5272) for read-only preview, previous-review marker and Markdown download checks. For a live nonblocking check compare ticking state before and during a full archive or review request. Use a disposable copied world with Historian disabled for failure cases.
