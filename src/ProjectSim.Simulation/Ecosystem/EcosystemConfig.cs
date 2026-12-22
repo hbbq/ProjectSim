@@ -53,6 +53,7 @@ public sealed record SpeciesDefinition
     public PerceptionConfig Perception { get; init; } = new();
     public int? CarcassMeatUnits { get; init; }
     public PredatorConfig? Predator { get; init; }
+    public EnduranceConfig Endurance { get; init; } = new();
     public HydrationConfig Hydration { get; init; } = new();
     public HumanConfig? Human { get; init; }
     public string[]? ThreatSpecies { get; init; }
@@ -77,12 +78,14 @@ public sealed record EcosystemConfig
     public FoodSourceConfig[] Sources { get; init; } = [new()];
     public SpeciesDefinition[] Species { get; init; } = [new()];
     public SpawnerConfig[] Spawners { get; init; } = [];
+    public BurrowConfig[] Burrows { get; init; } = [];
     public CarcassConfig? Carcass { get; init; }
     public WaterSourceConfig[] WaterSources { get; init; } = [];
     public StorageConfig[] Storages { get; init; } = [];
     public MaterialSourceConfig[] MaterialSources { get; init; } = [];
     public AgricultureConfig? Agriculture { get; init; }
     public SettlementConfig[] Settlements { get; init; } = [];
+    public WellConfig? Wells { get; init; }
     public WorldClockConfig DayNight { get; init; } = new();
     public IndividualDiagnosticsConfig Diagnostics { get; init; } = new();
     public DecisionSettings DecisionSettings(SpeciesDefinition species) => new(DecisionPolicy,species.DecisionIntervalSeconds,DecisionLatencySeconds,DecisionTimeoutWallSeconds);
@@ -99,9 +102,11 @@ public sealed record EcosystemConfig
         Check(Species is not null && Species.Length is >=1 and <=16 && Species.All(s=>s is not null),"Define 1..16 species.");
         Check(Spawners is not null && Spawners.Length<=500 && Spawners.All(s=>s is not null),"At most 500 spawners are supported.");
         var bounds=new WorldBounds(Width,Height);
+        Check(Burrows is not null && Burrows.Length <= 500 && Burrows.All(burrow => burrow is not null && burrow.IsValid(bounds)), "Invalid natural burrows.");
         Carcass?.Validate();
         Diagnostics.Validate();
         Agriculture?.Validate();
+        Wells?.Validate();
         Check(WaterSources is not null && WaterSources.Length <= 500 && WaterSources.All(source => source is not null), "At most 500 water sources are supported.");
         foreach (var source in WaterSources!) source.Validate(bounds);
         Check(Storages is not null && Storages.Length <= 500 && Storages.All(storage => storage is not null &&
@@ -170,6 +175,8 @@ public sealed record EcosystemConfig
             s.Perception!.Validate();
             Check(s.Hydration is not null, "Missing hydration settings.");
             s.Hydration!.Validate();
+            Check(s.Endurance is not null, "Missing endurance settings.");
+            s.Endurance!.Validate();
             if(s.Predator is { } predator)
             {
                 predator.Validate(s,definitions);
@@ -181,6 +188,8 @@ public sealed record EcosystemConfig
         {
             Check(definitions.Any(s=>s.Name==spawner.Species && s.InitialSatiety>0),"Spawner species must exist and start with positive satiety.");
             Check(bounds.Contains(spawner.Position)&&In(spawner.SpawnRadius,0),"Invalid spawner position or radius.");
+            Check(spawner.Regions is { Count: <= 64 } && spawner.Regions.All(bounds.Contains) &&
+                In(spawner.PredatorClearance, 0), "Invalid spawn regions or predator clearance.");
             Check(spawner.MinimumPopulation>=0&&spawner.MinimumPopulation<=PopulationLimit,"Spawner minimum must fit the population limit.");
             Check(double.IsFinite(spawner.CooldownSeconds) && spawner.CooldownSeconds >= 0,
                 "Spawner cooldown must be finite and nonnegative.");

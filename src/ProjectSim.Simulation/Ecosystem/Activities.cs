@@ -36,9 +36,9 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
     }
     protected override ActivityOutcome OnStart(EcosystemActorContext context)
     {
-        if (context.Actor is not Animal || !context.IsEligible || !Enum.IsDefined(request.Mode) ||
+        if (context.Actor is not Animal { BurrowId: null } || !context.IsEligible || !Enum.IsDefined(request.Mode) ||
             !context.World.Bounds.Contains(request.Destination) || !double.IsFinite(request.Range) || request.Range < 0 ||
-            (request.PreyId is not null && (request.SourceId is not null || request.Mode != MovementMode.Run)))
+            (request.PreyId is not null && (request.SourceId is not null || request.Mode is not (MovementMode.Run or MovementMode.Forage))))
         {
             Reason = "Invalid actor, destination or target";
             return ActivityOutcome.Fail;
@@ -74,7 +74,7 @@ public sealed class MoveToActivity(MoveToRequest request) : Activity<EcosystemAc
             return false;
         }
         if (request.SourceId is int sourceId &&
-            context.World.FindWater(sourceId) is null && !context.World.HasInventoryTarget(sourceId) && !context.World.HasBuilderTarget(sourceId) &&
+            !context.World.HasBurrow(sourceId) && context.World.FindWater(sourceId) is null && !context.World.HasInventoryTarget(sourceId) && !context.World.HasBuilderTarget(sourceId) &&
             (context.World.FindFood(sourceId) is not { } source || source.IsExpired(context.World.Clock.SimulatedSeconds)))
         {
             Reason = "Source is no longer available";

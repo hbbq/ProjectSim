@@ -47,7 +47,8 @@ try
                     builder.Configuration.GetValue("World:IntroduceObservability", false),
                     builder.Configuration.GetValue("World:IntroduceBuilders", false),
                     builder.Configuration.GetValue("World:IntroduceAgriculture", false),
-                    builder.Configuration.GetValue("World:IntroduceSurvival", false));
+                    builder.Configuration.GetValue("World:IntroduceSurvival", false),
+                    builder.Configuration.GetValue("World:EcologicalRecovery", false));
                 break;
             default:
                 throw new ArgumentException($"Unknown world operation '{operation}'.");
@@ -267,12 +268,14 @@ internal sealed partial class ExperimentHost : IDisposable
                 statistics.Food,
                 containers = world.ObserveContainers(),
                 world.WorldTime, settlements = world.ObserveSettlements(), observation.Builders, observation.Agriculture,
+                observation.Burrows, world.AgricultureTotals,
                 sources = observation.Sources.Select(s => new { s.Id, s.Kind, s.FoodType, s.X, s.Y, s.Food, s.Capacity }).ToArray(),
-                waterSources = observation.WaterSources.Select(s => new { s.Id, s.X, s.Y }).ToArray(),
+                waterSources = observation.WaterSources.Select(s => new { s.Id, s.X, s.Y, s.SettlementId }).ToArray(),
                 spawners = world.Spawners.Select(s => new { s.Id, s.Position.X, s.Position.Y, s.Config.Enabled }).ToArray(),
                 animals = observation.Animals.Select(a => new
                 {
-                    a.Id, a.Species, a.DisplayName, a.ShelterId, a.X, a.Y, a.Behavior, a.CurrentActivity,
+                    a.Id, a.Species, a.DisplayName, a.ShelterId, a.BurrowId, a.X, a.Y, a.Behavior, a.CurrentActivity,
+                    activity = a.CurrentActivity?.Name, a.Endurance, a.MaxEndurance, a.Exhausted,
                     targetSourceId = a.Behavior == AnimalBehavior.Hunt ? null : a.TargetSourceId,
                     hungry = a.Satiety < a.HungerThreshold,
                     thirsty = a.Hydration < a.HydrationSettings.ThirstThreshold,
@@ -304,6 +307,7 @@ internal sealed partial class ExperimentHost : IDisposable
             world.Generation, world.Clock.Tick, world.Clock.SimulatedSeconds, observation.Sources, observation.WaterSources, observation.Animals,
             Containers = world.ObserveContainers(), world.ResourceTotals,
             world.WorldTime, Settlements = world.ObserveSettlements(), observation.Builders, observation.Agriculture,
+            observation.Burrows, world.AgricultureTotals, world.BuilderTotals,
             Spawners = world.ObserveSpawners(), statistics.Species, Food = statistics.Food, Spawned = world.TotalSpawned,
             world.LivingAnimals, world.DeadAnimals, world.TotalFood, statistics.Births, statistics.StarvationDeaths, statistics.OldAgeDeaths,
             statistics.PredationDeaths, statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount, statistics.SuccessfulAttacks, statistics.FailedAttacks,

@@ -16,7 +16,10 @@ public sealed record EcosystemCheckpoint(
     long AttackProbabilityFailures = 0, long AttackEligibilityFailures = 0,
     InventoryContainerCheckpoint[]? Storages = null, ResourceActivityTotals? ResourceTotals = null,
     SettlementCheckpoint[]? Settlements = null, ObservabilityCheckpoint? Observability = null, BuilderCheckpoint? Builders = null,
-    FarmPlotCheckpoint[]? Agriculture = null);
+    FarmPlotCheckpoint[]? Agriculture = null)
+{
+    public BurrowCheckpoint[]? Burrows { get; init; }
+}
 
 public sealed record WaterSourceCheckpoint(int Id);
 public sealed record SettlementCheckpoint(int Id, int[] AssociatedEntityIds);
@@ -30,10 +33,17 @@ public sealed record AnimalCheckpoint(
     ActorCheckpoint Actor, AnimalBehaviorState? Behavior = null, double Hydration = 100, InventoryCheckpoint? Inventory = null,
     int? HomeSettlementId = null, double? AwayFromHomeSince = null, IndividualHistory? Individual = null,
     string? DisplayName = null, int? ShelterId = null,
-    SpatialMemoryRecord[]? SpatialMemory = null, SpatialMemoryRecord? MemoryDestination = null);
+    double? Endurance = null, bool Exhausted = false,
+    SpatialMemoryRecord[]? SpatialMemory = null, SpatialMemoryRecord? MemoryDestination = null)
+{
+    public int? BurrowId { get; init; }
+    public double? BurrowEntryAt { get; init; }
+    public double BurrowReentryAt { get; init; }
+    public int[]? KnownBurrowIds { get; init; }
+}
 
 public sealed record SpawnerCheckpoint(int Id, long TotalSpawned, ActorCheckpoint Actor,
-    double NextSpawnAt = 0, long CooldownRestrictions = 0);
+    double NextSpawnAt = 0, long CooldownRestrictions = 0, long PredatorDeferrals = 0);
 
 public sealed record ActorCheckpoint(
     DecisionSettings Settings, double NextDecisionAt, long RequestsIssued, long ResultsApplied,
@@ -46,7 +56,7 @@ public sealed record PlanCheckpoint(
 
 public sealed record ActivityCheckpoint(
     ActivityRequestCheckpoint Request, ActivityStatus Status, double ElapsedSeconds, string? Reason,
-    MovementCheckpoint? Movement, bool HoldsFoodReservation, bool HoldsResourceReservation = false, double? MaterialGatherDurationSeconds = null);
+    MovementCheckpoint? Movement, bool HoldsFoodReservation, bool HoldsResourceReservation = false, double? MaterialGatherDurationSeconds = null, int? CommittedCropYield = null);
 
 public sealed record MovementCheckpoint(double InitialDistance, double RemainingDistance, Position? TrackedDestination = null);
 
@@ -66,6 +76,8 @@ public sealed record MovementCheckpoint(double InitialDistance, double Remaining
 [JsonDerivedType(typeof(StartConstructionCheckpoint), "startConstruction")]
 [JsonDerivedType(typeof(DeliverMaterialCheckpoint), "deliverMaterial")]
 [JsonDerivedType(typeof(BuildCheckpoint), "build")]
+[JsonDerivedType(typeof(EnterBurrowCheckpoint), "enterBurrow")]
+[JsonDerivedType(typeof(LeaveBurrowCheckpoint), "leaveBurrow")]
 [JsonDerivedType(typeof(EnterShelterCheckpoint), "enterShelter")]
 [JsonDerivedType(typeof(RestInShelterCheckpoint), "restInShelter")]
 [JsonDerivedType(typeof(LeaveShelterCheckpoint), "leaveShelter")]
@@ -88,6 +100,8 @@ public sealed record CraftCheckpoint(RecipeKind Recipe) : ActivityRequestCheckpo
 public sealed record StartConstructionCheckpoint(int SettlementId, BuildingKind Result = BuildingKind.Shelter) : ActivityRequestCheckpoint;
 public sealed record DeliverMaterialCheckpoint(int ProjectId, FoodType Resource, int Quantity) : ActivityRequestCheckpoint;
 public sealed record BuildCheckpoint(int ProjectId, double WorkSeconds) : ActivityRequestCheckpoint;
+public sealed record EnterBurrowCheckpoint(int BurrowId) : ActivityRequestCheckpoint;
+public sealed record LeaveBurrowCheckpoint : ActivityRequestCheckpoint;
 public sealed record EnterShelterCheckpoint(int ShelterId) : ActivityRequestCheckpoint;
 public sealed record RestInShelterCheckpoint(int ShelterId, double RestSeconds) : ActivityRequestCheckpoint;
 public sealed record LeaveShelterCheckpoint : ActivityRequestCheckpoint;
@@ -104,7 +118,8 @@ public sealed partial class EcosystemSimulation
         {
             Sources = Config.Sources.ToArray(),
             Species = Config.Species.Select(DetachSpecies).ToArray(),
-            Spawners = Config.Spawners.ToArray(),
+            Burrows = Config.Burrows.ToArray(),
+            Spawners = Config.Spawners.Select(s => s.Detach()).ToArray(),
             WaterSources = Config.WaterSources.ToArray(),
             Storages = Config.Storages.Select(DetachStorage).ToArray(),
             Settlements = Config.Settlements.Select(DetachSettlement).ToArray(),
@@ -115,22 +130,31 @@ public sealed partial class EcosystemSimulation
             animals.Select(a => new AnimalCheckpoint(a.Id, a.Species.Name, a.Origin, a.Position, a.Satiety, a.AgeSeconds,
                 a.Speed, a.BasalEnergyPerSecond, a.MaximumLifespanSeconds, a.NextReproductionAgeSeconds, CaptureActor(Actor(a.Id)), a.Behavior, a.Hydration, a.Inventory?.Capture(),
                 a.HomeSettlementId, a.AwayFromHomeSince, InspectIndividual(a.Id), a.DisplayName, a.ShelterId,
+                a.Endurance, a.Exhausted,
                 a.SpatialMemory?.Values.OrderBy(record => record.EntityId).ThenBy(record => record.Resource).ToArray(),
-                a.MemoryDestination)).ToArray(),
+                a.MemoryDestination)
+                {
+                    BurrowId = a.BurrowId, BurrowEntryAt = a.BurrowEntryAt, BurrowReentryAt = a.BurrowReentryAt,
+                    KnownBurrowIds = a.KnownBurrowIds.ToArray()
+                }).ToArray(),
             spawners.Select(s => new SpawnerCheckpoint(s.Id, s.TotalSpawned, CaptureActor(Actor(s.Id)),
-                s.NextSpawnAt, s.CooldownRestrictions)).ToArray(),
+                s.NextSpawnAt, s.CooldownRestrictions, s.PredatorDeferrals)).ToArray(),
             new(births), new(spawned), new(deaths), starvationDeaths, oldAgeDeaths, PopulationLimitReached, PopulationLimitBlocks,
             history.ToArray(), events.ToArray(),
             carcasses.Select(c => new CarcassCheckpoint(c.Id, c.Position, c.Food, c.ExpiresAt!.Value, c.Capacity, c.AnimalId, c.Species, c.DeathCause)).ToArray(),
             predationDeaths, successfulAttacks, failedAttacks,
-            waterSources.Select(w => new WaterSourceCheckpoint(w.Id)).ToArray(), dehydrationDeaths, completedDrinks,
+            waterSources.Where(w => w.SettlementId is null).Select(w => new WaterSourceCheckpoint(w.Id)).ToArray(), dehydrationDeaths, completedDrinks,
             attackProbabilityFailures, attackEligibilityFailures,
             storages.Select(container => new InventoryContainerCheckpoint(container.Id, container.Inventory.Capture()))
                 .Concat(droppedResources.Select(container => new InventoryContainerCheckpoint(container.Id,
                     container.Inventory.Capture(), container.Position, container.Inventory.Capacity))).ToArray(), ResourceTotals,
             settlements.Select(settlement => new SettlementCheckpoint(settlement.Id, settlement.AssociatedEntityIds.ToArray())).ToArray(),
             new(ObservabilityTotals, lifecycleRecords.Select(record => record with { Individual = DetachIndividual(record.Individual) }).ToArray(),
-                builderEvents.ToArray(), Config.Agriculture is null ? null : agricultureEvents.ToArray()), CaptureBuilders(), CaptureFarms());
+                builderEvents.ToArray(), Config.Agriculture is null ? null : agricultureEvents.ToArray(),
+                recoveryFirsts.Order(StringComparer.Ordinal).ToArray(), recoveryEvents.ToArray()), CaptureBuilders(), CaptureFarms())
+        {
+            Burrows = burrows.Values.Select(burrow => new BurrowCheckpoint(burrow.Id, burrow.Totals)).ToArray()
+        };
     }
 
     private static ActorCheckpoint CaptureActor(DecisionAgent<WorldObservation, EcosystemActorContext> agent)
@@ -145,7 +169,8 @@ public sealed partial class EcosystemSimulation
                 or GatherActivity { HasReservation: true } or ConsumeFromInventoryActivity { HasReservation: true },
             activity is GatherMaterialActivity { HasReservation: true } or CraftActivity { HasReservation: true }
                 or SowCropActivity { HasReservation: true } or HarvestCropActivity { HasReservation: true },
-            (activity as GatherMaterialActivity)?.DurationSeconds) : null;
+            (activity as GatherMaterialActivity)?.DurationSeconds,
+            activity is SowCropActivity { HasReservation: true } sow ? sow.CommittedFoodYield : null) : null;
         return new(agent.Settings, agent.NextDecisionAt, agent.RequestsIssued, agent.ResultsApplied,
             lastRequest is null ? null : new(lastRequest.RequestId, lastRequest.RequestedAt, lastRequest.ApplyAt, lastRequest.Policy),
             agent.LastAppliedAt, agent.LastComputationMilliseconds, agent.LastDecisionError, agent.DecisionPending,
@@ -170,6 +195,8 @@ public sealed partial class EcosystemSimulation
         HarvestCropRequest harvest => new HarvestCropCheckpoint(harvest.PlotId, harvest.Resource),
         DeliverMaterialRequest deliver => new DeliverMaterialCheckpoint(deliver.ProjectId, deliver.Resource, deliver.Quantity),
         BuildRequest build => new BuildCheckpoint(build.ProjectId, build.WorkSeconds),
+        EnterBurrowRequest enter => new EnterBurrowCheckpoint(enter.BurrowId),
+        LeaveBurrowRequest => new LeaveBurrowCheckpoint(),
         EnterShelterRequest enter => new EnterShelterCheckpoint(enter.ShelterId),
         RestInShelterRequest rest => new RestInShelterCheckpoint(rest.ShelterId, rest.RestSeconds),
         LeaveShelterRequest => new LeaveShelterCheckpoint(),
@@ -202,7 +229,6 @@ public sealed partial class EcosystemSimulation
         Clock.Restore(saved.Tick);
         Require(saved.LastAllocatedEntityId >= 0 && saved.LastAllocatedEntityId < int.MaxValue, "Invalid last allocated identity.");
         nextEntityId = saved.LastAllocatedEntityId;
-        RestoreObservability(saved.Observability);
         random.State = saved.WorldRandomState;
         executionRandom.State = saved.ExecutionRandomState;
         Require(AtOrAfterNow(saved.NextHistoryAt), "Invalid next history sample time.");
@@ -286,6 +312,7 @@ public sealed partial class EcosystemSimulation
 
         RestoreBuilders(saved.Builders, AddId);
         RestoreFarms(saved.Agriculture, AddId);
+        RestoreObservability(saved.Observability);
         if (saved.Observability is { } measurements) RestoreAgricultureObservability(measurements);
 
         var definitions = Config.Species.ToDictionary(s => s.Name, StringComparer.Ordinal);
@@ -297,6 +324,7 @@ public sealed partial class EcosystemSimulation
                 throw new InvalidDataException($"Unknown species for animal {animal.Id}.");
             Require(Enum.IsDefined(animal.Origin) && Bounds.Contains(animal.Position) && double.IsFinite(animal.Satiety) &&
                 animal.Satiety > 0 && animal.Satiety <= species.MaxSatiety &&
+                ValidEndurance(animal, species.Endurance) &&
                 double.IsFinite(animal.Hydration) && animal.Hydration > 0 && animal.Hydration <= species.Hydration.MaxHydration &&
                 InPast(animal.AgeSeconds) &&
                 Nonnegative(animal.Speed) && Nonnegative(animal.BasalEnergyPerSecond) &&
@@ -312,13 +340,14 @@ public sealed partial class EcosystemSimulation
         Require(carcassAnimalIds.Distinct().Count() == carcassAnimalIds.Length &&
             carcassAnimalIds.All(id => !liveAnimals.ContainsKey(id)), "Duplicate carcasses or carcass metadata referencing living animals.");
 
+        RestoreBurrows(saved.Burrows, AddId);
         var configuredSpawners = new Dictionary<int, (SpawnerCheckpoint State, SpawnerConfig Config)>();
         foreach (var (spawner, config) in saved.Spawners!.Zip(Config.Spawners))
         {
             AddId(spawner.Id);
             Require(spawner.TotalSpawned >= 0 && spawner.TotalSpawned <= nextEntityId, $"Invalid spawn count for spawner {spawner.Id}.");
             Require(double.IsFinite(spawner.NextSpawnAt) && spawner.NextSpawnAt >= 0 &&
-                spawner.CooldownRestrictions >= 0, $"Invalid cooldown state for spawner {spawner.Id}.");
+                spawner.CooldownRestrictions >= 0 && spawner.PredatorDeferrals >= 0, $"Invalid cooldown state for spawner {spawner.Id}.");
             configuredSpawners.Add(spawner.Id, (spawner, config));
         }
 
@@ -331,6 +360,7 @@ public sealed partial class EcosystemSimulation
                 var restored = new Animal(animal, species) { Origin = animal.Origin };
                 SetHome(restored, animal.HomeSettlementId);
                 RestoreOccupancy(restored);
+                RestoreBurrowOccupancy(restored, animal);
                 if (restored.AwayFromHomeSince is not null && animal.AwayFromHomeSince is double since && InPast(since))
                     restored.AwayFromHomeSince = since;
                 var home = HomeOf(restored);
@@ -351,6 +381,7 @@ public sealed partial class EcosystemSimulation
                 {
                     TotalSpawned = state.TotalSpawned,
                     NextSpawnAt = state.NextSpawnAt,
+                    PredatorDeferrals = state.PredatorDeferrals,
                     CooldownRestrictions = state.CooldownRestrictions
                 });
                 RestoreActor(Actor(id), state.Actor, animal: null);
@@ -419,11 +450,11 @@ public sealed partial class EcosystemSimulation
                 : Bounds.Contains(destination) && behavior.Kind is AnimalBehavior.Wander or AnimalBehavior.Forage or AnimalBehavior.Socialize
                     or AnimalBehavior.SearchForFood or AnimalBehavior.SearchForWater or AnimalBehavior.SeekWater or AnimalBehavior.Scavenge or AnimalBehavior.Hunt or AnimalBehavior.Flee
                     or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome
-                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest or AnimalBehavior.Farming) &&
+                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest or AnimalBehavior.Farming or AnimalBehavior.BurrowRefuge) &&
             (behavior.TargetId is int target ? ValidTargetId(target) && target != animal.Id &&
                 behavior.Kind is AnimalBehavior.Hunt or AnimalBehavior.Forage or AnimalBehavior.Scavenge or AnimalBehavior.SeekWater
                     or AnimalBehavior.Gather or AnimalBehavior.GatherForStorage or AnimalBehavior.Deposit or AnimalBehavior.Withdraw or AnimalBehavior.ReturnHome
-                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest or AnimalBehavior.Farming
+                    or AnimalBehavior.Builder or AnimalBehavior.ShelterRest or AnimalBehavior.Farming or AnimalBehavior.BurrowRefuge
                 : behavior.Kind is not (AnimalBehavior.Hunt or AnimalBehavior.SeekWater or AnimalBehavior.ReturnHome)) &&
             (behavior.Kind != AnimalBehavior.ReturnHome || home is not null && behavior.TargetId == home.Id &&
                 behavior.Destination is Position homeDestination && home.Contains(homeDestination)) &&
@@ -507,6 +538,8 @@ public sealed partial class EcosystemSimulation
             "Unexpected food reservation.");
         Require(!active.HoldsResourceReservation || running && activity is GatherMaterialActivity or CraftActivity or SowCropActivity or HarvestCropActivity,
             "Unexpected crafting or material gathering reservation.");
+        Require(active.CommittedCropYield is null || running && activity is SowCropActivity,
+            "Only active sowing can hold a committed crop yield.");
         Require(active.MaterialGatherDurationSeconds is null || activity is GatherMaterialActivity,
             "Unexpected material gathering duration.");
         EcosystemActorContext? context = animal is null ? null : new(this, animal);
@@ -574,7 +607,7 @@ public sealed partial class EcosystemSimulation
                     craft.RestoreReservation(animal!), "Invalid running crafting or missing input reservations.");
                 break;
             case SowCropActivity sow:
-                Require((!running || active.HoldsResourceReservation) && sow.RestorePlot(context!, active.HoldsResourceReservation, active.ElapsedSeconds),
+                Require((!running || active.HoldsResourceReservation) && sow.RestorePlot(context!, active.HoldsResourceReservation, active.ElapsedSeconds, active.CommittedCropYield),
                     "Invalid running sowing or missing reservations.");
                 break;
             case HarvestCropActivity harvest:
@@ -611,7 +644,7 @@ public sealed partial class EcosystemSimulation
     {
         MoveToCheckpoint move when animal is not null && Enum.IsDefined(move.Mode) && Bounds.Contains(move.Destination) && Nonnegative(move.Range) &&
             (move.SourceId is null || ValidTargetId(move.SourceId.Value)) &&
-            (move.PreyId is null || ValidTargetId(move.PreyId.Value) && move.SourceId is null && move.Mode == MovementMode.Run) =>
+            (move.PreyId is null || ValidTargetId(move.PreyId.Value) && move.SourceId is null && (move.Mode is MovementMode.Run or MovementMode.Forage)) =>
             new MoveToRequest(move.Destination, move.Mode, move.Range, move.SourceId, move.PreyId),
         ConsumeFoodCheckpoint meal when animal is not null && ValidTargetId(meal.SourceId) => new ConsumeFoodRequest(meal.SourceId),
         DrinkCheckpoint drink when animal is not null && ValidTargetId(drink.SourceId) => new DrinkRequest(drink.SourceId),
@@ -638,6 +671,9 @@ public sealed partial class EcosystemSimulation
             deliver.Resource.IsMaterial() && deliver.Quantity > 0 => new DeliverMaterialRequest(deliver.ProjectId, deliver.Resource, deliver.Quantity),
         BuildCheckpoint build when animal?.Inventory is not null && ValidTargetId(build.ProjectId) &&
             Nonnegative(build.WorkSeconds) && build.WorkSeconds > 0 => new BuildRequest(build.ProjectId, build.WorkSeconds),
+        EnterBurrowCheckpoint enter when animal?.Species.Name == BurrowConfig.ResidentSpecies && HasBurrow(enter.BurrowId) =>
+            new EnterBurrowRequest(enter.BurrowId),
+        LeaveBurrowCheckpoint when animal?.Species.Name == BurrowConfig.ResidentSpecies => new LeaveBurrowRequest(),
         EnterShelterCheckpoint enter when animal?.Inventory is not null && ValidTargetId(enter.ShelterId) => new EnterShelterRequest(enter.ShelterId),
         RestInShelterCheckpoint rest when animal?.Inventory is not null && ValidTargetId(rest.ShelterId) &&
             Nonnegative(rest.RestSeconds) && rest.RestSeconds > 0 => new RestInShelterRequest(rest.ShelterId, rest.RestSeconds),

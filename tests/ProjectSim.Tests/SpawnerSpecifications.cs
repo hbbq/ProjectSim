@@ -110,6 +110,44 @@ internal static class SpawnerSpecifications
             "Past opportunities were not accumulated for consecutive replacement spawns.");
     }
 
+    public static async Task Recovery()
+    {
+        var predator = PredatorSettings.SpeciesC with
+        {
+            InitialPopulation = 1, MovementSpeed = 0,
+            Predator = PredatorSettings.SpeciesC.Predator! with { PreySpecies = ["Species A"] }
+        };
+        var spawner = new SpawnerConfig
+        {
+            Regions = [new(4, 4), new(6, 6)], PredatorClearance = 12, CooldownSeconds = 21_600, DecisionIntervalSeconds = .5
+        };
+        var config = Config() with { Species = [Species(), predator], Spawners = [spawner], Carcass = new() };
+        using var unsafeWorld = new EcosystemSimulation(config, [new(5, 5)]);
+        await unsafeWorld.StepAsync();
+        Check(unsafeWorld.TotalSpawned == 0 && unsafeWorld.Spawners.Single().NextSpawnAt == 0,
+            "Unsafe samples defer without consuming the cooldown.");
+        using var restored = EcosystemSimulation.RestoreCheckpoint(unsafeWorld.CaptureCheckpoint());
+        await restored.StepAsync();
+        Check(restored.Spawners.Single().PredatorDeferrals == 2 &&
+            restored.DrainRecoveryEvents().Single().Type == "FirstPredatorDeferral" &&
+            WorldMetrics.Sample(restored).Single(point => point.Metric == "spawner.predator_deferrals" &&
+                point.Dimensions["species"] == "Species A").Value == 2, "Deferrals persist and the first is journaled once.");
+        using var safeWorld = new EcosystemSimulation(config with
+            { Spawners = [spawner with { Regions = [new(4, 4), new(26, 20)] }] }, [new(5, 5)]);
+        await safeWorld.StepAsync();
+        Check(safeWorld.Animals.Single(a => a.Origin == AnimalOrigin.Spawned).Position == new Position(26, 20) &&
+            safeWorld.Spawners.Single().NextSpawnAt == 21_600, "Only the clear region is eligible.");
+
+        var lab = ProjectSim.Experiments.EcologicalRecovery.LabConfig;
+        var a = lab.Species.Single(s => s.Name == "Species A");
+        Check(Math.Abs(a.MovementSpeed * a.MovementModes.Flee.SpeedMultiplier - 1.86) < 1e-9 &&
+            a.MovementSpeed == .62 && a.MovementModes.Flee.EnergyCostPerMeterMultiplier == 3 &&
+            a.MovementModes.Flee.WaterCostPerMeterMultiplier == 2, "A retains ordinary speed and sprint costs.");
+        using var recovery = new EcosystemSimulation(lab);
+        Check(recovery.Burrows.Count == 8 && recovery.Spawners.Select(s => s.Config.CooldownSeconds)
+            .SequenceEqual([21600d, 21600, 86400, 3600]), "Recovery preset contains distributed features and cooldowns.");
+    }
+
     public static async Task AsyncTimeout()
     {
         using var releaseCallback = new ManualResetEventSlim();

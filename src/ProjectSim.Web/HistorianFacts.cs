@@ -7,7 +7,11 @@ internal sealed record HistorianEvidence(
     HistorianPopulationBalance[]? PopulationBalances = null,
     HistorianLifecycleCount[]? LifecycleCounts = null, HistorianEventReference[]? SelectedIndividuals = null,
     HistorianDefinitionChange[]? DefinitionChanges = null, HistorianMetricSummary[]? DaylightStatistics = null,
-    HistorianDeathAggregate[]? IndividualDeathAggregates = null);
+    HistorianDeathAggregate[]? IndividualDeathAggregates = null,
+    HistorianSpawnCohort[]? SpawnCohorts = null);
+
+internal sealed record HistorianSpawnCohort(string Species, int RecordedSpawns, int DeathsWithinPeriod,
+    int DeathsWithAge, double? MinimumAgeAtDeathSeconds, double? AverageAgeAtDeathSeconds, double? MaximumAgeAtDeathSeconds);
 
 internal sealed record HistorianPopulationBalance(string Species, double FromSeconds, double ToSeconds,
     decimal? InitialPopulation, decimal? FinalPopulation, decimal? NaturalBirths, decimal? ArtificialSpawns,
@@ -44,7 +48,7 @@ internal static class HistorianFacts
     private static readonly string[] DefinitionTypes =
     [
         "WorldObservabilityIntroduced", "BuildersIntroduced", "AgricultureIntroduced", "ConfigurationChanged",
-        "ApplicationUpgraded", "SurvivalConfigurationChanged"
+        "ApplicationUpgraded", "SurvivalConfigurationChanged", "EcologicalRecoveryConfigured"
     ];
     private static readonly HashSet<string> Counters = new(StringComparer.Ordinal)
     {
@@ -65,7 +69,13 @@ internal static class HistorianFacts
         "animal.intention_seconds", "threat.aware_seconds", "threat.avoidance_seconds",
         "threat.critical_seconds", "threat.critical_flee_seconds", "threat.food_interruptions", "threat.water_interruptions",
         "spawner.cooldown_restrictions", "memory.destinations", "memory.successes", "memory.misses",
-        "agriculture.seeds_withdrawn", "dropped_resources.recovered"
+        "agriculture.seeds_withdrawn", "dropped_resources.recovered",
+        "endurance.exhausted_seconds", "endurance.sprint_seconds", "endurance.recovery_seconds",
+        "agriculture.expanded_crops_matured", "agriculture.expanded_food_harvested",
+        "endurance.observed_seconds", "endurance.reserve_seconds", "spawner.predator_deferrals", "spawned.deaths", "spawned.survival_seconds",
+        "burrow.attempts", "burrow.entries", "burrow.exits", "burrow.occupied_seconds",
+        "well.started", "well.completed", "water.well_drinks", "water.natural_drinks",
+        "water.source_drinks", "water.source_hydration"
     };
 
     public static HistorianEvidence Build(TimelineHistory history, double start, double end,
@@ -79,6 +89,8 @@ internal static class HistorianFacts
         var selectedIndividuals = new List<HistoryRecord>();
         var lifecycleCounts = new Dictionary<(string Type, string Species, string? Cause), int>();
         var deathAggregates = new Dictionary<(string Species, string? Cause), DeathAccumulator>();
+        var spawnedIndividuals = new Dictionary<int, SpawnCohortAccumulator>();
+        var spawnCohorts = new Dictionary<string, SpawnCohortAccumulator>(StringComparer.Ordinal);
         var populations = new Dictionary<string, PopulationAccumulator>(StringComparer.Ordinal);
         var daylightSummaries = new Dictionary<string, MetricAccumulator>(StringComparer.Ordinal);
         var phaseSamples = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -138,8 +150,17 @@ internal static class HistorianFacts
                         var cause = ReadCause(record.Payload);
                         var key = (record.Type, species, cause);
                         lifecycleCounts[key] = lifecycleCounts.GetValueOrDefault(key) + 1;
+                        if (record.Type == "ArtificialSpawn" && ReadId(record.Payload) is int spawnedId)
+                        {
+                            if (!spawnCohorts.TryGetValue(species, out var cohort))
+                                spawnCohorts.Add(species, cohort = new());
+                            if (spawnedIndividuals.TryAdd(spawnedId, cohort))
+                                cohort.CountSpawn();
+                        }
                         if (record.Type == "Death")
                         {
+                            if (ReadId(record.Payload) is int deceasedId && spawnedIndividuals.Remove(deceasedId, out var cohort))
+                                cohort.CountDeath(Age(record));
                             if (!deathAggregates.TryGetValue((species, cause), out var aggregate))
                                 deathAggregates.Add((species, cause), aggregate = new());
                             aggregate.Add(record.Payload);
@@ -209,6 +230,8 @@ internal static class HistorianFacts
             limitations.Add("Lifecycle counts cover recorded events in this interval. Selected individual records contain at most two examples per lifecycle kind, species and cause, with 24 examples overall. Deaths take priority, with the shortest and longest recorded lifespans retained within each group. Examples contain at most six recent diagnostic entries and bounded fields. Earlier unrecorded biographies remain unavailable.");
         if (deathAggregates.Count > 0)
             limitations.Add("IndividualDeathAggregates summarizes individuals who died within this interval. RecordedLifetime exposure totals cover each individual's instrumented life, which can begin before this report. FullLifetimeRecords and PartialLifetimeRecords distinguish coverage. Distance summaries include only deaths with a recorded distance for that category. These totals describe the deceased cohort and must not be used as period-wide population exposure.");
+        if (spawnCohorts.Count > 0)
+            limitations.Add("SpawnCohorts matches journal-recorded artificial spawns within the interval with their recorded deaths before the interval ends. Living individuals and missing deaths are censored at the boundary. Mean age at death describes the observed deaths only.");
         if (definitionChanges.Count > 0)
             limitations.Add("DefinitionChanges identifies recorded instrumentation, configuration and application boundaries, including the latest known boundary of each type before this period. Period-wide summaries can cross these boundaries. Compare measurements within compatible definitions, and retrieve narrower intervals for comparisons across a changed definition. Newly introduced cumulative counters begin at instrumentation, with absent earlier fields left unknown. Daylight dimensions on elapsed-time and consumption counters describe the phase when the measurement accumulated.");
         if (definitionBoundaryCount > definitionChanges.Count)
@@ -229,15 +252,20 @@ internal static class HistorianFacts
             definitionChanges.ToArray(), daylightSummaries.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                 .Select(pair => pair.Value.Summarize(phaseSamples[pair.Value.Phase!])).ToArray(),
             deathAggregates.OrderBy(pair => pair.Key.Species, StringComparer.Ordinal).ThenBy(pair => pair.Key.Cause, StringComparer.Ordinal)
-                .Select(pair => pair.Value.Summarize(pair.Key.Species, pair.Key.Cause)).ToArray());
+                .Select(pair => pair.Value.Summarize(pair.Key.Species, pair.Key.Cause)).ToArray(),
+            spawnCohorts.OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Value.Summarize(pair.Key)).ToArray());
 
         void AddDefinitionChange(HistoryRecord record)
         {
             if (definitionChanges.Any(change => change.Type == record.Type && change.SimulatedSeconds == record.SimulatedSeconds)) return;
             definitionBoundaryCount++;
             if (definitionChanges.Count == 50) definitionChanges.RemoveAt(3);
-            var payload = record.Payload.GetRawText().Length <= EventPayloadLimit ? record.Payload.Clone() :
-                JsonSerializer.SerializeToElement(new { omitted = true, reason = "Retrieve this configuration boundary for complete settings." });
+            var payload = record.Type == "EcologicalRecoveryConfigured"
+                ? HistorianConfiguration.Recovery(record.Payload, includePrevious: record.SimulatedSeconds >= start)
+                : record.Payload.GetRawText().Length <= EventPayloadLimit
+                    ? record.Payload.Clone()
+                    : JsonSerializer.SerializeToElement(new { omitted = true, reason = "Retrieve this configuration boundary for complete settings." });
             definitionChanges.Add(new(record.Type, record.SimulatedSeconds, payload));
         }
 
@@ -302,6 +330,35 @@ internal static class HistorianFacts
         }
     }
 
+    private static int? ReadId(JsonElement payload) =>
+        payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("id", out var id) &&
+        id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var value) ? value : null;
+
+    private sealed class SpawnCohortAccumulator
+    {
+        private int spawned;
+        private int deaths;
+        private int withAge;
+        private double ageSum;
+        private double? minimum;
+        private double? maximum;
+
+        public void CountSpawn() => spawned++;
+
+        public void CountDeath(double? age)
+        {
+            deaths++;
+            if (age is not { } value || !double.IsFinite(value) || value < 0) return;
+            withAge++;
+            ageSum += value;
+            minimum = minimum is null ? value : Math.Min(minimum.Value, value);
+            maximum = maximum is null ? value : Math.Max(maximum.Value, value);
+        }
+
+        public HistorianSpawnCohort Summarize(string species) => new(species, spawned, deaths, withAge,
+            minimum, withAge > 0 ? ageSum / withAge : null, maximum);
+    }
+
     private static string? ReadString(JsonElement payload, string name) =>
         payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() : null;
@@ -331,10 +388,11 @@ internal static class HistorianFacts
         }
         selected.Add(record);
 
-        static double Age(HistoryRecord item) => item.Payload.TryGetProperty("death", out var death) &&
-            death.ValueKind == JsonValueKind.Object && death.TryGetProperty("ageSeconds", out var age) && age.TryGetDouble(out var value)
-                ? value : 0;
     }
+
+    private static double? Age(HistoryRecord item) => item.Payload.TryGetProperty("death", out var death) &&
+        death.ValueKind == JsonValueKind.Object && death.TryGetProperty("ageSeconds", out var age) &&
+        age.ValueKind == JsonValueKind.Number && age.TryGetDouble(out var value) ? value : null;
 
     private static JsonElement CompactIndividual(JsonElement payload)
     {
@@ -519,14 +577,27 @@ internal static class HistorianFacts
             selected.Add(record);
             return;
         }
-        if (!IsMilestone(record.Type)) return;
-        var ordinary = selected.FindIndex(item => !IsMilestone(item.Type));
-        if (ordinary < 0) return;
-        selected.RemoveAt(ordinary);
+        var priority = EventPriority(record.Type);
+        var replacement = -1;
+        for (var index = 0; index < selected.Count; index++)
+        {
+            var existing = EventPriority(selected[index].Type);
+            if (existing >= priority) continue;
+            replacement = index;
+            priority = existing;
+            if (priority == 0) break;
+        }
+        if (replacement < 0) return;
+        selected.RemoveAt(replacement);
         selected.Add(record);
     }
 
-    private static bool IsMilestone(string type) => type is not ("RunStateChanged" or "PlaybackChanged");
+    private static int EventPriority(string type)
+    {
+        if (type is "RunStateChanged" or "PlaybackChanged") return 0;
+        if (type.StartsWith("First", StringComparison.Ordinal) || DefinitionTypes.Contains(type) || type == "SaveMigrated") return 2;
+        return 1;
+    }
 
     private sealed class MetricAccumulator(string metric, IReadOnlyDictionary<string, string> dimensions, bool counter)
     {
@@ -592,9 +663,15 @@ internal static class HistorianFacts
             initial, final, minimum, maximum, samples == 0 ? null : sum / samples,
             counter && counterReadings >= 2 ? delta : null, resets,
             observedFrom, observedTo, baselineSeconds,
-            metric.EndsWith("_seconds", StringComparison.Ordinal) && counter
-                ? "Accumulated simulated individual-seconds. Counter deltas measure elapsed exposure, weighted by living individuals, within each dimension."
-                : counter ? "Cumulative observed quantity. Use deltas over the stated observed interval."
-                : "Recorded instantaneous value. Average is an arithmetic sample mean.");
+            metric switch
+            {
+                "spawned.survival_seconds" => "Sum of ages at death of artificially spawned individuals who died during the observed counter interval. Includes individuals spawned before the interval.",
+                "spawned.average_age_seconds" => "Mean age of living artificially spawned individuals at each sample. Does not estimate lifespan.",
+                "endurance.reserve_seconds" => "Cumulative integral of normalized endurance reserve over simulated individual-seconds.",
+                _ when metric.EndsWith("_seconds", StringComparison.Ordinal) && counter
+                    => "Accumulated simulated individual-seconds. Counter deltas measure elapsed exposure, weighted by living individuals, within each dimension.",
+                _ when counter => "Cumulative observed quantity. Use deltas over the stated observed interval.",
+                _ => "Recorded instantaneous value. Average is an arithmetic sample mean."
+            });
     }
 }

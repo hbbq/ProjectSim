@@ -20,9 +20,15 @@ internal static class ReviewStatistics
         }
         b.AppendLine("### Livshändelser i journalen").AppendLine()
             .AppendLine("Registrerade händelser inom urvalet. Individjournalen kan ha börjat senare än populationsmätningarna.").AppendLine();
-        foreach (var group in (e.LifecycleCounts ?? []).GroupBy(x => x.Species))
-            b.AppendLine($"- {group.Key} · {string.Join(", ", group.Select(x => $"{x.Type} {x.Cause} {x.Count}"))}");
+        var lifecycle = (e.LifecycleCounts ?? []).ToDictionary(row => (row.Species, row.Type, row.Cause), row => row.Count);
+        var priorLifecycle = (previous?.LifecycleCounts ?? []).ToDictionary(row => (row.Species, row.Type, row.Cause), row => row.Count);
+        b.AppendLine("|Art|Händelse|Dödsorsak|Antal|Jämförelse|")
+            .AppendLine("|---|---|---|---|---|");
+        foreach (var key in lifecycle.Keys.Union(priorLifecycle.Keys).OrderBy(key => key.Species, StringComparer.Ordinal)
+            .ThenBy(key => key.Type, StringComparer.Ordinal).ThenBy(key => key.Cause, StringComparer.Ordinal))
+            b.AppendLine($"|{key.Species}|{key.Type}|{key.Cause}|{lifecycle.GetValueOrDefault(key)}|{D(previous is null ? null : priorLifecycle.GetValueOrDefault(key))}|");
         b.AppendLine();
+        WriteSpawnCohorts(b, e.SpawnCohorts ?? [], previous?.SpawnCohorts ?? []);
         WriteDeathCohorts(b, e.IndividualDeathAggregates ?? [], previous?.IndividualDeathAggregates ?? []);
         WriteIntentionDurations(b, e.Statistics, previous?.Statistics);
 
@@ -66,6 +72,26 @@ internal static class ReviewStatistics
         b.AppendLine();
 
         static string Key(HistorianMetricSummary m) => m.Metric + System.Text.Json.JsonSerializer.Serialize(m.Dimensions);
+    }
+
+    private static void WriteSpawnCohorts(StringBuilder b, HistorianSpawnCohort[] cohorts, HistorianSpawnCohort[] previous)
+    {
+        if (cohorts.Length == 0 && previous.Length == 0) return;
+        b.AppendLine("### Individer tillförda via spawner under respektive period").AppendLine()
+            .AppendLine("Endast matchade dödsfall före respektive slutgräns ingår i åldersvärdena. Individer utan registrerad död kan fortfarande leva vid slutgränsen. Jämförelsevärden står inom parentes.").AppendLine()
+            .AppendLine("|Art|Tillförda|Döda inom perioden|Döda med uppmätt ålder|Ålder vid död i s min/medel/max|")
+            .AppendLine("|---|---|---|---|---|");
+        var current = cohorts.ToDictionary(row => row.Species);
+        var prior = previous.ToDictionary(row => row.Species);
+        foreach (var species in current.Keys.Union(prior.Keys).Order(StringComparer.Ordinal))
+        {
+            var a = current.GetValueOrDefault(species);
+            var p = prior.GetValueOrDefault(species);
+            b.AppendLine($"|{species}|{D(a?.RecordedSpawns)} ({D(p?.RecordedSpawns)})|{D(a?.DeathsWithinPeriod)} ({D(p?.DeathsWithinPeriod)})|{D(a?.DeathsWithAge)} ({D(p?.DeathsWithAge)})|{Age(a)} ({Age(p)})|");
+        }
+        b.AppendLine();
+
+        static string Age(HistorianSpawnCohort? row) => $"{D(row?.MinimumAgeAtDeathSeconds)}/{D(row?.AverageAgeAtDeathSeconds)}/{D(row?.MaximumAgeAtDeathSeconds)}";
     }
 
     private static void WriteDeathCohorts(StringBuilder b, HistorianDeathAggregate[] cohorts, HistorianDeathAggregate[] previous)

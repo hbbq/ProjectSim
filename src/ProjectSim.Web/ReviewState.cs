@@ -64,13 +64,28 @@ internal static class ReviewState
                 var target = targetId.ValueKind == JsonValueKind.Number ? $" · mål #{FormatNumber(targetId)}" : "";
                 var name = Property(animal, "displayName").ValueKind == JsonValueKind.String
                     ? Name(animal, "displayName") : group.Key;
-                b.AppendLine($"  - {name} (#{Number(animal, "id")}) · {Intention(animal)}{target}{action}");
+                var reserve = Property(animal, "endurance").ValueKind == JsonValueKind.Number
+                    ? $" · uthållighet {Number(animal, "endurance", "0.#")}{(IsTrue(animal, "exhausted") ? " (utmattad)" : "")}" : "";
+                var refuge = Property(animal, "burrowId").ValueKind == JsonValueKind.Number
+                    ? $" · i gryt #{Number(animal, "burrowId")}" : "";
+                b.AppendLine($"  - {name} (#{Number(animal, "id")}) · {Intention(animal)}{target}{action}{reserve}{refuge}");
             }
         }
 
         var food = Items(snapshot, "food").Select(item => $"{Resource(Name(item, "foodType"))} {Number(item, "available")}");
         b.AppendLine($"- Tillgänglig föda · {string.Join(", ", food)}");
         b.AppendLine($"- Aktuella enheter · födokällor {Count(snapshot, "sources")}, vattenkällor {Count(snapshot, "waterSources")}, behållare {Count(snapshot, "containers")}, spawners {Count(snapshot, "spawners")}");
+        var burrows = Items(snapshot, "burrows").ToArray();
+        if (burrows.Length > 0)
+        {
+            b.AppendLine($"- Gryt · {burrows.Length} gryt, {burrows.Sum(burrow => Count(burrow, "occupantIds"))} individer i skydd");
+            if (detailed)
+                foreach (var burrow in burrows)
+                    b.AppendLine($"  - Gryt #{Number(burrow, "id")} · {Count(burrow, "occupantIds")}/{Number(burrow, "capacity")} platser används · individer {Value(Property(burrow, "occupantIds"))}");
+        }
+        var wells = Items(snapshot, "waterSources").Where(source => Property(source, "settlementId").ValueKind == JsonValueKind.Number).ToArray();
+        if (wells.Length > 0)
+            b.AppendLine($"- Brunnar · {string.Join(", ", wells.Select(well => $"#{Number(well, "id")} (bosättning #{Number(well, "settlementId")})"))}");
         foreach (var settlement in Items(snapshot, "settlements"))
             b.AppendLine($"- {Name(settlement, "name")} (#{Number(settlement, "id")}) · {Count(settlement, "inhabitantIds")} invånare, {Count(settlement, "inhabitantsAtHomeIds")} hemma");
         if (IsTrue(snapshot, "populationLimitReached"))
@@ -118,7 +133,12 @@ internal static class ReviewState
         b.AppendLine($"- Byggande · {projects.Length} pågående projekt, {shelters} skydd");
         foreach (var project in projects)
         {
-            var building = Name(project, "result") == "FarmPlot" ? "Odlingslott" : "Skydd";
+            var building = Name(project, "result") switch
+            {
+                "FarmPlot" => "Odlingslott",
+                "Well" => "Brunn",
+                _ => "Skydd"
+            };
             b.AppendLine($"  - {building} #{Number(project, "id")} · bosättning #{Number(project, "settlementId")} · arbete {Number(project, "completedWorkSeconds", "0.#")}/{Number(project, "requiredWorkSeconds")} sim-s");
         }
 
@@ -185,7 +205,9 @@ internal static class ReviewState
         Entries(b, config, "spawners", true, spawner => $"Spawner för {Name(spawner, "species")}",
             ("enabled", "aktiv"), ("minimumPopulation", "minimipopulation"), ("decisionIntervalSeconds", "beslutsintervall (sim-s)"),
             ("cooldownSeconds", "minsta tid mellan tillskott (sim-s)"), ("spawnRadius", "radie (m)"),
-            ("homeSettlementIndex", "bosättningsindex (från 0)"));
+            ("homeSettlementIndex", "bosättningsindex (från 0)"), ("predatorClearance", "minsta rovdjursavstånd (m)"));
+        Entries(b, config, "burrows", detailed, _ => "gryt för Species B",
+            ("capacity", "platser"), ("detectionRange", "upptäckt (m)"), ("interactionRange", "inträde (m)"));
 
         var carcass = Property(config, "carcass");
         if (carcass.ValueKind == JsonValueKind.Object)
@@ -203,14 +225,15 @@ internal static class ReviewState
             b.AppendLine($"- Recept · {inputs} ger {recipe.OutputQuantity} {Resource(recipe.Output.ToString())} efter {Format(recipe.WorkSeconds)} sim-s arbete{(recipe.RequiresShelter ? " i skydd" : "")}.");
             // These fixed shelter rules are defined in EcosystemSimulation.TryStartConstruction and Shelter.
             b.AppendLine("- Skydd · 12 trä och 4 sten, 600 sim-s arbete, 2 platser. Vila i skydd halverar ämnesomsättningen. Ett nytt projekt kan startas i bosättningen om planerad kapacitet understiger antalet invånare.");
-            b.AppendLine("- Dagsarbete · odling prövas före skyddsbygge bland valfria resursuppgifter. Skyddsbygge levererar material före byggarbete.");
+            Line(b, "Brunn", Property(config, "wells"), ("stone", "sten"), ("wood", "trä"),
+                ("workSeconds", "arbete (sim-s)"), ("interactionRange", "räckvidd (m)"), ("preferredWaterDistance", "önskat vattenavstånd (m)"));
         }
 
         var agriculture = Property(config, "agriculture");
         if (agriculture.ValueKind == JsonValueKind.Object)
         {
             b.AppendLine().AppendLine("### Jordbruk").AppendLine();
-            Line(b, "Odlingslotter", agriculture, ("humansPerPlot", "invånare/lott"), ("preference", "odlingspreferens"),
+            Line(b, "Odlingslotter", agriculture, ("humansPerPlot", "invånare/lott"), ("minimumPlots", "lägsta måltal"), ("preference", "odlingspreferens"),
                 ("establishmentSeconds", "anläggning (sim-s, utan materialkrav)"), ("seedReserveMultiplier", "mål för fröreserv (multipel av såddbehovet)"));
             Line(b, "Gröda", Property(agriculture, "crop"), ("foodResource", "föda"), ("seedResource", "utsäde"),
                 ("requiredSeeds", "frön för sådd"), ("sowingSeconds", "sådd (sim-s)"), ("growthDurationSeconds", "till mognad (sim-s)"),
@@ -219,6 +242,50 @@ internal static class ReviewState
 
         b.AppendLine();
     }
+
+    internal static void RecoverySettings(StringBuilder b, JsonElement settings, double seconds, double from)
+    {
+        b.AppendLine("### Konfiguration för ekologisk återhämtning").AppendLine()
+            .AppendLine($"Registrerad vid {Format(seconds)} simulerade s · {(seconds <= from ? "gällde vid urvalets början" : "infördes under urvalet")}.").AppendLine();
+        if (Property(settings, "previous") is { ValueKind: JsonValueKind.Object } prior)
+        {
+            b.AppendLine("**Omedelbart före uppgraderingen**").AppendLine();
+            WriteRecoverySettings(b, prior);
+            b.AppendLine().AppendLine("**Från och med uppgraderingen**").AppendLine();
+        }
+        WriteRecoverySettings(b, settings);
+        b.AppendLine();
+
+        static void WriteRecoverySettings(StringBuilder b, JsonElement values)
+        {
+            foreach (var species in Items(values, "species"))
+            {
+                var prey = Property(Property(species, "predator"), "preySpecies");
+                var preyText = prey.ValueKind == JsonValueKind.Array ? $" · jagar {Value(prey)}" : "";
+                var flee = Property(Property(Property(species, "movementModes"), "flee"), "speedMultiplier");
+                var speed = Property(species, "movementSpeed");
+                var fleeText = flee.ValueKind == JsonValueKind.Number && speed.ValueKind == JsonValueKind.Number
+                    ? $" · nominell flyktfart {Format(speed.GetDouble() * flee.GetDouble())} m/s" : "";
+                b.AppendLine($"- {Name(species, "name")} · äter {Value(Property(species, "compatibleFoodTypes"))}{preyText}{fleeText}");
+                WriteEndurance(b, species);
+            }
+            Entries(b, values, "spawners", false, spawner => $"Spawner för {Name(spawner, "species")}",
+                ("cooldownSeconds", "minsta tid mellan tillskott (sim-s)"), ("minimumPopulation", "minimipopulation"),
+                ("predatorClearance", "minsta rovdjursavstånd (m)"));
+            Line(b, "Odlingsmål", Property(values, "agriculture"), ("humansPerPlot", "invånare/lott"), ("minimumPlots", "lägsta måltal"));
+            Line(b, "Gröda", Property(Property(values, "agriculture"), "crop"),
+                ("growthDurationSeconds", "till mognad (sim-s)"), ("foodYield", "föda/skörd"), ("seedYield", "frön/skörd"));
+            Entries(b, values, "burrows", false, _ => $"gryt för {Name(values, "burrowSpecies")}",
+                ("capacity", "platser"), ("detectionRange", "upptäckt (m)"), ("interactionRange", "inträde (m)"));
+            Line(b, "Brunn", Property(values, "well"), ("stone", "sten"), ("wood", "trä"),
+                ("workSeconds", "arbete (sim-s)"), ("interactionRange", "räckvidd (m)"), ("preferredWaterDistance", "önskat vattenavstånd (m)"));
+        }
+    }
+
+    private static void WriteEndurance(StringBuilder b, JsonElement species) =>
+        Line(b, "Uthållighet", Property(species, "endurance"), ("maximum", "maxreserv"),
+            ("sprintCostPerSecond", "sprintkostnad/s"), ("restRecoveryPerSecond", "återhämtning/s i vila"),
+            ("resumeSprintFraction", "reservandel för ny sprint efter utmattning"));
 
     private static void Species(StringBuilder b, JsonElement species)
     {
@@ -237,6 +304,8 @@ internal static class ReviewState
             ("reproductionEnergyCost", "energikostnad"), ("offspringInitialSatiety", "avkommans mättnad"));
         Line(b, "Perception (m)", Property(species, "perception"), ("plantFood", "växtföda"), ("sameSpecies", "artfränder"),
             ("predators", "rovdjur"), ("prey", "byte"), ("carcasses", "kadaver"));
+
+        WriteEndurance(b, species);
 
         var movement = Property(species, "movementModes");
         if (movement.ValueKind == JsonValueKind.Object)

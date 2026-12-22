@@ -663,6 +663,30 @@ async function testBuilderPreset(browser) {
   console.log('PASS real First Builders Lab preset, material sources/storage, names and Aquarium API');
 }
 
+async function testEcologicalRecoveryPreset() {
+  const presets = await (await api.get('/api/presets')).json();
+  const preset = presets.find(item => item.name === 'Ecological Recovery');
+  assert.ok(preset);
+  await post('reset', preset.config);
+  const initial = await state();
+  const aquarium = await (await api.get('/api/aquarium')).json();
+  assert.equal(initial.config.decisionPolicy, 'Asynchronous');
+  assert.equal(initial.burrows.length, 8);
+  assert.ok(initial.burrows.every(burrow => burrow.capacity === 3 && burrow.occupantIds.length === 0));
+  assert.deepEqual(aquarium.burrows.map(burrow => burrow.id), initial.burrows.map(burrow => burrow.id));
+  for (const animal of aquarium.animals) {
+    assert.equal(animal.endurance, animal.maxEndurance);
+    assert.equal(animal.exhausted, false);
+  }
+  assert.equal(initial.agriculture.settings.crop.foodYield, 48);
+  assert.equal(initial.agriculture.settings.minimumPlots, 2);
+  assert.deepEqual(initial.spawners.map(spawner => spawner.cooldownSeconds), [21600, 21600, 86400, 3600]);
+  await post('control', { command: 'start' });
+  await until(async () => (await state()).tick > initial.tick + 5, 'Ecological Recovery asynchronous playback');
+  await post('control', { command: 'pause' });
+  console.log('PASS real Ecological Recovery Lab preset and Aquarium API');
+}
+
 async function testBuilderPresentation(browser, initial) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1100 } });
   page.on('pageerror', error => errors.push(error.message));
@@ -749,16 +773,34 @@ async function testAgriculturePresentation(browser, initial) {
     id: 930001 + index, position: { x: 9 + index * 6, y: 20 }, settlementId: 930010,
     cropType: 'RootVegetable', state, sownAt: state === 'Prepared' ? null : 0,
     elapsedGrowthSeconds: growthProgress * 172800, growthProgress,
-    secondsUntilMaturity: (1 - growthProgress) * 172800, remainingFood: state === 'ReadyToHarvest' ? 12 : 0,
+    secondsUntilMaturity: (1 - growthProgress) * 172800, foodYield: 48, remainingFood: state === 'ReadyToHarvest' ? 31 : 0,
     remainingSeeds: state === 'ReadyToHarvest' ? 4 : 0, interactionRange: 1.5, sowingReserved: false, size: 2
   })) };
   const seedSource = { id: 930006, resource: 'RootVegetableSeed', position: { x: 20, y: 10 },
     available: 4, capacity: 4, gatherDurationSeconds: 20, replenishmentSeconds: 7200,
     nextReplenishmentAt: 7200, interactionRange: 1.5 };
-  const snapshot = { ...initial, isRunning: false, agriculture, animals: [], containers: [], sources: [],
-    waterSources: [], spawners: [], settlements: [],
-    builders: { sources: [seedSource], projects: [], shelters: [], settlements: [], materialStorages: [] },
-    worldTime: { ...initial.worldTime, darkness: 0 }, config: { ...initial.config, width: 48, height: 40 } };
+  const burrow = { id: 930008, position: { x: 18, y: 29 }, capacity: 3, detectionRange: 12, interactionRange: 1,
+    occupantIds: [930012], totals: { attempts: 2, entries: 1, exits: 0, occupiedSeconds: 30 } };
+  const species = initial.config.species.find(item => item.name === 'Species B') ??
+    { ...initial.config.species[0], name: 'Species B' };
+  const existing = initial.animals.find(item => item.species === species.name);
+  const animal = { ...existing, species: species.name, isAlive: true, satiety: 80, maxSatiety: 100,
+    remainingPlan: [], compatibleFoodTypes: species.compatibleFoodTypes };
+  const animals = [
+    { ...animal, id: 930012, x: 18, y: 29, burrowId: burrow.id, endurance: 20, maxEndurance: 100, exhausted: false },
+    { ...animal, id: 930013, x: 35, y: 26, endurance: 0, maxEndurance: 100, exhausted: true,
+      currentActivity: { name: 'MoveTo', movementMode: 'Flee', effectiveMovementSpeed: .62 } }
+  ];
+  const well = { id: 930009, x: 7, y: 5, settlementId: 930010, interactionRange: 1.5 };
+  const wellProject = { id: 930011, position: { x: 15, y: 5 }, result: 'Well', settlementId: 930010,
+    requiredMaterials: { Stone: 16, Wood: 8 }, deliveredMaterials: { Stone: 4, Wood: 2 },
+    requiredWorkSeconds: 900, completedWorkSeconds: 0 };
+  const snapshot = { ...initial, isRunning: false, agriculture, agricultureTotals: { foodProduced: 48, foodHarvested: 17 },
+    animals, burrows: [burrow], containers: [], sources: [], food: [{ foodType: 'RootVegetable', available: 31 }],
+    waterSources: [well], spawners: [], settlements: [],
+    builders: { sources: [seedSource], projects: [wellProject], shelters: [], settlements: [], materialStorages: [] },
+    worldTime: { ...initial.worldTime, darkness: 0 },
+    config: { ...initial.config, width: 48, height: 40, species: [species] } };
   await page.route('**/api/state', route => route.fulfill({ json: snapshot }));
   await page.goto(origin);
   const select = page.locator('#entitySelect');
@@ -766,7 +808,9 @@ async function testAgriculturePresentation(browser, initial) {
   await select.locator('option[value="plot:930005"]').waitFor({ state: 'attached' });
   await select.selectOption('plot:930005');
   assert.match(await inspector.innerText(), /Ready to harvest/);
-  assert.match(await inspector.innerText(), /Remaining harvestable food\s+12/);
+  assert.match(await inspector.innerText(), /Crop yield when fully grown\s+48/);
+  assert.match(await inspector.innerText(), /Remaining harvestable food\s+31/);
+  assert.match(await page.locator('#cropProductionValue').innerText(), /48 root vegetables produced.*17 harvested/);
   assert.match(await inspector.innerText(), /Remaining harvestable seeds\s+4/);
   assert.match(await inspector.innerText(), /Time until maturity\s+0.0 sim s/);
   await select.selectOption('plot:930003');
@@ -776,6 +820,18 @@ async function testAgriculturePresentation(browser, initial) {
   await select.selectOption('material:930006');
   assert.match(await inspector.innerText(), /Wild root vegetable plant/);
   assert.match(await inspector.innerText(), /Gather duration\s+20.0 sim s/);
+  await select.selectOption('burrow:930008');
+  assert.match(await inspector.innerText(), /Occupancy \/ capacity\s+1 \/ 3/);
+  assert.match(await inspector.innerText(), /Occupants\s+930012/);
+  await select.selectOption('water:930009');
+  assert.match(await inspector.innerText(), /Well 930009.*Unlimited/s);
+  await select.selectOption('project:930011');
+  assert.match(await inspector.innerText(), /Well construction.*900.0 sim s/s);
+  await select.selectOption('animal:930012');
+  assert.match(await inspector.innerText(), /Inside burrow 930008/);
+  await select.selectOption('animal:930013');
+  assert.match(await inspector.innerText(), /Endurance\s+0.0 \/ 100.0/);
+  assert.match(await inspector.innerText(), /Exhausted.*limited to ordinary speed/);
   const rendered = await page.evaluate(async snapshot => {
     const { WorldMap } = await import('/world-map.js');
     const canvas = document.createElement('canvas');
@@ -798,11 +854,22 @@ async function testAgriculturePresentation(browser, initial) {
     assert.equal((await api.get(`/sprites/${sprite}.svg`)).status(), 200);
   }
   assert.equal(rendered.labels.some(label => String(label).includes('%')), false);
+  assert.ok(rendered.labels.includes('31'));
+  assert.ok(rendered.labels.includes('1/3'));
+  assert.ok(rendered.sprites.includes('burrow'));
+  assert.equal(rendered.sprites.filter(sprite => sprite === 'well').length, 2);
+  for (const sprite of ['burrow', 'well']) {
+    assert.equal(await page.evaluate(async key => (await fetch(`/sprites/${key}.png`)).ok, sprite), true);
+  }
   await select.selectOption('plot:930005');
   await mkdir('artifacts', { recursive: true });
   await page.screenshot({ path: 'artifacts/viewer-agriculture.png', fullPage: true });
+  await page.route('**/api/aquarium', route => route.fulfill({ json: { ...snapshot, name: 'Ecological Recovery' } }));
+  await page.goto(origin + '/aquarium/');
+  await until(async () => !(await page.locator('#ecologySummary').isHidden()), 'Aquarium ecology summary');
+  assert.match(await page.locator('#ecologySummary').innerText(), /1 in burrows.*1 exhausted.*1 well.*17 root vegetables harvested/);
   await page.close();
-  console.log('PASS agriculture stages, wild seed source, plot inspection and compact Aquarium crop presentation');
+  console.log('PASS burrow occupancy, exhaustion, wells, crop yield and Aquarium ecology presentation');
 }
 
 async function testAquarium(browser, initial) {
@@ -920,6 +987,7 @@ try {
   else {
     await testLab(page);
     await testBuilderPreset(browser);
+    await testEcologicalRecoveryPreset();
   }
   assert.deepEqual(errors, []);
 } finally {

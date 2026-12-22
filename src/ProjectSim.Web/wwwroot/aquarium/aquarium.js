@@ -70,6 +70,21 @@ function render(snapshot) {
     count: food.available,
     image: `/sprites/${food.foodType === 'RootVegetable' ? 'farm-mature' : food.foodType === 'Meat' ? 'carcass' : food.foodType === 'Berry' ? 'berry' : 'apple'}.svg`
   })), foods);
+  const ecology = [];
+  if (snapshot.burrows?.length) {
+    const hidden = snapshot.burrows.reduce((total, burrow) => total + (burrow.occupantIds?.length ?? 0), 0);
+    ecology.push(`${hidden} in burrows`);
+  }
+  const exhausted = snapshot.animals.filter(animal => animal.exhausted).length;
+  if (exhausted > 0) ecology.push(`${exhausted} exhausted`);
+  const wells = snapshot.waterSources?.filter(source => source.settlementId != null).length ?? 0;
+  if (wells > 0) ecology.push(`${wells} ${wells === 1 ? 'well' : 'wells'}`);
+  if (snapshot.agriculture && snapshot.agricultureTotals) {
+    ecology.push(`${snapshot.agriculture.plots.length} plots · ${snapshot.agricultureTotals.foodHarvested} root vegetables harvested since records began`);
+  }
+  const summary = element('ecologySummary');
+  setText(summary, ecology.join(' · '));
+  summary.hidden = ecology.length === 0;
   map.update(snapshot);
   hasSnapshot = true;
   element('connectionMessage').hidden = true;

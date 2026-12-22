@@ -36,6 +36,7 @@ internal sealed partial class ExperimentHost
                     observation.Sources, observation.WaterSources, observation.Animals, observation.Containers,
                     world.ResourceTotals, world.WorldTime, settlements = world.ObserveSettlements(),
                     observation.Builders, observation.Agriculture, spawners = world.ObserveSpawners(),
+                    burrows = world.ObserveBurrows(),
                     statistics.Species, statistics.Food, statistics.Births, spawned = world.TotalSpawned,
                     statistics.StarvationDeaths, statistics.OldAgeDeaths, statistics.PredationDeaths,
                     statistics.DehydrationDeaths, statistics.CompletedDrinks, statistics.CarcassCount,
@@ -81,6 +82,23 @@ internal static partial class MarkdownExport
         return (start, end);
     }
 
+    internal static (double From, double To, double PlannedTo, double CompareFrom)? RecoveryInterval(
+        TimelineHistory history, ExportQuery query, double now, double day)
+    {
+        if (query.From is not null || query.To is not null || query.CompareFrom is not null || query.CompareTo is not null)
+            throw new ArgumentException("Uppgraderingen anger observationsperiodens gr?nser.");
+        var upgrade = history.LatestAtOrBefore("event", now, "EcologicalRecoveryConfigured");
+        if (upgrade is null)
+            throw new ArgumentException("Ingen uppgradering för ekologisk återhämtning finns i tidslinjen.");
+        var start = upgrade.SimulatedSeconds;
+        var duration = 14 * day;
+        var plannedTo = upgrade.Payload.TryGetProperty("reviewSampleAt", out var deadline) && deadline.TryGetDouble(out var boundary)
+            ? boundary : start + duration;
+        if (start < duration)
+            throw new ArgumentException("Det finns färre än 14 simulerade dygn före uppgraderingen.");
+        return (start, Math.Min(plannedTo, now), plannedTo, start - duration);
+    }
+
     public static IResult Download(string kind, [AsParameters] ExportQuery query, ExperimentHost host,
         HistorianWorker historian, HttpResponse response, CancellationToken token)
     {
@@ -97,8 +115,15 @@ internal static partial class MarkdownExport
             var changes = sections.Contains("changes");
             var c = host.CaptureExport(review && (people || sections.Contains("state") || sections.Contains("config")), people);
             var w = c.World;
-            var (from, to) = Interval(query, review, c.Now, w.DaySeconds);
-            var comparison = review ? ComparisonInterval(query, from, to) : null;
+            var recovery = review && query.Range == "recovery"
+                ? RecoveryInterval(c.History, query, c.Now, w.DaySeconds) : null;
+            if (recovery is { } pending && pending.To <= pending.From)
+                throw new ArgumentException($"Observationsperioden börjar vid {pending.From:R} simulerade sekunder. Inga sekunder har ännu förflutit.");
+            var (from, to) = recovery is { } observation
+                ? (observation.From, observation.To) : Interval(query, review, c.Now, w.DaySeconds);
+            var comparison = recovery is { } window
+                ? ((double From, double To)?)(window.CompareFrom, window.From)
+                : review ? ComparisonInterval(query, from, to) : null;
             var detailed = !review || query.Detailed == true;
             double Day(double time) => 1 + Math.Floor(time / w.DaySeconds);
             var b = new StringBuilder();
@@ -109,6 +134,14 @@ internal static partial class MarkdownExport
                 .AppendLine($"Urval [{from:R}, {to:R}) s från världens start. Händelser på slutgränsen ingår inte.  ")
                 .AppendLine("Nuläge, aktuell konfiguration och levande individers profiler hämtas vid exporten. Historikens avsnitt följer urvalet.  ")
                 .AppendLine($"Detaljnivå {(detailed ? "Detaljerad" : "Standard")}").AppendLine();
+            if (recovery is { } observationWindow)
+            {
+                b.AppendLine($"Observationsperiod efter uppgraderingen [{from:R}, {observationWindow.PlannedTo:R}) s.")
+                    .AppendLine($"Föregående 14 dygn [{observationWindow.CompareFrom:R}, {from:R}) s.");
+                if (to < observationWindow.PlannedTo)
+                    b.AppendLine($"Pågående observation · {((to - from) / w.DaySeconds):0.##} av 14 simulerade dygn har förflutit. Jämförelseperioden omfattar samtliga 14 dygn.");
+                b.AppendLine();
+            }
             var reports = new StringBuilder();
             if (!review || sections.Contains("reports"))
                 ReviewReports.Write(reports, historian, from, to, review, detailed, review ? null : query.Level,

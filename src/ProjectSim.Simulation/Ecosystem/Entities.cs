@@ -81,7 +81,7 @@ public sealed class FoodSource : Entity, ISpatial
         if (returnFood) Food++;
     }
 }
-public sealed class Animal : Entity, ISpatial, INourishable
+public sealed partial class Animal : Entity, ISpatial, INourishable
 {
     public Animal(int id,Position position,SpeciesDefinition species,double variation,DeterministicRandom random,double? initialSatiety=null,double? initialHydration=null) : base(id)
     {
@@ -91,6 +91,7 @@ public sealed class Animal : Entity, ISpatial, INourishable
         double Sample(double value) => variation==0?value:value*(1+(random.NextDouble()*2-1)*variation);
         Speed=Sample(species.MovementSpeed); BasalEnergyPerSecond=Sample(species.BasalEnergyPerSecond);
         MaximumLifespanSeconds=Sample(species.MaximumLifespanSeconds);
+        Endurance = species.Endurance.Maximum;
         Satiety=initialSatiety??species.InitialSatiety;
         Hydration=initialHydration??species.Hydration.InitialHydration;
         NextReproductionAgeSeconds=species.MinimumReproductiveAgeSeconds;
@@ -112,6 +113,8 @@ public sealed class Animal : Entity, ISpatial, INourishable
         MaximumLifespanSeconds = state.MaximumLifespanSeconds;
         Satiety = state.Satiety;
         Hydration = state.Hydration;
+        Endurance = state.Endurance ?? species.Endurance.Maximum;
+        Exhausted = state.Exhausted;
         AgeSeconds = state.AgeSeconds;
         NextReproductionAgeSeconds = state.NextReproductionAgeSeconds;
     }
@@ -129,6 +132,10 @@ public sealed class Animal : Entity, ISpatial, INourishable
         ? new Inventory(human.InventoryCapacity, species.CompatibleFoodTypes.Contains(FoodType.RootVegetable)
             ? [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe, FoodType.RootVegetable, FoodType.RootVegetableSeed]
             : [FoodType.Apple, FoodType.Berry, FoodType.Wood, FoodType.Stone, FoodType.StoneAxe]) : null;
+    public int? BurrowId { get; internal set; }
+    internal double? BurrowEntryAt { get; set; }
+    internal double BurrowReentryAt { get; set; }
+    internal int[] KnownBurrowIds { get; set; } = [];
     public AnimalOrigin Origin { get; internal set; }
     public Position Position { get; private set; }
     public double Speed { get; }
@@ -166,17 +173,6 @@ public sealed class Animal : Entity, ISpatial, INourishable
         Hydration=Math.Max(0,Hydration-water);
         if(Hydration<=0) DeathCause=Ecosystem.DeathCause.Dehydration;
     }
-    internal double MoveTowards(Position destination,double seconds,WorldBounds bounds,MovementMode mode)
-    {
-        if(!IsAlive) return 0;
-        var parameters=Species.MovementModes.For(mode);
-        var next=bounds.Clamp(Position.MoveTowards(destination,Speed*parameters.SpeedMultiplier*seconds));
-        var distance=Position.DistanceTo(next);
-        Position=next;
-        Consume(distance*Species.MovementEnergyPerMeter*parameters.EnergyCostPerMeterMultiplier);
-        ConsumeWater(distance*Species.Hydration.WaterPerMeter*parameters.WaterCostPerMeterMultiplier);
-        return distance;
-    }
     internal void SetPosition(Position position) => Position = position;
     internal void KillByPredation() => DeathCause = Ecosystem.DeathCause.Predation;
     internal void PayReproduction()
@@ -202,11 +198,20 @@ public sealed record AnimalState(int Id,string Species,double X,double Y,double 
     InventoryState? Inventory=null, HumanConfig? Human=null, int? DesignatedStorageId=null, Position? DesignatedStoragePosition=null,
     int? HomeSettlementId=null, HomeSettlementObservation? HomeSettlement=null, double? DistanceFromHome=null,
     double? SecondsAwayFromHome=null, bool IsAtHome=false, string? DisplayName=null, int? ShelterId=null,
+    double Endurance=100, double MaxEndurance=100, bool Exhausted=false,
     IReadOnlyList<SpatialMemoryRecord>? SpatialMemory=null, int? MemoryDestinationId=null)
-{ public Position Position => new(X,Y); }
+{
+    public Position Position => new(X,Y);
+    public int? BurrowId { get; init; }
+    public double? BurrowEntryAt { get; init; }
+    public double BurrowReentryAt { get; init; }
+}
 public sealed record WorldObservation(IReadOnlyList<FoodSourceState> Sources,IReadOnlyList<AnimalState> Animals,double WaitDurationSeconds,
     IReadOnlyDictionary<string,AnimalBehaviorConfig> BehaviorBySpecies,WorldBounds Bounds,int Seed,IReadOnlyList<WaterSourceState> WaterSources,PredatorConfig? Predator=null,
-    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null, BuilderObservation? Builders=null, AgricultureObservation? Agriculture=null);
+    IReadOnlyList<InventoryContainerState>? Containers=null, WorldTime? WorldTime=null, BuilderObservation? Builders=null, AgricultureObservation? Agriculture=null)
+{
+    public IReadOnlyList<BurrowState>? Burrows { get; init; }
+}
 [JsonConverter(typeof(JsonStringEnumConverter<DetectionKind>))]
 public enum DetectionKind { PlantFood, SameSpecies, Predator, Prey, Carcass, WaterSource }
 public sealed record DetectedEntity(int Id, DetectionKind Kind);

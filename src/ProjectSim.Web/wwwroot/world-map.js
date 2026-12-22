@@ -22,6 +22,11 @@ export function sourceSprite(kind) {
   return kind === 'Carcass' ? 'carcass' : kind === 'BerryBush' ? 'berry' : 'apple';
 }
 
+export function spriteUrl(key) {
+  const extension = ['burrow', 'well'].includes(key) ? 'png' : 'svg';
+  return `/sprites/${key}.${extension}`;
+}
+
 export function farmPlotSprite(plot) {
   if (plot.state === 'ReadyToHarvest') return 'farm-mature';
   if (plot.state !== 'Growing') return 'farm-prepared';
@@ -43,6 +48,7 @@ function fruit(ctx, type, x, y, radius) {
 }
 
 function thought(animal, sourceTypes) {
+  if (animal.exhausted && animal.currentActivity?.status === 'Running' && animal.currentActivity.movementMode) return 'Exhausted';
   if (animal.behavior === 'Flee') return 'Flee';
   if (animal.activity === 'SowCrop') return 'Sow';
   if (animal.activity === 'HarvestCrop') return 'Harvest';
@@ -73,7 +79,13 @@ function drawThought(ctx, kind, x, y) {
   ctx.strokeStyle = '#6f755982';
   ctx.lineWidth = 1;
   ctx.stroke();
-  if (kind === 'Rest') {
+  if (kind === 'Exhausted') {
+    ctx.fillStyle = '#a84a30';
+    ctx.fillRect(x - 4.5, y - 2.5, 9, 5);
+    ctx.fillRect(x + 4.5, y - 1, 1.5, 2);
+    ctx.fillStyle = '#fff5db';
+    ctx.fillRect(x - 2.5, y - 1, 5, 2);
+  } else if (kind === 'Rest') {
     ctx.fillStyle = '#52697d';
     ctx.font = 'bold 9px system-ui, sans-serif';
     ctx.textAlign = 'center';
@@ -214,13 +226,13 @@ export class WorldMap {
     this.showThoughts = true;
     this.tracks = new Map();
     this.images = {};
-    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground', 'wood', 'stone', 'materials', 'construction', 'shelter', 'wild-seeds', 'farm-prepared', 'farm-sown', 'farm-growing', 'farm-leafy', 'farm-mature']) {
+    for (const key of ['a', 'b', 'c', 'human', 'storage', 'dropped', 'carcass', 'apple', 'berry', 'water', 'spawner', 'ground', 'wood', 'stone', 'materials', 'construction', 'shelter', 'burrow', 'well', 'wild-seeds', 'farm-prepared', 'farm-sown', 'farm-growing', 'farm-leafy', 'farm-mature']) {
       const img = new Image();
       img.onload = () => {
         if (key === 'ground') this.ground = this.ctx.createPattern(img, 'repeat');
         this.invalidate();
       };
-      img.src = `/sprites/${key}.svg`;
+      img.src = spriteUrl(key);
       this.images[key] = img;
     }
     new ResizeObserver(() => this.resize()).observe(canvas);
@@ -324,6 +336,14 @@ export class WorldMap {
     const track = animal && entity.isAlive !== false ? this.tracks.get(entity.id) : null;
     const pos = track ? this.position(track, now) : entity.position ?? entity;
     const point = { x: this.ox + pos.x * this.scale, y: this.oy + pos.y * this.scale };
+    if (animal && entity.burrowId != null) {
+      const burrow = this.state.burrows?.find(item => item.id === entity.burrowId);
+      if (burrow) {
+        const entrance = this.point(burrow);
+        const index = Math.max(0, burrow.occupantIds?.indexOf(entity.id) ?? 0);
+        return { x: entrance.x + (index % 3 - 1) * 12, y: entrance.y + 13 + Math.floor(index / 3) * 10 };
+      }
+    }
     if (animal && entity.shelterId != null) {
       const shelter = this.state.builders?.shelters?.find(item => item.id === entity.shelterId);
       const index = Math.max(0, shelter?.occupantIds?.indexOf(entity.id) ?? 0);
@@ -399,7 +419,8 @@ export class WorldMap {
 
     for (const source of state.waterSources ?? []) {
       const pos = this.point(source);
-      this.sprite('water', pos.x, pos.y, plantSize * 1.05);
+      const well = source.settlementId != null;
+      this.sprite(well ? 'well' : 'water', pos.x, pos.y, plantSize * (well ? 1.2 : 1.05));
     }
     for (const spawner of state.spawners ?? []) {
       const pos = this.point(spawner);
@@ -435,7 +456,10 @@ export class WorldMap {
     for (const project of state.builders?.projects ?? []) {
       const pos = this.point(project);
       const size = plantSize * 1.2;
-      this.sprite(project.result === 'FarmPlot' ? 'farm-prepared' : 'construction', pos.x, pos.y, size);
+      const sprite = project.result === 'Well' ? 'well' : project.result === 'FarmPlot' ? 'farm-prepared' : 'construction';
+      ctx.globalAlpha = project.result === 'Well' ? .55 : 1;
+      this.sprite(sprite, pos.x, pos.y, size);
+      ctx.globalAlpha = 1;
       const required = Object.values(project.requiredMaterials).reduce((total, count) => total + count, 0);
       const delivered = Object.values(project.deliveredMaterials).reduce((total, count) => total + count, 0);
       const materialProgress = required ? delivered / required : 1;
@@ -450,6 +474,16 @@ export class WorldMap {
       const pos = this.point(plot);
       const size = clamp((plot.size ?? 2) * scale * 1.5, 25, this.aquarium ? 65 : 48);
       this.sprite(farmPlotSprite(plot), pos.x, pos.y, size);
+      if (plot.state === 'ReadyToHarvest' && plot.remainingFood > 0) {
+        sourceLabels.push({ x: pos.x + size * .29, y: pos.y + size * .28,
+          halfWidth: 10, label: String(plot.remainingFood) });
+      }
+    }
+    for (const burrow of state.burrows ?? []) {
+      const pos = this.point(burrow);
+      this.sprite('burrow', pos.x, pos.y, plantSize * 1.15);
+      sourceLabels.push({ x: pos.x + plantSize * .38, y: pos.y - plantSize * .2,
+        halfWidth: 13, label: `${burrow.occupantIds?.length ?? 0}/${burrow.capacity}` });
     }
     for (const shelter of state.builders?.shelters ?? []) {
       const pos = this.point(shelter);
@@ -470,6 +504,7 @@ export class WorldMap {
     for (const animal of state.animals) {
       if (animal.isAlive === false) continue;
       const pos = this.point(animal, true, now);
+      const hidden = animal.burrowId != null;
       const rest = animal.behavior === 'Rest' || animal.activity === 'RestInShelter';
       if (animal.shelterId != null) {
         ctx.strokeStyle = '#5c9191';
@@ -481,11 +516,21 @@ export class WorldMap {
       ctx.save();
       ctx.translate(pos.x, pos.y);
       ctx.rotate(this.tracks.get(animal.id)?.angle ?? 0);
-      if (rest) ctx.scale(.96, .77);
-      ctx.globalAlpha = rest ? .83 : 1;
-      this.sprite(this.species.get(animal.species), 0, 0, animalSize);
+      if (rest && !hidden) ctx.scale(.96, .77);
+      ctx.globalAlpha = hidden ? .68 : rest ? .83 : 1;
+      this.sprite(this.species.get(animal.species), 0, 0, hidden ? animalSize * .55 : animalSize);
       ctx.restore();
-      if (this.showThoughts) {
+      const reserve = animal.maxEndurance > 0 ? clamp(animal.endurance / animal.maxEndurance, 0, 1) : 1;
+      if (!hidden && (animal.exhausted || reserve < .99)) {
+        const barWidth = animalSize * .58;
+        const barX = pos.x - barWidth / 2;
+        const barY = pos.y + (this.aquarium ? animalSize * .42 : Math.max(19, animalSize * .48));
+        ctx.fillStyle = animal.exhausted ? '#a84a30' : '#314330';
+        ctx.fillRect(barX - 1, barY - 1, barWidth + 2, 4);
+        ctx.fillStyle = animal.exhausted ? '#ffe4b2' : '#d8d78e';
+        ctx.fillRect(barX, barY, barWidth * reserve, 2);
+      }
+      if (!hidden && this.showThoughts) {
         animalPositions.push(pos);
         const kind = thought(animal, this.sourceTypes);
         if (kind) bubbleCandidates.push({ ...pos, kind });

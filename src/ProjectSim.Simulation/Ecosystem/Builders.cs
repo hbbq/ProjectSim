@@ -62,9 +62,9 @@ public static class Recipes
 }
 
 [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter<BuildingKind>))]
-public enum BuildingKind { Shelter, FarmPlot }
+public enum BuildingKind { Shelter, FarmPlot, Well }
 public sealed class ConstructionProject(int id, Position position, int settlementId, BuildingKind result,
-    IReadOnlyDictionary<FoodType, int> requiredMaterials, double requiredWorkSeconds) : Entity(id), ISpatial
+    IReadOnlyDictionary<FoodType, int> requiredMaterials, double requiredWorkSeconds, double interactionRange = 1.5) : Entity(id), ISpatial
 {
     private readonly Dictionary<FoodType, int> delivered = new();
     public Position Position { get; } = position;
@@ -73,6 +73,7 @@ public sealed class ConstructionProject(int id, Position position, int settlemen
     public IReadOnlyDictionary<FoodType, int> RequiredMaterials { get; } = new ReadOnlyDictionary<FoodType, int>(new Dictionary<FoodType, int>(requiredMaterials));
     public IReadOnlyDictionary<FoodType, int> DeliveredMaterials => new ReadOnlyDictionary<FoodType, int>(delivered);
     public double RequiredWorkSeconds { get; } = requiredWorkSeconds;
+    public double InteractionRange { get; } = interactionRange;
     public double CompletedWorkSeconds { get; internal set; }
     public bool Completed { get; internal set; }
     public bool MaterialsReady => RequiredMaterials.All(pair => delivered.GetValueOrDefault(pair.Key) == pair.Value);
@@ -88,7 +89,7 @@ public sealed class ConstructionProject(int id, Position position, int settlemen
         foreach (var pair in quantities) delivered.Add(pair.Key, pair.Value);
     }
     public ConstructionProjectState Observe() => new(Id, Position, SettlementId, Result, RequiredMaterials,
-        new ReadOnlyDictionary<FoodType, int>(new Dictionary<FoodType, int>(delivered)), RequiredWorkSeconds, CompletedWorkSeconds, Completed);
+        new ReadOnlyDictionary<FoodType, int>(new Dictionary<FoodType, int>(delivered)), RequiredWorkSeconds, CompletedWorkSeconds, Completed, InteractionRange);
 }
 public sealed class Shelter(int id, Position position, int settlementId, int capacity = 2) : Entity(id), ISpatial
 {
@@ -103,9 +104,9 @@ public sealed record MaterialSourceState(int Id, FoodType Resource, Position Pos
     double GatherDurationSeconds, double? ReplenishmentSeconds, double? NextReplenishmentAt, double InteractionRange);
 public sealed record ConstructionProjectState(int Id, Position Position, int SettlementId, BuildingKind Result,
     IReadOnlyDictionary<FoodType, int> RequiredMaterials, IReadOnlyDictionary<FoodType, int> DeliveredMaterials,
-    double RequiredWorkSeconds, double CompletedWorkSeconds, bool Completed);
+    double RequiredWorkSeconds, double CompletedWorkSeconds, bool Completed, double InteractionRange = 1.5);
 public sealed record ShelterState(int Id, Position Position, int SettlementId, int Capacity, IReadOnlyList<int> OccupantIds, double InteractionRange);
-public sealed record SettlementBuilderState(int Id, int Population, int PlannedCapacity);
+public sealed record SettlementBuilderState(int Id, int Population, int PlannedCapacity, bool NeedsWell = false);
 public sealed record BuilderObservation(IReadOnlyList<MaterialSourceState> Sources, IReadOnlyList<ConstructionProjectState> Projects,
     IReadOnlyList<ShelterState> Shelters, IReadOnlyList<SettlementBuilderState> Settlements, IReadOnlyList<InventoryContainerState> MaterialStorages,
     bool ShelterConstructionEnabled = true);
@@ -114,7 +115,7 @@ public sealed record ConstructionProjectCheckpoint(int Id, Position Position, in
     Dictionary<FoodType, int> RequiredMaterials, Dictionary<FoodType, int> DeliveredMaterials,
     double RequiredWorkSeconds, double CompletedWorkSeconds);
 public sealed record ShelterCheckpoint(int Id, Position Position, int SettlementId, int Capacity);
-public sealed record BuilderCheckpoint(MaterialSourceCheckpoint[] Sources, ConstructionProjectCheckpoint[] Projects, ShelterCheckpoint[] Shelters);
+public sealed record BuilderCheckpoint(MaterialSourceCheckpoint[] Sources, ConstructionProjectCheckpoint[] Projects, ShelterCheckpoint[] Shelters, WellCheckpoint[]? Wells = null);
 
 public sealed partial class EcosystemSimulation
 {
@@ -133,11 +134,11 @@ public sealed partial class EcosystemSimulation
         Array.AsReadOnly(materialSources.Where(source => observer is null ||
             Within(observer.Position, source.Position, Math.Max(observer.Species.Perception.PlantFood, source.Config.InteractionRange)))
             .Select(source => source.Observe()).ToArray()),
-        Array.AsReadOnly(projects.Where(project => observer is null || project.Result != BuildingKind.FarmPlot ||
+        Array.AsReadOnly(projects.Where(project => observer is null || project.Result == BuildingKind.Shelter ||
             observer.HomeSettlementId == project.SettlementId).Select(project => project.Observe()).ToArray()),
         Array.AsReadOnly(shelters.Select(shelter => shelter.Observe()).ToArray()),
         Array.AsReadOnly(settlements.Select(home => new SettlementBuilderState(home.Id,
-            animals.Count(animal => animal.IsAlive && animal.Species.Human is not null && animal.HomeSettlementId == home.Id), PlannedShelterCapacity(home.Id))).ToArray()),
+            animals.Count(animal => animal.IsAlive && animal.Species.Human is not null && animal.HomeSettlementId == home.Id), PlannedShelterCapacity(home.Id), NeedsWell(home) && FindConstructionSite(home, BuildingKind.Well).HasValue)).ToArray()),
         Array.AsReadOnly(storages.Where(storage => storage.Inventory.Accepts(FoodType.Wood) &&
                 (observer is null || HomeOf(observer)?.AssociatedEntityIds.Contains(storage.Id) == true))
             .Select(storage => ObserveKnownStorage(storage, observer)).ToArray()),
@@ -156,36 +157,49 @@ public sealed partial class EcosystemSimulation
             !home.Contains(animal.Position) || !Enum.IsDefined(result) ||
             projects.Any(project => project.Result == result && project.SettlementId == settlementId)) return false;
         var farm = result == BuildingKind.FarmPlot;
+        var well = result == BuildingKind.Well ? Config.Wells : null;
         if (farm)
         {
             if (Config.Agriculture is not { } settings ||
-                PlannedFarmPlots(settlementId) >= (HomePopulation(settlementId) + settings.HumansPerPlot - 1) / settings.HumansPerPlot) return false;
+                PlannedFarmPlots(settlementId) >= settings.TargetPlots(HomePopulation(settlementId))) return false;
+        }
+        else if (result == BuildingKind.Well)
+        {
+            if (well is null || !NeedsWell(home)) return false;
         }
         else if (PlannedShelterCapacity(settlementId) >= animals.Count(other => other.IsAlive && other.HomeSettlementId == settlementId)) return false;
-        Position? location = null;
-        for (var index = 0; index < 64; index++)
-        {
-            var radius = home.Radius * (.25 + .65 * (index / 8) / 7.0);
-            var angle = index * Math.PI * (3 - Math.Sqrt(5));
-            var candidate = Bounds.Clamp(new(home.Position.X + radius * Math.Cos(angle), home.Position.Y + radius * Math.Sin(angle)));
-            if (farm ? CanPlaceFarmPlot(candidate, home) :
-                home.Contains(candidate) && ClearsFarmFootprints(candidate) && shelters.All(shelter => shelter.Position.DistanceTo(candidate) >= 2) &&
-                projects.All(project => project.Position.DistanceTo(candidate) >= 2) &&
-                storages.All(storage => storage.Position.DistanceTo(candidate) >= 2) &&
-                waterSources.All(source => source.Position.DistanceTo(candidate) >= 2) &&
-                sources.All(source => source.Position.DistanceTo(candidate) >= 2) &&
-                materialSources.All(source => source.Position.DistanceTo(candidate) >= 2)) { location = candidate; break; }
-        }
-        if (location is not Position position) return false;
+        if (FindConstructionSite(home, result) is not Position position) return false;
         var project = new ConstructionProject(checked(++nextEntityId), position, settlementId, result,
-            farm ? new Dictionary<FoodType, int>() : new Dictionary<FoodType, int> { [FoodType.Wood] = 12, [FoodType.Stone] = 4 },
-            farm ? Config.Agriculture!.EstablishmentSeconds : 600);
+            farm ? [] : well?.Materials() ?? new() { [FoodType.Wood] = 12, [FoodType.Stone] = 4 },
+            farm ? Config.Agriculture!.EstablishmentSeconds : well?.WorkSeconds ?? 600, well?.InteractionRange ?? 1.5);
         projects.Add(project);
-        if (!farm) RecordConstructionStarted(animal, project.Id, settlementId);
+        if (!farm) RecordConstructionStarted(animal, project);
         return true;
     }
+    private Position? FindConstructionSite(Settlement home, BuildingKind result)
+    {
+        var well = result == BuildingKind.Well;
+        var farmRadius = result == BuildingKind.FarmPlot ? Config.Agriculture!.PlacementRadiusMultiplier : 1;
+        var rings = well ? 15 : farmRadius > 1 ? 18 : 8;
+        var radiusSpan = well ? 1.25 : farmRadius - .35;
+        for (var index = 0; index < rings * 8; index++)
+        {
+            var radius = home.Radius * (.25 + radiusSpan * (index / 8) / (rings - 1));
+            var angle = index * Math.PI * (3 - Math.Sqrt(5));
+            var candidate = Bounds.Clamp(new(home.Position.X + radius * Math.Cos(angle), home.Position.Y + radius * Math.Sin(angle)));
+            var suitable = result switch
+            {
+                BuildingKind.FarmPlot => CanPlaceFarmPlot(candidate, home),
+                BuildingKind.Well => NearWellSettlement(candidate, home) && ClearsWellSite(candidate),
+                _ => home.Contains(candidate) && ClearsStructures(candidate)
+            };
+            if (suitable) return candidate;
+        }
+        return null;
+    }
+
     internal bool AccessibleProject(Animal animal, ConstructionProject? project) => project is { Completed: false } &&
-        animal.Species.Human is not null && animal.HomeSettlementId == project.SettlementId && animal.Position.DistanceTo(project.Position) <= 1.5;
+        animal.Species.Human is not null && animal.HomeSettlementId == project.SettlementId && animal.Position.DistanceTo(project.Position) <= project.InteractionRange;
     internal void ContributeWork(Animal animal, ConstructionProject project, double seconds)
     {
         var contribution = Math.Min(seconds, project.RequiredWorkSeconds - project.CompletedWorkSeconds);
@@ -203,9 +217,16 @@ public sealed partial class EcosystemSimulation
             RecordFarmEstablished(animal, plot);
             return;
         }
+        if (project.Result == BuildingKind.Well)
+        {
+            var well = Config.Wells!.Complete(checked(++nextEntityId), project.Position, project.SettlementId);
+            waterSources.Add(well);
+            RecordBuildingCompleted(animal, project, well.Id);
+            return;
+        }
         var shelter = new Shelter(checked(++nextEntityId), project.Position, project.SettlementId);
         shelters.Add(shelter);
-        RecordBuildingCompleted(animal, project.Id, shelter.Id, project.SettlementId);
+        RecordBuildingCompleted(animal, project, shelter.Id);
     }
     internal bool TryEnterShelter(Animal animal, int id)
     {
@@ -229,7 +250,9 @@ public sealed partial class EcosystemSimulation
     internal BuilderCheckpoint CaptureBuilders() => new(materialSources.Select(source => new MaterialSourceCheckpoint(source.Id, source.Available, source.NextReplenishmentAt)).ToArray(),
         projects.Select(project => new ConstructionProjectCheckpoint(project.Id, project.Position, project.SettlementId, project.Result,
             new(project.RequiredMaterials), new(project.DeliveredMaterials), project.RequiredWorkSeconds, project.CompletedWorkSeconds)).ToArray(),
-        shelters.Select(shelter => new ShelterCheckpoint(shelter.Id, shelter.Position, shelter.SettlementId, shelter.Capacity)).ToArray());
+        shelters.Select(shelter => new ShelterCheckpoint(shelter.Id, shelter.Position, shelter.SettlementId, shelter.Capacity)).ToArray(),
+        waterSources.Where(source => source.SettlementId.HasValue)
+            .Select(source => new WellCheckpoint(source.Id, source.Position, source.SettlementId!.Value)).ToArray());
     internal void RestoreBuilders(BuilderCheckpoint? saved, Action<int> addId)
     {
         saved ??= new([], [], []);
@@ -244,19 +267,29 @@ public sealed partial class EcosystemSimulation
         foreach (var state in saved.Projects!)
         {
             addId(state.Id);
-            Require(FindSettlement(state.SettlementId) is { } home && home.Contains(state.Position) && Bounds.Contains(state.Position) &&
+            Require(FindSettlement(state.SettlementId) is { } home && Bounds.Contains(state.Position) &&
+                (state.Result switch
+                {
+                    BuildingKind.Well => NearWellSettlement(state.Position, home),
+                    BuildingKind.FarmPlot => true, // Full footprint and settlement radius are validated below.
+                    _ => home.Contains(state.Position)
+                }) &&
                 (state.Result switch
                 {
                     BuildingKind.Shelter => state.RequiredMaterials is { Count: > 0 } && state.RequiredMaterials.All(pair => pair.Key.IsMaterial() && pair.Value > 0),
                     BuildingKind.FarmPlot => Config.Agriculture is { } agriculture && state.RequiredMaterials is { Count: 0 } &&
                         state.RequiredWorkSeconds == agriculture.EstablishmentSeconds,
+                    BuildingKind.Well => Config.Wells is { } well && state.RequiredMaterials is { Count: 2 } &&
+                        state.RequiredMaterials.GetValueOrDefault(FoodType.Stone) == well.Stone &&
+                        state.RequiredMaterials.GetValueOrDefault(FoodType.Wood) == well.Wood && state.RequiredWorkSeconds == well.WorkSeconds,
                     _ => false
                 }) &&
                 state.DeliveredMaterials is not null && state.DeliveredMaterials.All(pair => pair.Value > 0 && state.RequiredMaterials.GetValueOrDefault(pair.Key) >= pair.Value) &&
                 Nonnegative(state.RequiredWorkSeconds) && state.RequiredWorkSeconds > 0 && Nonnegative(state.CompletedWorkSeconds) && state.CompletedWorkSeconds < state.RequiredWorkSeconds &&
                 (state.CompletedWorkSeconds == 0 || state.RequiredMaterials.All(pair => state.DeliveredMaterials!.GetValueOrDefault(pair.Key) == pair.Value)) &&
                 projects.All(project => (project.SettlementId != state.SettlementId || project.Result != state.Result) && project.Position.DistanceTo(state.Position) >= 2), "Invalid construction project.");
-            var project = new ConstructionProject(state.Id, state.Position, state.SettlementId, state.Result, state.RequiredMaterials!, state.RequiredWorkSeconds) { CompletedWorkSeconds = state.CompletedWorkSeconds };
+            var project = new ConstructionProject(state.Id, state.Position, state.SettlementId, state.Result, state.RequiredMaterials!, state.RequiredWorkSeconds,
+                state.Result == BuildingKind.Well ? Config.Wells!.InteractionRange : 1.5) { CompletedWorkSeconds = state.CompletedWorkSeconds };
             project.RestoreDelivery(state.DeliveredMaterials!);
             projects.Add(project);
         }
@@ -267,6 +300,9 @@ public sealed partial class EcosystemSimulation
                 shelters.All(shelter => shelter.Position.DistanceTo(state.Position) >= 2) && projects.All(project => project.Position.DistanceTo(state.Position) >= 2), "Invalid shelter.");
             shelters.Add(new(state.Id, state.Position, state.SettlementId, state.Capacity));
         }
+        RestoreWells(saved.Wells, addId);
+        Require(projects.Where(project => project.Result == BuildingKind.Well).All(project =>
+            ClearsWellSite(project.Position, project.Id)), "Invalid well construction site.");
         Require(projects.Where(project => project.Result == BuildingKind.FarmPlot).All(project =>
             CanPlaceFarmPlot(project.Position, FindSettlement(project.SettlementId)!, project.Id)), "Invalid farm establishment site.");
     }

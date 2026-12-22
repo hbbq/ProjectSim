@@ -68,7 +68,7 @@ public sealed partial class EcosystemSimulation
         hunt.PreySpecies.Contains(candidate.Species.Name, StringComparer.Ordinal);
 
     internal Animal? DetectablePrey(Animal predator, int id) =>
-        animalById.TryGetValue(id, out var candidate) && IsPrey(predator, candidate) &&
+        animalById.TryGetValue(id, out var candidate) && candidate.BurrowId is null && IsPrey(predator, candidate) &&
         Within(predator.Position, candidate.Position, predator.Species.Perception.Prey) ? candidate : null;
 
     private static bool IsPredatorOf(Animal other, Animal animal) => other.IsAlive &&
@@ -83,7 +83,7 @@ public sealed partial class EcosystemSimulation
         if (hunter is null || !hunter.IsAlive || !IsActive(hunter)) return AttackRejectionReason.HunterUnavailable;
         if (hunter.Species.Predator is not { } settings) return AttackRejectionReason.HunterCannotAttack;
         if (hunter.Satiety >= hunter.Species.HungerThreshold) return AttackRejectionReason.HunterSatiated;
-        if (!animalById.TryGetValue(preyId, out var prey) || !prey.IsAlive) return AttackRejectionReason.PreyUnavailable;
+        if (!animalById.TryGetValue(preyId, out var prey) || !prey.IsAlive || prey.BurrowId is not null) return AttackRejectionReason.PreyUnavailable;
         if (!IsPrey(hunter, prey)) return AttackRejectionReason.IncompatiblePrey;
         if (!Within(hunter.Position, prey.Position, hunter.Species.Perception.Prey)) return AttackRejectionReason.PreyUndetectable;
         if (hunter.Position.DistanceTo(prey.Position) > settings.AttackRange) return AttackRejectionReason.PreyOutOfRange;
@@ -118,7 +118,7 @@ public sealed partial class EcosystemSimulation
         var ranges = observer.Species.Perception;
         foreach (var other in animals)
         {
-            if (other.Id == observer.Id || !other.IsAlive) continue;
+            if (other.Id == observer.Id || !other.IsAlive || other.BurrowId is not null) continue;
             var distance = observer.Position.DistanceTo(other.Position);
             if (other.Species.Name == observer.Species.Name && ranges.SameSpecies > 0 && distance <= ranges.SameSpecies)
                 yield return (other, DetectionKind.SameSpecies);
@@ -205,7 +205,8 @@ public sealed partial class EcosystemSimulation
         var observation = new WorldObservation(Array.AsReadOnly(food.Select(d => SourceSnapshot(d.Source)).ToArray()),
             [], Config.WaitDurationSeconds,
             settings, Bounds, Config.Seed, Array.AsReadOnly(water.Select(WaterSnapshot).ToArray()), observer.Species.Predator, Containers: ObserveContainers(observer), WorldTime: WorldTime,
-            Builders: observer.Species.Human is null ? null : ObserveBuilders(observer), Agriculture: ObserveAgriculture(observer));
+            Builders: observer.Species.Human is null ? null : ObserveBuilders(observer), Agriculture: ObserveAgriculture(observer))
+            { Burrows = ObserveBurrows(observer, remember) };
         if (remember) RememberObservations(observer, observation);
         return observation with
         {

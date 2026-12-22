@@ -487,10 +487,13 @@ internal sealed class HistorianWorker : BackgroundService
             evidence.StartApplicationVersion, evidence.PopulationBalances, evidence.LifecycleCounts,
             evidence.SelectedIndividuals, evidence.DefinitionChanges,
             daylightStatistics = evidence.DaylightStatistics?.Select(ProjectMetric), evidence.IndividualDeathAggregates,
+            evidence.SpawnCohorts,
             metricDefinitions = new
             {
                 counter = "Cumulative observed quantity. Delta covers its stated observed interval. Null means unavailable.",
                 simulatedTimeCounter = "Cumulative simulated individual-seconds. Deltas measure elapsed exposure weighted by living individuals.",
+                enduranceReserveSeconds = "endurance.reserve_seconds integrates the reserve over simulated individual-seconds.",
+                spawnedSurvivalSeconds = "spawned.survival_seconds sums age at death for artificially spawned individuals who died in the measured interval, including those spawned before it.",
                 sampled = "Instantaneous measurements. Average is an arithmetic sample mean."
             }
         };
@@ -571,7 +574,8 @@ internal sealed class HistorianWorker : BackgroundService
             return new
             {
                 statistic.Metric, statistic.Dimensions,
-                kind = statistic.Metric.EndsWith("_seconds", StringComparison.Ordinal) ? "simulated_time_counter" : "counter",
+                kind = statistic.Metric.EndsWith("_seconds", StringComparison.Ordinal) &&
+                    statistic.Metric is not ("endurance.reserve_seconds" or "spawned.survival_seconds") ? "simulated_time_counter" : "counter",
                 statistic.Delta, statistic.CounterResets, statistic.MissingSamples,
                 statistic.ObservedFromSeconds, statistic.ObservedToSeconds, statistic.BaselineSeconds
             };

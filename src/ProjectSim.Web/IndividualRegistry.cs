@@ -88,6 +88,10 @@ internal sealed partial class ExperimentHost
 
     private void RecordLifecycle(EcosystemSimulation world)
     {
+        foreach (var milestone in world.DrainRecoveryEvents())
+            if (timeline is not null)
+                pendingHistory.Add(timeline.Record(++historySequence, milestone.Tick, milestone.SimulatedSeconds, "event",
+                    milestone.Type, milestone, payloadOptions: IndividualPayload.JsonOptions));
         foreach (var milestone in world.DrainAgricultureEvents())
             if (timeline is not null)
                 pendingHistory.Add(timeline.Record(++historySequence, milestone.Tick, milestone.SimulatedSeconds, "event",

@@ -6,7 +6,7 @@ using ProjectSim.Mechanisms;
 namespace ProjectSim.Ecosystem;
 
 [JsonConverter(typeof(JsonStringEnumConverter<AnimalBehavior>))]
-public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome, Builder, ShelterRest, Farming }
+public enum AnimalBehavior { None, Forage, Rest, Wander, Socialize, SearchForFood, Scavenge, Hunt, Flee, SeekWater, SearchForWater, Gather, GatherForStorage, ConsumeInventory, Deposit, Withdraw, ReturnHome, Builder, ShelterRest, Farming, BurrowRefuge }
 
 public sealed record AnimalBehaviorState(AnimalBehavior Kind,double? ExpiresAt,Position? Destination,
     IReadOnlyList<int> SocialNeighbors,Position? SocialCenter,int? TargetId=null,
@@ -97,6 +97,9 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         var threats = ThreatPositions(observation, animal, perceptionRange);
         var immediate = InImmediateDanger(animal.Position, threats, ranges.Escape);
         var critical = CriticalThreatNeed(settings, animal.Satiety, animal.MaxSatiety, animal.Hydration, animal.HydrationSettings.MaxHydration);
+        var refuge = animal.BurrowId is not null || immediate || !critical
+            ? ChooseBurrow(observation, animal, immediate, threats, request.RequestedAt) : null;
+        if (refuge is not null) return ValueTask.FromResult<Decision<EcosystemActorContext>>(refuge);
         if(immediate || current.Kind==AnimalBehavior.Flee && !critical)
         {
             var flee=Flee(observation,animal,settings,current,threats,immediate,activity,request.RequestedAt,random);
@@ -137,6 +140,12 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         var unexpired=current.ExpiresAt is double deadline && request.RequestedAt+1e-9<deadline;
         if(current.Kind==AnimalBehavior.Rest && unexpired && activity=="Rest")
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(new AnimalDecision(null,current));
+        if (animal.Exhausted && threats.Length == 0)
+        {
+            var rest = settings.MinRestSeconds;
+            return ValueTask.FromResult<Decision<EcosystemActorContext>>(Decision(
+                AnimalBehaviorState.None with { Kind = AnimalBehavior.Rest }, new WaitRequest(rest, "Rest")) with { NewDurationSeconds = rest });
+        }
         if(current.Kind==AnimalBehavior.Wander && activity=="MoveTo" && current.Destination is Position destination &&
             animal.Position.DistanceTo(destination)>1e-9)
             return ValueTask.FromResult<Decision<EcosystemActorContext>>(new AnimalDecision(null,current));
@@ -216,11 +225,13 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
                 if(prey is not null)
                 {
                     var hunt=new AnimalBehaviorState(AnimalBehavior.Hunt,null,prey.Position,Array.Empty<int>(),null,prey.Id);
-                    if(animal.Behavior==AnimalBehavior.Hunt && animal.BehaviorTargetId==prey.Id && activity is "MoveTo" or "Attack")
+                    var pursuitMode = animal.Exhausted ? MovementMode.Forage : MovementMode.Run;
+                    if(animal.Behavior==AnimalBehavior.Hunt && animal.BehaviorTargetId==prey.Id &&
+                        (activity == "Attack" || activity == "MoveTo" && animal.CurrentActivity?.MovementMode == pursuitMode))
                         return new(null,hunt);
                     return animal.Position.DistanceTo(prey.Position)<=predator.AttackRange
                         ? Decision(hunt,new AttackRequest(prey.Id))
-                        : Decision(hunt,new MoveToRequest(prey.Position,MovementMode.Run,predator.AttackRange,PreyId:prey.Id),new AttackRequest(prey.Id));
+                        : Decision(hunt,new MoveToRequest(prey.Position,pursuitMode,predator.AttackRange,PreyId:prey.Id),new AttackRequest(prey.Id));
                 }
             }
             return Search(observation,animal,activity,settings,random);
@@ -362,7 +373,8 @@ public sealed partial class ForagingController : IController<WorldObservation,Ec
         var continuing=current.Kind==AnimalBehavior.Flee && current.FleeUntil is not null;
         var moving=continuing && animal.CurrentActivity?.MovementMode==MovementMode.Flee && activity=="MoveTo";
         if(!immediate)
-            return continuing && (moving || now+1e-9<current.FleeUntil) ? new(null,current) : null;
+            return continuing && (now+1e-9<current.FleeUntil || moving && (!animal.Exhausted || positions.Length > 0))
+                ? new(null,current) : null;
 
         var desired=EscapeDistance(settings,animal.Perception?.Predators ?? 0);
         var destination=EscapeDestination(observation.Bounds,animal.Position,positions,desired);

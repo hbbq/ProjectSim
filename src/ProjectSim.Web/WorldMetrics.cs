@@ -11,7 +11,7 @@ internal static class WorldMetrics
 
     internal static object Definition(EcosystemSimulation world) => new
     {
-        metricDefinitionVersion = 4,
+        metricDefinitionVersion = 5,
         instrumentedSince = world.ObservabilityTotals.InstrumentedSinceSeconds,
         world.Config.Diagnostics,
         world.Config.DayNight,
@@ -99,6 +99,11 @@ internal static class WorldMetrics
             Add("animal.thirsty", species.Thirsty, dimensions);
             if (species.Living > 0)
             {
+                var living = animalsBySpecies[species.Name];
+                var introduced = living.Where(a => a.Origin == AnimalOrigin.Spawned).ToArray();
+                if (introduced.Length > 0)
+                    Add("spawned.average_age_seconds", (decimal)introduced.Average(a => a.AgeSeconds), dimensions);
+                Add("endurance.average", (decimal)living.Average(a => a.Endurance), dimensions);
                 Add("animal.average_satiety", (decimal)species.AverageSatiety, dimensions);
                 Add("animal.average_hydration", (decimal)species.AverageHydration, dimensions);
                 Add("animal.average_age_seconds", (decimal)animalsBySpecies[species.Name].Average(animal => animal.AgeSeconds), dimensions);
@@ -113,6 +118,14 @@ internal static class WorldMetrics
         var agriculture = world.ObserveAgriculture();
         var plots = agriculture?.Plots;
         Add("agriculture.plots", plots?.Count ?? 0);
+        Add("agriculture.target_plots", agriculture?.Settlements.Sum(s => s.TargetPlots) ?? 0);
+        var burrows = world.ObserveBurrows();
+        Add("burrow.attempts", burrows.Sum(b => b.Totals.Attempts));
+        Add("burrow.entries", burrows.Sum(b => b.Totals.Entries));
+        Add("burrow.exits", burrows.Sum(b => b.Totals.Exits));
+        Add("burrow.occupied_seconds", (decimal)burrows.Sum(b => b.Totals.OccupiedSeconds));
+        Add("burrow.occupants", burrows.Sum(b => b.OccupantIds?.Count ?? 0));
+        Add("entity.count", burrows.Count, Dimension("entityType", "Burrow"));
         foreach (var state in Enum.GetValues<PlotState>())
             Add("agriculture.plots", plots?.Count(plot => plot.State == state) ?? 0, Dimension("state", state.ToString()));
         Add("agriculture.food.harvestable", plots?.Sum(plot => plot.RemainingFood) ?? 0);
@@ -124,7 +137,7 @@ internal static class WorldMetrics
         foreach (var resource in new[] { FoodType.Wood, FoodType.Stone })
             Add("materials.available", construction.Sources.Where(source => source.Resource == resource).Sum(source => source.Available),
                 Dimension("resourceType", resource.ToString()));
-        Add("entity.count", animals.Count + sources.Length + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count +
+        Add("entity.count", animals.Count + sources.Length + burrows.Count + world.WaterSources.Count + world.Spawners.Count + containers.Count + world.ObserveSettlements().Count +
             construction.Sources.Count + construction.Projects.Count + construction.Shelters.Count + (plots?.Count ?? 0));
         Add("entity.count", animals.Count, Dimension("entityType", nameof(Animal)));
         foreach (var kind in Enum.GetValues<FoodSourceKind>())
@@ -140,6 +153,18 @@ internal static class WorldMetrics
             Add("entity.count", containers.Count(container => container.Kind == kind), Dimension("entityType", kind.ToString()));
 
         var builders = world.BuilderTotals;
+        Add("well.count", world.WaterSources.Count(source => source.SettlementId.HasValue));
+        Add("well.started", builders.WellsInitiated);
+        Add("well.completed", builders.WellsCompleted);
+        Add("water.well_drinks", builders.WellDrinks);
+        Add("water.natural_drinks", statistics.CompletedDrinks - builders.WellDrinks);
+        foreach (var source in world.WaterSources)
+        {
+            var dimension = Dimension("sourceId", source.Id.ToString(CultureInfo.InvariantCulture));
+            var usage = builders.WaterBySource?.GetValueOrDefault(source.Id);
+            Add("water.source_drinks", usage?.Drinks ?? 0, dimension);
+            Add("water.source_hydration", (decimal)(usage?.HydrationReceived ?? 0), dimension);
+        }
         Add("materials.gathered", builders.WoodGathered, Dimension("resourceType", "Wood"));
         Add("materials.gathered", builders.StoneGathered, Dimension("resourceType", "Stone"));
         Add("materials.deposited", builders.MaterialsDeposited);
@@ -159,6 +184,8 @@ internal static class WorldMetrics
         Add("agriculture.seeds_harvested", farming.SeedsHarvested);
         Add("agriculture.work_seconds", (decimal)farming.WorkSeconds);
         Add("agriculture.food_produced", farming.FoodProduced);
+        Add("agriculture.expanded_crops_matured", farming.ExpandedCropsMatured);
+        Add("agriculture.expanded_food_harvested", farming.ExpandedFoodHarvested);
         Add("agriculture.root_vegetables_consumed", farming.RootVegetablesConsumed);
         Add("agriculture.resources_deposited", farming.Deposited);
         Add("agriculture.resources_withdrawn", farming.Withdrawn);
@@ -209,6 +236,14 @@ internal static class WorldMetrics
             Add("threat.critical_flee_seconds", (decimal)rows.Sum(row => row.Survival.CriticalFleeSeconds), dimension);
             Add("threat.food_interruptions", rows.Sum(row => row.Survival.FoodInterruptions), dimension);
             Add("threat.water_interruptions", rows.Sum(row => row.Survival.WaterInterruptions), dimension);
+            Add("endurance.observed_seconds", (decimal)rows.Sum(row => row.Endurance.ObservedSeconds), dimension);
+            Add("endurance.reserve_seconds", (decimal)rows.Sum(row => row.Endurance.ReserveUnitSeconds), dimension);
+            Add("endurance.exhausted_seconds", (decimal)rows.Sum(row => row.Endurance.ExhaustedSeconds), dimension);
+            Add("endurance.sprint_seconds", (decimal)rows.Sum(row => row.Endurance.SprintSeconds), dimension);
+            Add("endurance.recovery_seconds", (decimal)rows.Sum(row => row.Endurance.RecoverySeconds), dimension);
+            Add("spawned.deaths", rows.Sum(row => row.SpawnedDeaths), dimension);
+            Add("spawned.survival_seconds", (decimal)rows.Sum(row => row.SpawnedSurvivalSeconds), dimension);
+            Add("spawner.predator_deferrals", world.Spawners.Where(s => s.Config.Species == species.Name).Sum(s => s.PredatorDeferrals), dimension);
             Add("spawner.cooldown_restrictions", world.Spawners.Where(s => s.Config.Species == species.Name).Sum(s => s.CooldownRestrictions), dimension);
 
             foreach (var cause in causes)

@@ -22,8 +22,7 @@ public sealed partial class ForagingController
         var plots = agriculture.Plots.Where(plot => plot.SettlementId == homeId).OrderBy(plot => plot.Id).ToArray();
         var prepared = plots.FirstOrDefault(plot => plot.State == PlotState.Prepared && !plot.SowingReserved);
         var settlement = agriculture.Settlements.FirstOrDefault(settlement => settlement.Id == homeId);
-        var desiredPlots = settlement is null ? 1 : Math.Max(1,
-            (int)Math.Ceiling(settlement.Population / (double)agriculture.Settings.HumansPerPlot));
+        var desiredPlots = settlement?.TargetPlots ?? agriculture.Settings.MinimumPlots;
         var plannedPlots = Math.Max(plots.Length, Math.Max(desiredPlots, settlement?.PlannedPlots ?? 0));
         var reserveTarget = Math.Ceiling(plannedPlots * (double)crop.RequiredSeeds * agriculture.Settings.SeedReserveMultiplier);
         var storedSeeds = agriculture.SeedStorages.Sum(storage => (long)storage.Inventory.Quantities.GetValueOrDefault(crop.SeedResource));
@@ -129,7 +128,7 @@ public sealed partial class ForagingController
         if (project is not null)
             return FarmingAt(human, project.Position, 1.5, project.Id,
                 new BuildRequest(project.Id, humanSettings.DailyBehavior.ConstructionWorkChunkSeconds));
-        if (settlement is not null && !settlement.HasActiveProject && settlement.PlannedPlots < desiredPlots)
+        if (settlement is { HasActiveProject: false, HasAvailablePlotSite: true } && settlement.PlannedPlots < desiredPlots)
             return FarmingAt(human, home.Position, home.Radius, homeId,
                 new StartConstructionRequest(homeId, BuildingKind.FarmPlot));
         return seedTask;

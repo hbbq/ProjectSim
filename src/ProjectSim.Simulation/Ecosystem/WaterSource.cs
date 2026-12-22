@@ -41,14 +41,15 @@ public sealed record WaterSourceConfig
     }
 }
 
-public sealed class WaterSource(int id, WaterSourceConfig config) : Entity(id), ISpatial
+public sealed class WaterSource(int id, WaterSourceConfig config, int? settlementId = null) : Entity(id), ISpatial
 {
     public WaterSourceConfig Config { get; } = config;
     public Position Position => Config.Position;
+    public int? SettlementId { get; } = settlementId;
 }
 
 public sealed record WaterSourceState(int Id, double X, double Y, double InteractionRange,
-    double HydrationPerDrink, double DrinkingDurationSeconds)
+    double HydrationPerDrink, double DrinkingDurationSeconds, int? SettlementId = null)
 {
     public Position Position => new(X, Y);
 }
@@ -94,6 +95,7 @@ public sealed class DrinkActivity(int sourceId) : Activity<EcosystemActorContext
         var before = context.Animal.Hydration;
         context.Animal.Hydrate(source!.Config.HydrationPerDrink);
         context.World.RecordIndividualDrink(context.Animal, context.Animal.Hydration - before);
+        context.World.RecordWaterSourceDrink(context.Animal, source, context.Animal.Hydration - before);
         context.World.RecordDrink();
     }
 }

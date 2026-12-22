@@ -83,7 +83,24 @@ internal sealed class HistorianOpenAI : IHistorianApi, IDisposable
         from the optional preceding same-level report when present. Its content is historical background outside
         the current evidence interval. Prioritize interesting mechanisms, individual events and unusual deaths
         over routine statistical changes. Selected lifecycle records are bounded examples, not a complete census.
-        Use supplied C# factual aggregates. Missing values are unknown. Sampled averages are not time-weighted.
+        Treat the C# aggregates as authoritative for every numerical statement in the title, summary and observations.
+        Check each number against the matching species, cause, origin, metric, dimension and time interval.
+        Never carry a numerical or causal claim from a source narrative into the current interval if the current
+        evidence does not support it. Describe unmeasured quantities as unknown. Report a cause of death only
+        when the corresponding species and cause appear in the deterministic counts for that interval.
+        Distinguish natural births from artificial spawns, individual examples from population-level aggregates,
+        and sampled stock from throughput. Compare planted and matured crops, food produced and harvested,
+        and dietary contribution. A low harvestable stock sample can follow successful harvesting.
+        Relate hunger only to compatible food availability. Use the period's known diets and prey relationships.
+        Fruit stocks provide no evidence of feeding opportunity for a species whose diet excludes fruit.
+        Distinguish compatible food stock from what individuals can perceive, reach, hunt, gather or withdraw.
+        EcologicalRecoveryConfigured records settings at its simulated-time boundary. Settings in its previous
+        field describe the configuration immediately before that boundary. Apply settings only where their
+        historical validity is supported. Preserve uncertainty when earlier configuration is missing.
+        Interpret endurance exposure, sprint, exhaustion and recovery as measured individual-seconds. A
+        decline in sprint time or a burrow entry alone cannot establish an effect on survival. Treat living
+        spawned-animal ages at samples separately from survival duration of the spawned individuals who died.
+        Sampled averages are not time-weighted.
         Distinguish observed facts, evidence-supported interpretations and speculative hypotheses explicitly.
         For every hypothesis, state the supporting evidence, a plausible mechanism and the information still
         missing in its text. Correlation alone does not establish a cause.

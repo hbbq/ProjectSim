@@ -9,6 +9,31 @@ Both environments share the application source. Lab runs the development build a
 
 Run BQ commands from `D:\SC\BQ`. `status projectsim-world` checks readiness, and `show` and `hide` control the service console. Owner authorization is required for disruptive Forever World actions, including deployments, migrations, stops and restarts. On systems with restricted script execution, run BQ through `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bq.ps1` with the same arguments.
 
+## Ecological Recovery and Agricultural Expansion
+
+Release `1.0.0-forever.21` migrated format 14 to 15 at tick **55,557,149**, elapsed **5,555,714.9 s** (Day 65). World `e423f55c-b478-4664-897b-e5a8ba14c8c6` continues on timeline `dd91f207-9411-4e05-9ee8-367cac36c644`. The matched .20 app and data are in `artifacts/forever/upgrade-recovery-20261222T091857823Z/before`. The original directories are separately retained in `original`. Follow the controlled procedure below. The migration command on the paused working copy was
+
+~~~powershell
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=prepare-upgrade "--World:DataDirectory=$working" --World:PreviousVersion=1.0.0-forever.20 --World:EcologicalRecovery=true
+dotnet "$candidate/ProjectSim.Web.dll" --World:Operation=validate "--World:DataDirectory=$working"
+~~~
+
+The stopped checkpoint ended at sequence 24,480. Sequences 24,481 through 24,485 record the upgrade, effective configuration and prior rules, instrumentation, baseline metrics and migration. All 41 living individuals (1 A, 0 B, 20 C, 20 humans), their plans, biographies and inventories, eight shelters and four growing plots carried across. The world gained eight empty natural burrows with new IDs. There was no animal injection, new building or crop at migration. The old journal prefix and all 333 Chronicle files matched byte for byte. The paused viewer and Chronicle checks passed. BQ left the replacement process running at 5x with asynchronous decisions after reporting the original PID had changed.
+
+| Rule | Effective setting |
+| --- | --- |
+| A | 0.62 m/s base, 3x flee (1.86 m/s nominal), unchanged variation and 3x energy and 2x water costs per meter |
+| All living species | Full 100 reserve initially, sprint costs 1/s, stationary light recovery 0.5/s, walking neutral, exhaustion ends at 25 |
+| B | Eight refuges, three places each, 12 m detection and 1 m entry, four remembered locations, 25 s reentry delay |
+| Spawners A / B / C / Human | 21,600 / 21,600 / 86,400 / 3,600 s between successes, minimum populations 3 / 2 / 1 / 3, global limit 60 |
+| Placement | Seven animal regions of radius 4 m. A and B require 12 m clearance from compatible predators. Humans remain at First Settlement. |
+| Plots | Target max(2, ceiling(inhabitants / 2)), validated footprint within 1.75 settlement radii. Two seeds, 172,800 s growth, 48 vegetables and four seeds per future sowing. Existing commitments retain 12. |
+| Well | Water farther than 3 m from center can motivate one well within 1.5 settlement radii. 16 stone, eight wood, 900 work-seconds, 1.5 m interaction, unlimited ordinary eight-second drinks of up to 100 hydration. |
+
+For a spawner with a prior success, the new deadline is the saved deadline plus the change in interval. An overdue deadline permits one ordinary attempt. A never-used spawner keeps its existing deadline. Deferrals retry on the existing decision cadence. The first successful placement starts a fresh interval. The human deadline is unchanged.
+
+[Download the recovery World Review](http://127.0.0.1:5272/api/export/review?range=recovery). The baseline is [4346114.9, 5555714.9) s and observation is [5555714.9, 6765314.9) s. An exact endpoint metric is due at tick 67,653,149. The review labels partial coverage until then and compares against the full baseline. The endpoint neither pauses nor changes the simulation. The historical [first month](http://127.0.0.1:5272/api/export/chronicle?id=d9f342595b6cd2c6bc9686a4c39bf59fe1eb7d90ce2e16e965c63d79db4865a8&revision=1) and [second month](http://127.0.0.1:5272/api/export/chronicle?id=3c05118fe95b8eea7ea858cf99e8c33d92f2063c93bb945dd3c6e0302a723885&revision=1) remain original records.
+
 ## Survival and Resource Intelligence
 
 Release `1.0.0-forever.20` migrated format 13 to 14 at tick **16,905,944**, elapsed **1690594.4000000001 s** on Day 20. The world ID is `e423f55c-b478-4664-897b-e5a8ba14c8c6` and the timeline remains `dd91f207-9411-4e05-9ee8-367cac36c644`. The matched rollback pair is in `artifacts/forever/upgrade-survival-20261213T103254036Z/before`. The old deployment is separately retained under `previous`. Use the controlled procedure below and a paused working copy only. The migration command for this release was

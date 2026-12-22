@@ -16,12 +16,15 @@ public sealed partial class ForagingController
             !BuilderDaytime(observation) || random.NextDouble() >= human.Human!.BuilderPreference)
             return null;
 
+        var settlement = builders.Settlements.FirstOrDefault(settlement => settlement.Id == homeId);
+        if (settlement?.NeedsWell == true)
+            return BuilderAt(human, home.Position, home.Radius, homeId, new StartConstructionRequest(homeId, BuildingKind.Well));
+
         var inventory = human.Inventory!;
-        var project = builders.Projects.Where(project => project.SettlementId == homeId && project.Result == BuildingKind.Shelter && !project.Completed)
-            .OrderBy(project => project.Id).FirstOrDefault();
+        var project = builders.Projects.Where(project => project.SettlementId == homeId && project.Result != BuildingKind.FarmPlot && !project.Completed)
+            .OrderByDescending(project => project.Result == BuildingKind.Well).ThenBy(project => project.Id).FirstOrDefault();
         if (project is null)
         {
-            var settlement = builders.Settlements.FirstOrDefault(settlement => settlement.Id == homeId);
             if (settlement is not null && settlement.PlannedCapacity < settlement.Population)
                 return BuilderAt(human, home.Position, home.Radius, homeId, new StartConstructionRequest(homeId));
             return DepositSurplusMaterials(builders, human);
@@ -31,7 +34,7 @@ public sealed partial class ForagingController
                 project.DeliveredMaterials.GetValueOrDefault(pair.Key) < pair.Value)
             .OrderBy(pair => pair.Key).ToArray();
         if (missing.Length == 0)
-            return BuilderAt(human, project.Position, 1.5, project.Id,
+            return BuilderAt(human, project.Position, project.InteractionRange, project.Id,
                 new BuildRequest(project.Id, human.Human!.DailyBehavior.ConstructionWorkChunkSeconds));
 
         if (inventory.Quantities.GetValueOrDefault(FoodType.StoneAxe) == 0 &&
@@ -69,7 +72,7 @@ public sealed partial class ForagingController
             var remaining = required - project.DeliveredMaterials.GetValueOrDefault(resource);
             var carried = inventory.Quantities.GetValueOrDefault(resource);
             if (carried > 0)
-                return BuilderAt(human, project.Position, 1.5, project.Id,
+                return BuilderAt(human, project.Position, project.InteractionRange, project.Id,
                     new DeliverMaterialRequest(project.Id, resource, Math.Min(carried, remaining)));
         }
         foreach (var (resource, required) in missing)

@@ -70,8 +70,13 @@ internal static class ReviewFacts
             b.AppendLine("- Mätdefinitioner kan ha ändrats vid en uppgradering. Jämför perioder med samma mätdefinitioner.");
         }
         b.AppendLine();
-        foreach (var boundary in (evidence.DefinitionChanges ?? []).Where(change => change.Type == "SurvivalConfigurationChanged"))
+        var definitions = evidence.DefinitionChanges ?? [];
+        var recovery = definitions.Where(change => change.Type == "EcologicalRecoveryConfigured").ToArray();
+        foreach (var boundary in definitions.Where(change => change.Type == "SurvivalConfigurationChanged" &&
+            !recovery.Any(next => next.SimulatedSeconds >= change.SimulatedSeconds && next.SimulatedSeconds <= from)))
             WriteSurvivalSettings(b, boundary, from);
+        foreach (var boundary in recovery)
+            ReviewState.RecoverySettings(b, boundary.Payload, boundary.SimulatedSeconds, from);
     }
 
     private static void WriteSurvivalSettings(StringBuilder b, HistorianDefinitionChange change, double from)
@@ -104,7 +109,7 @@ internal static class ReviewFacts
         var rows = 0;
         foreach (var record in milestones)
         {
-            var id = Id(record.Payload, record.Type == "FirstHumanSpawned" ? "animalId" : "individualId");
+            var id = Id(record.Payload, "individualId") ?? Id(record.Payload, "animalId");
             if (id is null) continue;
             var name = String(record.Payload, "displayName");
             b.Append($"- {Seconds(record.SimulatedSeconds)} — {Person(id.Value, name)} — {MilestoneLabel(record.Type)}");
@@ -201,6 +206,21 @@ internal static class ReviewFacts
                 b.Append($", kritisk vätskenivå {Share(hydration, observed)}");
         }
 
+        var endurance = Field(life, "endurance");
+        if (Double(endurance, "observedSeconds") is > 0 and double enduranceObserved)
+        {
+            b.Append($" · uthållighet uppmätt under {Seconds(enduranceObserved)}");
+            if (Double(endurance, "exhaustedSeconds") is double exhausted)
+                b.Append($", utmattad {Share(exhausted, enduranceObserved)}");
+            if (Double(endurance, "sprintSeconds") is double sprint)
+                b.Append($", sprint {Seconds(sprint)}");
+            if (Double(endurance, "recoverySeconds") is double recovery)
+                b.Append($", återhämtning {Seconds(recovery)}");
+        }
+        var burrows = Field(life, "burrows");
+        if (Double(burrows, "attempts") is > 0 and double attempts)
+            b.Append($" · gryt {Number(attempts)} flyktförsök, {Number(Double(burrows, "entries"))} inträden, {Number(Double(burrows, "exits"))} utträden, {Seconds(Double(burrows, "occupiedSeconds") ?? 0)} i skydd");
+
         var intentions = Field(life, "intentionSeconds");
         if (intentions.ValueKind == JsonValueKind.Object)
         {
@@ -223,6 +243,8 @@ internal static class ReviewFacts
                 readings.Add($"mättnad {Number(satiety)}");
             if (Double(item, "hydration") is double hydration)
                 readings.Add($"vätskenivå {Number(hydration)}");
+            if (Double(item, "endurance") is double reserve)
+                readings.Add($"uthållighet {Number(reserve)}{(Field(item, "exhausted").ValueKind == JsonValueKind.True ? " (utmattad)" : "")}");
             if (Field(item, "criticalSatiety").ValueKind == JsonValueKind.True)
                 readings.Add("kritisk mättnad");
             else if (Field(item, "hungry").ValueKind == JsonValueKind.True)
@@ -251,6 +273,9 @@ internal static class ReviewFacts
         "BuildersIntroduced" => "Materialinsamling, stenyxor och gemensamt byggande infördes",
         "AgricultureIntroduced" => "Vilda frökällor, odlingslotter och odling infördes",
         "SurvivalConfigurationChanged" => "Hotbedömning, spawners, fröreserver, resursåtervinning och platsminne fick nya regler",
+        "EcologicalRecoveryConfigured" => "Regler för uthållighet, gryt, spawners, jordbruk och brunnar infördes",
+        "FirstPredatorDeferral" => "Det första djuret fick vänta på en spawnplats med tillräckligt avstånd till rovdjur",
+        "FirstExpandedCropMatured" => "Den första grödan med utökat skördeutbyte mognade",
         "SaveMigrated" when Id(record.Payload, "formatVersion") is int format => $"Sparfilen migrerades till format {format}",
         "SaveMigrated" => "Sparfilen migrerades",
         "WorldExpanded" => "Världen utökades",
@@ -298,6 +323,14 @@ internal static class ReviewFacts
         "FirstFarmPlotEstablished" => "anlade den första odlingslotten",
         "FirstCropSown" => "sådde den första grödan",
         "FirstCultivatedCropHarvested" => "gjorde den första skörden",
+        "FirstBurrowEntry" => "gjorde det första inträdet i ett gryt",
+        "FirstBurrowExit" => "gjorde det första utträdet ur ett gryt",
+        "FirstBurrowEscapeAttempt" => "gjorde det första flyktförsöket till ett gryt",
+        "FirstExhaustion" => "blev den första individen som tömde uthållighetsreserven",
+        "FirstWellConstructionStarted" => "startade det första brunnsbygget",
+        "FirstWellCompleted" => "slutförde den första brunnen",
+        "FirstWellDrink" => "drack för första gången ur en brunn",
+        "FirstExpandedCropHarvested" => "skördade för första gången en gröda med utökat utbyte",
         _ => null
     };
 

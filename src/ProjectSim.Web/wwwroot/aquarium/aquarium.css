@@ -27,6 +27,8 @@ button:disabled { opacity: .5; cursor: default; }
 .presentation-error { top: auto; bottom: 12px; }
 [hidden] { display: none !important; }
 .world-summary { display: flex; align-items: center; justify-content: center; gap: 34px; min-height: 46px; padding: 6px 20px; border-top: 1px solid #ffffff0d; }
+.world-summary:has(.ecology-summary:not([hidden])) { flex-wrap: wrap; row-gap: 4px; }
+.ecology-summary { flex: 0 0 100%; margin: 0; text-align: center; color: #a4b7a0; font-size: 11px; }
 .summary-group, .counts { display: flex; align-items: center; gap: 20px; }
 .summary-group { gap: 16px; min-width: 0; }
 .summary-label { font-size: 11px; color: #8d9f8b; letter-spacing: .5px; text-transform: uppercase; }

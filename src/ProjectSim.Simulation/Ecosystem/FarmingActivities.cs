@@ -12,6 +12,7 @@ public sealed class SowCropActivity(int plotId) : Activity<EcosystemActorContext
 {
     private FarmPlot? plot;
     internal bool HasReservation { get; private set; }
+    internal int? CommittedFoodYield { get; private set; }
     public override int? TargetId => plotId;
     public override double? DurationSeconds => plot?.Crop.SowingSeconds;
 
@@ -25,6 +26,7 @@ public sealed class SowCropActivity(int plotId) : Activity<EcosystemActorContext
             Reason = "Plot unavailable, out of range, or insufficient seeds";
             return ActivityOutcome.Fail;
         }
+        CommittedFoodYield = plot.Crop.FoodYield;
         ReservePlot();
         context.World.LeaveShelter(animal);
         return ActivityOutcome.Continue;
@@ -36,16 +38,18 @@ public sealed class SowCropActivity(int plotId) : Activity<EcosystemActorContext
         HasReservation = true;
     }
 
-    internal bool RestorePlot(EcosystemActorContext context, bool reserved, double elapsed)
+    internal bool RestorePlot(EcosystemActorContext context, bool reserved, double elapsed, int? committedFoodYield)
     {
         plot = context.World.FindFarmPlot(plotId);
-        if (!reserved) return true;
+        if (!reserved) return committedFoodYield is null;
         if (!context.World.AccessibleFarmPlot(context.Animal, plot) || plot is not { State: PlotState.Prepared, SowingReserved: false } ||
-            elapsed + 1e-9 >= plot.Crop.SowingSeconds || context.Animal.Inventory!.Available < plot.Crop.RequiredSeeds ||
+            elapsed + 1e-9 >= plot.Crop.SowingSeconds || committedFoodYield is < 1 or > 100000 ||
+            context.Animal.Inventory!.Available < plot.Crop.RequiredSeeds ||
             !context.Animal.Inventory.Accepts(plot.Crop.SeedResource)) return false;
         // The saved inventory already excludes the reserved seeds. Recreate only the slots needed for a refund.
         for (var index = 0; index < plot.Crop.RequiredSeeds; index++)
             context.Animal.Inventory.TryReserveSlot(plot.Crop.SeedResource);
+        CommittedFoodYield = committedFoodYield ?? plot.Crop.FoodYield;
         ReservePlot();
         return true;
     }
@@ -59,7 +63,7 @@ public sealed class SowCropActivity(int plotId) : Activity<EcosystemActorContext
     protected override void OnComplete(EcosystemActorContext context)
     {
         Release(context.Animal, refund: false);
-        plot!.Sow(context.World.Clock.SimulatedSeconds, context.Animal.Id);
+        plot!.Sow(context.World.Clock.SimulatedSeconds, context.Animal.Id, CommittedFoodYield!.Value);
         context.World.RecordCropSown(context.Animal, plot);
     }
 
@@ -129,8 +133,9 @@ public sealed class HarvestCropActivity(int plotId, FoodType resource) : Activit
 
     protected override void OnComplete(EcosystemActorContext context)
     {
+        var yield = plot!.FoodYieldAtSowing!.Value;
         Release(context.Animal, collected: true);
-        context.World.RecordCropHarvested(context.Animal, plot!, resource);
+        context.World.RecordCropHarvested(context.Animal, plot, resource, yield);
     }
 
     protected override void OnAbort(EcosystemActorContext context) => Release(context.Animal, collected: false);

@@ -28,9 +28,12 @@ public sealed partial class EcosystemSimulation
         var immediate = ForagingController.InImmediateDanger(animal.Position, threats, ranges.Escape);
         var critical = ForagingController.CriticalThreatNeed(settings, animal.Satiety, animal.MaxSatiety,
             animal.Hydration, animal.Species.Hydration.MaxHydration);
+        if (animal.BurrowId is not null || kind == AnimalBehavior.BurrowRefuge)
+            return ApplyBurrowDecision(animal, execution, proposal, immediate, critical);
         var continuing = animal.Behavior.Kind == AnimalBehavior.Flee &&
             (!critical || immediate) &&
             (animal.Behavior.FleeUntil is double fleeUntil && now + 1e-9 < fleeUntil ||
+             (!animal.Exhausted || threats.Length > 0) &&
              execution.Current is MoveToActivity { Mode: MovementMode.Flee, Status: ActivityStatus.Running });
         if (kind == AnimalBehavior.Flee)
         {

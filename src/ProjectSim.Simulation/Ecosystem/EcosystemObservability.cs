@@ -35,11 +35,17 @@ public sealed record LifetimeStatistics(
     long BuildingsCompleted = 0, double ShelterOccupiedSeconds = 0, double ShelterRestingSeconds = 0, FarmingTotals? Agriculture = null)
 {
     public SurvivalTotals Survival { get; init; } = new();
+    public BurrowTotals Burrows { get; init; } = new();
+    public long WellsInitiated { get; init; }
+    public long WellsCompleted { get; init; }
+    public Dictionary<int, WaterUseTotal>? WaterBySource { get; init; }
+    public EnduranceTotals Endurance { get; init; }
 }
 
 public sealed record IndividualDiagnostic(double SimulatedSeconds, Position Position, double Satiety, double Hydration,
     AnimalBehavior Intention, string? Activity, string Kind, string? Reason, int[] ThreatIds, bool Hungry, bool Thirsty,
-    bool CriticalSatiety = false, bool CriticalHydration = false, double? ThreatDistance = null, int? DestinationId = null);
+    bool CriticalSatiety = false, bool CriticalHydration = false, double? ThreatDistance = null, int? DestinationId = null,
+    double? Endurance = null, bool Exhausted = false);
 
 public sealed record IndividualDeath(double SimulatedSeconds, double AgeSeconds, DeathCause Cause, Position Position,
     double Satiety, double Hydration, AnimalBehavior Intention, string? Activity, int? AttackerId, int? CarcassId,
@@ -60,7 +66,10 @@ public sealed record SpeciesObservabilityTotals(string Species, DaylightPhase Ph
     Dictionary<string, long> HuntingOutcomes, long NaturalBirths, long ArtificialSpawns, Dictionary<DeathCause, long> Deaths)
 {
     public SurvivalTotals Survival { get; init; } = new();
+    public long SpawnedDeaths { get; init; }
+    public double SpawnedSurvivalSeconds { get; init; }
     public Dictionary<string, double> IntentionSeconds { get; init; } = [];
+    public EnduranceTotals Endurance { get; init; }
 }
 
 public sealed record ResourceTransferTotal(int StorageEntityId, FoodType FoodType, long Deposited, long Withdrawn,
@@ -68,10 +77,29 @@ public sealed record ResourceTransferTotal(int StorageEntityId, FoodType FoodTyp
 public sealed record ObservabilityTotals(double InstrumentedSinceSeconds, SpeciesObservabilityTotals[] Species,
     ResourceTransferTotal[] Transfers, BuilderObservabilityTotals? Builders = null, FarmingTotals? Agriculture = null);
 public sealed record ObservabilityCheckpoint(ObservabilityTotals Totals, IndividualLifecycleRecord[] PendingLifecycleRecords,
-    BuilderMilestone[]? PendingBuilderEvents = null, FarmingMilestone[]? PendingAgricultureEvents = null);
+    BuilderMilestone[]? PendingBuilderEvents = null, FarmingMilestone[]? PendingAgricultureEvents = null,
+    string[]? RecoveryFirsts = null, RecoveryEvent[]? PendingRecoveryEvents = null);
+
+public sealed record RecoveryEvent(string Type, long Tick, double SimulatedSeconds, int EntityId, int? AnimalId);
 
 public sealed partial class EcosystemSimulation
 {
+    private readonly HashSet<string> recoveryFirsts = new(StringComparer.Ordinal);
+    private readonly List<RecoveryEvent> recoveryEvents = [];
+
+    internal void RecoveryMilestone(string type, int entityId, int? animalId = null)
+    {
+        if (recoveryFirsts.Add(type))
+            recoveryEvents.Add(new(type, Clock.Tick, Clock.SimulatedSeconds, entityId, animalId));
+    }
+
+    public RecoveryEvent[] DrainRecoveryEvents()
+    {
+        var result = recoveryEvents.ToArray();
+        recoveryEvents.Clear();
+        return result;
+    }
+
     private readonly Dictionary<int, IndividualHistory> individuals = [];
     private readonly Dictionary<int, double> nextDiagnosticAt = [];
     private readonly List<IndividualLifecycleRecord> lifecycleRecords = [];
@@ -81,13 +109,17 @@ public sealed partial class EcosystemSimulation
 
     public ObservabilityTotals ObservabilityTotals => new(instrumentedSinceSeconds,
         observabilitySpecies.Values.OrderBy(row => row.Species, StringComparer.Ordinal).ThenBy(row => row.Phase)
-            .Select(DetachSpeciesTotals).ToArray(),
+            .Select(row => DetachSpeciesTotals(row) with { Endurance = enduranceBySpecies.GetValueOrDefault((row.Species, row.Phase)) })
+            .ToArray(),
         observabilityTransfers.Values.OrderBy(row => row.StorageEntityId).ThenBy(row => row.FoodType)
             .ThenBy(row => row.Species, StringComparer.Ordinal).ThenBy(row => row.Phase).ToArray(), BuilderTotals,
         Config.Agriculture is null ? null : AgricultureTotals);
 
     public IndividualHistory? InspectIndividual(int id) => individuals.TryGetValue(id, out var individual)
-        ? DetachIndividual(individual) : null;
+        ? DetachIndividual(WithEnduranceHistory(individual, animalById[id])) : null;
+
+    private static IndividualHistory WithEnduranceHistory(IndividualHistory individual, Animal animal) =>
+        individual with { Lifetime = individual.Lifetime with { Endurance = animal.EnduranceHistory } };
 
     public IndividualLifecycleRecord[] DrainLifecycleRecords()
     {
@@ -105,6 +137,7 @@ public sealed partial class EcosystemSimulation
         Lifetime = individual.Lifetime with
         {
             Survival = individual.Lifetime.Survival.Detach(),
+            WaterBySource = individual.Lifetime.WaterBySource is { } uses ? new(uses) : null,
             IntentionSeconds = new(individual.Lifetime.IntentionSeconds), ActivitySeconds = new(individual.Lifetime.ActivitySeconds),
             FoodConsumed = new(individual.Lifetime.FoodConsumed), OffspringIds = individual.Lifetime.OffspringIds.ToArray(),
             HuntingOutcomes = new(individual.Lifetime.HuntingOutcomes), Gathered = new(individual.Lifetime.Gathered),
@@ -303,7 +336,7 @@ public sealed partial class EcosystemSimulation
             animal.Satiety < animal.Species.HungerThreshold, animal.Hydration < animal.Species.Hydration.ThirstThreshold,
             animal.Satiety < animal.MaxSatiety * Config.Diagnostics.CriticalReserveFraction,
             animal.Hydration < animal.Species.Hydration.MaxHydration * Config.Diagnostics.CriticalReserveFraction,
-            NearestThreat(animal), animal.MemoryDestination?.EntityId ?? animal.Behavior.TargetId);
+            NearestThreat(animal), animal.MemoryDestination?.EntityId ?? animal.Behavior.TargetId, animal.Endurance, animal.Exhausted);
         var cutoff = Clock.SimulatedSeconds - Config.Diagnostics.WindowSeconds;
         individuals[animal.Id] = individual with
         { Diagnostics = individual.Diagnostics.Where(row => row.SimulatedSeconds >= cutoff).Append(diagnostic).TakeLast(Config.Diagnostics.Capacity).ToArray() };
@@ -314,7 +347,8 @@ public sealed partial class EcosystemSimulation
         var individual = individuals[animal.Id];
         var last = individual.Diagnostics.LastOrDefault();
         var activity = Actor(animal.Id).Execution.Current;
-        var changed = last is not null && (last.Intention != animal.Behavior.Kind || last.Activity != activity?.Name);
+        var changed = last is not null && (last.Intention != animal.Behavior.Kind || last.Activity != activity?.Name ||
+            last.Exhausted != animal.Exhausted);
         if (changed || Clock.SimulatedSeconds + 1e-9 >= nextDiagnosticAt.GetValueOrDefault(animal.Id))
         {
             CaptureDiagnostic(animal, changed ? "Transition" : "Sample", activity?.Reason);
@@ -336,9 +370,16 @@ public sealed partial class EcosystemSimulation
     private void RecordIndividualDeath(Animal animal, IndividualDeath death)
     {
         CaptureDiagnostic(animal, "Death", animal.DeathCause?.ToString());
-        var individual = individuals[animal.Id] with { Death = DeathDistances(animal, death) };
+        var individual = WithEnduranceHistory(individuals[animal.Id], animal) with { Death = DeathDistances(animal, death) };
         lifecycleRecords.Add(new("Death", Clock.SimulatedSeconds, DetachIndividual(individual), Clock.Tick));
-        Add(SpeciesTotals(animal, WorldTime.Phase).Deaths, death.Cause, 1);
+        var totals = SpeciesTotals(animal, WorldTime.Phase);
+        Add(totals.Deaths, death.Cause, 1);
+        if (animal.Origin == AnimalOrigin.Spawned)
+            observabilitySpecies[(animal.Species.Name, WorldTime.Phase)] = totals with
+            {
+                SpawnedDeaths = totals.SpawnedDeaths + 1,
+                SpawnedSurvivalSeconds = totals.SpawnedSurvivalSeconds + death.AgeSeconds
+            };
         individuals.Remove(animal.Id);
         nextDiagnosticAt.Remove(animal.Id);
     }
@@ -347,8 +388,15 @@ public sealed partial class EcosystemSimulation
     {
         instrumentedSinceSeconds = saved?.Totals.InstrumentedSinceSeconds ?? Clock.SimulatedSeconds;
         if (saved is null) return;
+        recoveryFirsts.UnionWith(saved.RecoveryFirsts ?? []);
+        recoveryEvents.AddRange(saved.PendingRecoveryEvents ?? []);
         RestoreBuilderObservability(saved);
-        foreach (var row in saved.Totals.Species) observabilitySpecies.Add((row.Species, row.Phase), DetachSpeciesTotals(row));
+        foreach (var row in saved.Totals.Species)
+        {
+            var key = (row.Species, row.Phase);
+            observabilitySpecies.Add(key, DetachSpeciesTotals(row));
+            enduranceBySpecies.Add(key, row.Endurance);
+        }
         foreach (var row in saved.Totals.Transfers) observabilityTransfers.Add((row.StorageEntityId, row.FoodType, row.Species, row.Phase), row);
         lifecycleRecords.AddRange(saved.PendingLifecycleRecords.Select(record => record with { Individual = DetachIndividual(record.Individual) }));
     }
@@ -365,6 +413,7 @@ public sealed partial class EcosystemSimulation
             individual.Diagnostics.Length > Config.Diagnostics.Capacity)
             throw new InvalidDataException($"Invalid individual history for animal {animal.Id}.");
         ValidateIndividual(individual, animal);
+        animal.EnduranceHistory = individual.Lifetime.Endurance;
         individuals.Add(animal.Id, individual);
         nextDiagnosticAt[animal.Id] = individual.Diagnostics.LastOrDefault()?.SimulatedSeconds + Config.Diagnostics.SampleIntervalSeconds ?? Clock.SimulatedSeconds;
     }
@@ -373,10 +422,14 @@ public sealed partial class EcosystemSimulation
     {
         var lifetime = individual.Lifetime;
         Require(lifetime.Agriculture is null or { Valid: true }, "Invalid individual agriculture totals.");
+        Require(lifetime.WellsInitiated >= 0 && lifetime.WellsCompleted >= 0 && ValidWaterUses(lifetime.WaterBySource),
+            "Invalid individual well or water use totals.");
         double[] durations = [lifetime.InstrumentedSinceSeconds, lifetime.ObservedSeconds, lifetime.DistanceTraveled,
             lifetime.HungrySeconds, lifetime.ThirstySeconds, lifetime.CriticalSatietySeconds, lifetime.CriticalHydrationSeconds,
             lifetime.HydrationReceived, lifetime.HomeSeconds, lifetime.AwaySeconds, lifetime.ConstructionWorkSeconds,
-            lifetime.ShelterOccupiedSeconds, lifetime.ShelterRestingSeconds];
+            lifetime.ShelterOccupiedSeconds, lifetime.ShelterRestingSeconds, lifetime.Endurance.ObservedSeconds,
+            lifetime.Endurance.ReserveUnitSeconds, lifetime.Endurance.SprintSeconds, lifetime.Endurance.ExhaustedSeconds,
+            lifetime.Endurance.RecoverySeconds];
         // Lifetime adds fractional ticks repeatedly. The clock multiplies tick by duration.
         // Allow sub-millisecond roundoff on long lives, always below a fraction of a tick.
         var elapsed = Clock.SimulatedSeconds - lifetime.InstrumentedSinceSeconds;
@@ -397,6 +450,7 @@ public sealed partial class EcosystemSimulation
             Require(Nonnegative(diagnostic.SimulatedSeconds) && diagnostic.SimulatedSeconds >= previous &&
                 diagnostic.SimulatedSeconds <= Clock.SimulatedSeconds && Bounds.Contains(diagnostic.Position) &&
                 Nonnegative(diagnostic.Satiety) && Nonnegative(diagnostic.Hydration) && Enum.IsDefined(diagnostic.Intention) &&
+                (diagnostic.Endurance is not double reserve || Nonnegative(reserve)) &&
                 diagnostic.ThreatIds.All(ValidTargetId), $"Invalid diagnostic history for animal {animal.Id}.");
             previous = diagnostic.SimulatedSeconds;
         }

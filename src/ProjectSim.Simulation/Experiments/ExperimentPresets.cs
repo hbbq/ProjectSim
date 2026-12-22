@@ -59,7 +59,8 @@ public static class ExperimentPresets
             Spawners=[new() { Species="Species C",Position=new(56,40),SpawnRadius=4,MinimumPopulation=1,DecisionIntervalSeconds=30 }]
         }),
         new ExperimentPreset("The First Builders",ForeverWorldBuilders.LabConfig),
-        new ExperimentPreset("The First Farmers",ForeverWorldAgriculture.LabConfig)
+        new ExperimentPreset("The First Farmers",ForeverWorldAgriculture.LabConfig),
+        new ExperimentPreset("Ecological Recovery",EcologicalRecovery.LabConfig)
     });
     public static ExperimentPreset Default => All[4];
 }

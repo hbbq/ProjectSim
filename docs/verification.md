@@ -1,5 +1,11 @@
 # Verification
 
+## Ecological recovery (format 15)
+
+The solution build and all 118 executable tests passed on 2026-12-22. The recovery tests cover cost-preserving flight, split-tick exhaustion, walking pursuit, rest recovery, burrow knowledge and capacity, escape and occupancy round trips, death and removal, unsafe spawn deferral, deadlines, large partial harvests, reserved sowings, cooperative well deliveries, drinking and restoration. Review tests separate spawn cohorts from earlier arrivals and check counter deltas and exact interval endpoints.
+
+Run `npm run test:browser` against BQ Lab. The suite passed the real asynchronous Ecological Recovery preset and fixture checks for both renderers. For a deployed read-only check, set `PROJECTSIM_URL=http://127.0.0.1:5272` and leave `PROJECTSIM_DISPOSABLE` unset. A disposable migration rehearsal at tick 55,540,287 preserved existing checkpoint fields, the journal prefix and all 333 Chronicle files. The actual deployment repeated the comparison at tick 55,557,149. The installed read-only browser suite passed while paused. Both historical month revision links and the recovery comparison returned HTTP 200. The early 81,302-byte World Review took about 35 seconds to generate against the local archive. A copied running checkpoint validated at tick 55,560,622 with water consumption, a partially built well and active farm expansion. A second copy at tick 55,566,621 restored the completed well, its first drink and ten plots. BQ reported both services managed and ready. Its final snapshot restore returned code 3 because the deployed process replaced the original PID and was left running.
+
 From `D:/SC/BQ/ProjectSim`:
 
 ~~~powershell

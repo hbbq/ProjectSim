@@ -4,9 +4,9 @@ ProjectSim is a small .NET simulation sandbox. The same viewer and command-line 
 
 ## Environments
 
-[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven water sources, four species with population spawners, 18 wood trees, 12 stone deposits, and shared food and material storage at First Settlement. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
+[ProjectSim Lab](http://127.0.0.1:5271) runs resettable experiments through BQ service `projectsim`. [Forever World](http://127.0.0.1:5272) is a persistent deployed world running through `projectsim-world`. It shares the viewer and simulation code with Lab and uses a separate published binary and save directory. Forever World resumes at its saved playback speed and uses Asynchronous decisions for every actor. Its 96 × 72 m world has 28 apple trees, 20 berry bushes, seven natural water sources, eight burrows, four species with population spawners, 18 wood trees, 12 stone deposits, and shared food and material storage at First Settlement. See the [Forever World operations guide](docs/forever-world.md) for initialization, saving, deployment, migration and rollback.
 
-The [survival upgrade and observation interval](docs/forever-world.md#survival-and-resource-intelligence) describe the active spawner cooldowns, seed reserve, memory limits and exact next World Review export.
+Choose **Ecological Recovery** in Lab to try sprint endurance, local burrow discovery, distributed animal spawns and cooperative well construction. In this preset and Forever .21, new sowings yield 48 vegetables. The [release notes](docs/forever-world.md#ecological-recovery-and-agricultural-expansion) document the preserved crops and spawner deadlines. The [14-day World Review](http://127.0.0.1:5272/api/export/review?range=recovery) compares the observation window with the previous fortnight.
 
 ## Markdown exports
 
@@ -74,6 +74,7 @@ Open [ProjectSim Lab](http://127.0.0.1:5271). It starts paused on **Population D
 | --- | --- |
 | The First Builders | Autonomous material gathering, crafting and shelter construction |
 | The First Farmers | Wild seed gathering, cultivation and reusable farm plots |
+| Ecological Recovery | Asynchronous endurance, refuge, distributed spawners, expanded cultivation and wells |
 | Abundant ecosystem | Rapid growth and later food pressure |
 | Limited ecosystem | Slow food renewal and starvation |
 | Apple competition | Two species seeking the same apples |

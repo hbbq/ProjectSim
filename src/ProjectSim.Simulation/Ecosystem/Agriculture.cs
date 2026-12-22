@@ -19,16 +19,21 @@ public sealed record CropDefinition
 public sealed record AgricultureConfig
 {
     public CropDefinition Crop { get; init; } = new();
+    public int MinimumPlots { get; init; } = 1;
+    public double PlacementRadiusMultiplier { get; init; } = 1;
     public int HumansPerPlot { get; init; } = 2;
     public double SeedReserveMultiplier { get; init; } = 2;
     public double Preference { get; init; } = .45;
     public double EstablishmentSeconds { get; init; } = 180;
 
+    internal int TargetPlots(int population) => Math.Max(MinimumPlots, (population + HumansPerPlot - 1) / HumansPerPlot);
+
     internal void Validate()
     {
         static bool Duration(double seconds) => double.IsFinite(seconds) && seconds is >= .001 and <= 1000000;
-        if (HumansPerPlot is < 1 or > 10000 || !double.IsFinite(Preference) || Preference is < 0 or > 1 ||
+        if (MinimumPlots is < 1 or > 10000 || HumansPerPlot is < 1 or > 10000 || !double.IsFinite(Preference) || Preference is < 0 or > 1 ||
             !double.IsFinite(SeedReserveMultiplier) || SeedReserveMultiplier is < 0 or > 100 ||
+            !double.IsFinite(PlacementRadiusMultiplier) || PlacementRadiusMultiplier is < 1 or > 3 ||
             !Duration(EstablishmentSeconds) || Crop is not { SeedResource: FoodType.RootVegetableSeed, FoodResource: FoodType.RootVegetable,
                 RequiredSeeds: >= 1 and <= 100000, FoodYield: >= 1 and <= 100000, SeedYield: >= 1 and <= 100000 } ||
             !Duration(Crop.SowingSeconds) || !Duration(Crop.GrowthDurationSeconds) || !Duration(Crop.HarvestSecondsPerUnit))
@@ -49,6 +54,7 @@ public sealed class FarmPlot(int id, Position position, int settlementId, CropDe
     public PlotState State { get; private set; }
     public double? SownAt { get; private set; }
     public int? SownById { get; private set; }
+    public int? FoodYieldAtSowing { get; private set; }
     internal bool SowingReserved { get; set; }
     private int foodLeft;
     private int seedsLeft;
@@ -56,18 +62,19 @@ public sealed class FarmPlot(int id, Position position, int settlementId, CropDe
     private int seedsReserved;
     internal int AvailableFood => foodLeft - foodReserved;
 
-    internal void Sow(double now, int sower)
+    internal void Sow(double now, int sower, int committedFoodYield)
     {
         State = PlotState.Growing;
         SownAt = now;
         SownById = sower;
+        FoodYieldAtSowing = committedFoodYield;
     }
 
     internal bool Mature(double now)
     {
         if (State != PlotState.Growing || now + 1e-9 < SownAt!.Value + Crop.GrowthDurationSeconds) return false;
         State = PlotState.ReadyToHarvest;
-        foodLeft = Crop.FoodYield;
+        foodLeft = FoodYieldAtSowing!.Value;
         seedsLeft = Crop.SeedYield;
         return true;
     }
@@ -101,6 +108,7 @@ public sealed class FarmPlot(int id, Position position, int settlementId, CropDe
         State = PlotState.Prepared;
         SownAt = null;
         SownById = null;
+        FoodYieldAtSowing = null;
     }
 
     internal FarmPlotState Observe(double now)
@@ -109,25 +117,26 @@ public sealed class FarmPlot(int id, Position position, int settlementId, CropDe
         var progress = State == PlotState.ReadyToHarvest ? 1 : Math.Clamp(elapsed / Crop.GrowthDurationSeconds, 0, 1);
         return new(Id, Position, SettlementId, Crop.FoodResource, State, SownAt, elapsed, progress,
             State == PlotState.Growing ? Math.Max(0, Crop.GrowthDurationSeconds - elapsed) : null,
-            foodLeft - foodReserved, seedsLeft - seedsReserved, InteractionRange, SowingReserved, Size);
+            foodLeft - foodReserved, seedsLeft - seedsReserved, InteractionRange, SowingReserved, Size, FoodYieldAtSowing ?? Crop.FoodYield);
     }
 
-    internal FarmPlotCheckpoint Capture() => new(Id, Position, SettlementId, State, SownAt, SownById, foodLeft, seedsLeft);
+    internal FarmPlotCheckpoint Capture() => new(Id, Position, SettlementId, State, SownAt, SownById, foodLeft, seedsLeft, FoodYieldAtSowing);
     internal static FarmPlot Restore(FarmPlotCheckpoint saved, CropDefinition crop) =>
         new(saved.Id, saved.Position, saved.SettlementId, crop)
         {
             State = saved.State, SownAt = saved.SownAt, SownById = saved.SownById,
-            foodLeft = saved.FoodLeft, seedsLeft = saved.SeedsLeft
+            foodLeft = saved.FoodLeft, seedsLeft = saved.SeedsLeft,
+            FoodYieldAtSowing = saved.State == PlotState.Prepared ? null : saved.FoodYieldAtSowing ?? crop.FoodYield
         };
 }
 
 public sealed record FarmPlotState(int Id, Position Position, int SettlementId, FoodType CropType, PlotState State, double? SownAt,
     double ElapsedGrowthSeconds, double GrowthProgress, double? SecondsUntilMaturity, int RemainingFood, int RemainingSeeds,
-    double InteractionRange, bool SowingReserved, double Size);
+    double InteractionRange, bool SowingReserved, double Size, int FoodYield = 12);
 public sealed record FarmPlotCheckpoint(int Id, Position Position, int SettlementId, PlotState State, double? SownAt,
-    int? SownById, int FoodLeft, int SeedsLeft);
+    int? SownById, int FoodLeft, int SeedsLeft, int? FoodYieldAtSowing = null);
 public sealed record SettlementFarmState(int Id, int Population, int PlannedPlots, bool HasActiveProject,
-    int ObservedCarriedSeeds = 0, int LargestObservedOtherSeedHolding = 0);
+    int ObservedCarriedSeeds = 0, int LargestObservedOtherSeedHolding = 0, int TargetPlots = 1, bool HasAvailablePlotSite = true);
 public sealed record AgricultureObservation(AgricultureConfig Settings, IReadOnlyList<FarmPlotState> Plots,
     IReadOnlyList<SettlementFarmState> Settlements, IReadOnlyList<ConstructionProjectState> Projects,
     IReadOnlyList<InventoryContainerState> SeedStorages);
@@ -167,9 +176,13 @@ public sealed partial class EcosystemSimulation
                             Within(observer.Position, human.Position, observer.Species.Perception.SameSpecies) &&
                             human.Species.Name == observer.Species.Name))
                     .Select(human => (human.Id, Seeds: human.Inventory!.Quantity(settings.Crop.SeedResource))).ToArray();
-                return new SettlementFarmState(settlement.Id, HomePopulation(settlement.Id), PlannedFarmPlots(settlement.Id),
-                    HasActiveFarmProject(settlement.Id), holdings.Sum(holding => holding.Seeds),
-                    holdings.Where(holding => holding.Id != observer?.Id).Select(holding => holding.Seeds).DefaultIfEmpty().Max());
+                var population = HomePopulation(settlement.Id);
+                var target = settings.TargetPlots(population);
+                var planned = PlannedFarmPlots(settlement.Id);
+                var activeProject = HasActiveFarmProject(settlement.Id);
+                return new SettlementFarmState(settlement.Id, population, planned, activeProject, holdings.Sum(holding => holding.Seeds),
+                    holdings.Where(holding => holding.Id != observer?.Id).Select(holding => holding.Seeds).DefaultIfEmpty().Max(),
+                    target, !activeProject && planned < target && FindConstructionSite(settlement, BuildingKind.FarmPlot).HasValue);
             }).ToArray()),
             Array.AsReadOnly(projects.Where(project => project.Result == BuildingKind.FarmPlot && Knows(project.SettlementId)).Select(project => project.Observe()).ToArray()),
             Array.AsReadOnly(seedStorages.ToArray()));
@@ -189,7 +202,8 @@ public sealed partial class EcosystemSimulation
             foreach (var y in new[] { position.Y - half, position.Y + half })
             {
                 var corner = new Position(x, y);
-                if (!Bounds.Contains(corner) || !home.Contains(corner)) return false;
+                if (!Bounds.Contains(corner) || corner.DistanceTo(home.Position) > home.Radius * Config.Agriculture!.PlacementRadiusMultiplier)
+                    return false;
             }
         bool Clear(Position obstacle)
         {
@@ -213,11 +227,12 @@ public sealed partial class EcosystemSimulation
         foreach (var state in farms!)
         {
             addId(state.Id);
+            var committedYield = state.FoodYieldAtSowing ?? crop.FoodYield;
             Require(FindSettlement(state.SettlementId) is { } home && CanPlaceFarmPlot(state.Position, home) &&
-                state.FoodLeft >= 0 && state.FoodLeft <= crop.FoodYield && state.SeedsLeft >= 0 && state.SeedsLeft <= crop.SeedYield &&
+                committedYield is >= 1 and <= 100000 && state.FoodLeft >= 0 && state.FoodLeft <= committedYield && state.SeedsLeft >= 0 && state.SeedsLeft <= crop.SeedYield &&
                 (state.State switch
                 {
-                    PlotState.Prepared => state.SownAt is null && state.SownById is null && state.FoodLeft + state.SeedsLeft == 0,
+                    PlotState.Prepared => state.FoodYieldAtSowing is null && state.SownAt is null && state.SownById is null && state.FoodLeft + state.SeedsLeft == 0,
                     PlotState.Growing => ValidSowingHistory() && state.SownAt!.Value + crop.GrowthDurationSeconds > Clock.SimulatedSeconds + 1e-9 &&
                         state.FoodLeft + state.SeedsLeft == 0,
                     PlotState.ReadyToHarvest => ValidSowingHistory() && state.SownAt!.Value + crop.GrowthDurationSeconds <= Clock.SimulatedSeconds + 1e-9 &&
@@ -234,7 +249,6 @@ public sealed partial class EcosystemSimulation
     {
         foreach (var plot in farmPlots)
             if (plot.Mature(Clock.SimulatedSeconds))
-                RecordFarming(animalById.GetValueOrDefault(plot.SownById!.Value),
-                    new(CropsMatured: 1, FoodProduced: plot.Crop.FoodYield));
+                RecordCropMatured(plot);
     }
 }

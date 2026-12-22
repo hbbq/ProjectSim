@@ -1,4 +1,4 @@
-import { WorldMap, sourceSprite, speciesSprite, worldTimeLabel } from './world-map.js';
+import { WorldMap, sourceSprite, speciesSprite, spriteUrl, worldTimeLabel } from './world-map.js';
 
 import { bindExport, exportBounds } from './export.js';
 
@@ -182,7 +182,7 @@ function settlementLabel(id) {
   return settlement ? `${settlement.name} (${id})` : id;
 }
 function builderCollections() {
-  return { material: state?.builders?.sources, project: state?.builders?.projects, shelter: state?.builders?.shelters, plot: state?.agriculture?.plots };
+  return { material: state?.builders?.sources, project: state?.builders?.projects, shelter: state?.builders?.shelters, plot: state?.agriculture?.plots, burrow: state?.burrows };
 }
 function experimentName(value) {
   return value === 'AppleWorld' ? 'Apple World' : 'Population Dynamics';
@@ -356,6 +356,17 @@ function renderConfig() {
       for (const field of hydrationFields) numberField(hydration.grid, species.hydration, prefix + 'hydration.', field);
       hydration.details.classList.add('full');
       section.grid.append(hydration.details);
+    }
+    if (species.endurance) {
+      const endurance = group('Endurance', false, `endurance-${index}`);
+      for (const field of [
+        ['maximum', 'Maximum endurance', .001, 1000000],
+        ['sprintCostPerSecond', 'Sprint cost per simulated second', .001, 1000000],
+        ['restRecoveryPerSecond', 'Rest recovery per simulated second', .001, 1000000],
+        ['resumeSprintFraction', 'Reserve fraction needed to resume sprinting', .001, 1]
+      ]) numberField(endurance.grid, species.endurance, prefix + 'endurance.', field);
+      endurance.details.classList.add('full');
+      section.grid.append(endurance.details);
     }
     if (species.human) {
       const human = group('Human resources', false, `human-${index}`);
@@ -556,7 +567,7 @@ function legend(containerId, entries) {
     const span = document.createElement('span');
     const swatch = document.createElement(entry.sprite ? 'img' : 'i');
     if (entry.sprite) {
-      swatch.src = `/sprites/${entry.sprite}.svg`;
+      swatch.src = spriteUrl(entry.sprite);
       swatch.alt = '';
       if (entry.className) swatch.className = entry.className;
     } else {
@@ -647,6 +658,12 @@ function render() {
   const cultivatedFood = (state.agriculture?.plots ?? []).reduce((total, plot) => total + plot.remainingFood, 0);
   $('foodValue').textContent = state.sources.reduce((total, source) => total + source.food, 0) + cultivatedFood;
   $('foodTypesValue').textContent = ['Apple', 'Berry', 'Meat', ...(state.agriculture ? ['RootVegetable'] : [])].map(type => `${type === 'RootVegetable' ? cultivatedFood : state.sources.filter(source => source.foodType === type).reduce((total, source) => total + source.food, 0)} ${foodNames[type].toLowerCase()}`).join(' \u00b7 ');
+  const cropProduction = $('cropProductionValue');
+  cropProduction.hidden = !state.agriculture || !state.agricultureTotals;
+  if (!cropProduction.hidden) {
+    const { foodProduced, foodHarvested } = state.agricultureTotals;
+    cropProduction.textContent = `${foodProduced} root vegetables produced · ${foodHarvested} harvested since records began`;
+  }
   $('statusBadge').textContent = state.executionState === 'WaitingForDecisions'
     ? (forever ? 'Running · waiting for decisions' : 'Waiting for decisions')
     : state.executionState;
@@ -668,7 +685,8 @@ function render() {
     for (const plot of state.agriculture?.plots ?? []) selector.add(new Option(`Farm plot ${plot.id}`, `plot:${plot.id}`));
     for (const shelter of state.builders?.shelters ?? []) selector.add(new Option(`Shelter ${shelter.id}`, `shelter:${shelter.id}`));
     for (const source of state.sources) selector.add(new Option(`${sourceNames[source.kind] ?? source.kind} ${source.id}`, `source:${source.id}`));
-    for (const source of state.waterSources ?? []) selector.add(new Option(`Water source ${source.id}`, `water:${source.id}`));
+    for (const burrow of state.burrows ?? []) selector.add(new Option(`Burrow ${burrow.id}`, `burrow:${burrow.id}`));
+    for (const source of state.waterSources ?? []) selector.add(new Option(`${source.settlementId == null ? 'Water source' : 'Well'} ${source.id}`, `water:${source.id}`));
     for (const container of state.containers ?? []) selector.add(new Option(`${containerName(container)} ${container.id}`, `container:${container.id}`));
     for (const spawner of spawners) selector.add(new Option(`${spawner.species} · Spawner ${spawner.id}`, `spawner:${spawner.id}`));
     for (const animal of state.animals.filter(animal => animal.isAlive)) selector.add(new Option(individualLabel(animal), `animal:${animal.id}`));
@@ -698,6 +716,13 @@ function render() {
     ...state.config.species.map((species, index) => ({ label: species.name, sprite: speciesSprite(species.name, index) })),
     ...(spawners.length ? [{ label: 'Spawner', sprite: 'spawner' }] : []),
     { label: 'Water source', sprite: 'water' },
+    ...((state.waterSources ?? []).some(source => source.settlementId != null) ||
+      (state.builders?.projects ?? []).some(project => project.result === 'Well') ? [{ label: 'Well', sprite: 'well' }] : []),
+    ...((state.burrows?.length ?? 0) ? [{ label: 'Burrow (occupants at entrance)', sprite: 'burrow' }] : []),
+    ...(living.some(animal => animal.maxEndurance > 0) ? [
+      { label: 'Endurance', color: '#b5b477' },
+      { label: 'Exhausted', color: '#a84a30' }
+    ] : []),
     ...((state.builders?.sources ?? []).some(source => source.resource === 'Wood') ? [{ label: 'Wood tree', sprite: 'wood' }] : []),
     ...((state.builders?.sources ?? []).some(source => source.resource === 'Stone') ? [{ label: 'Stone deposit', sprite: 'stone' }] : []),
     ...((state.builders?.sources ?? []).some(source => source.resource === 'RootVegetableSeed') ? [{ label: 'Wild root vegetable plant', sprite: 'wild-seeds' }] : []),
@@ -733,7 +758,8 @@ function renderInspector() {
     : kind === 'project' ? `${entity.result} construction ${entity.id}`
     : kind === 'shelter' ? `Shelter ${entity.id}`
     : kind === 'plot' ? `Farm plot ${entity.id}`
-    : kind === 'water' ? `Water source ${entity.id}`
+    : kind === 'burrow' ? `Burrow ${entity.id}`
+    : kind === 'water' ? `${entity.settlementId == null ? 'Water source' : 'Well'} ${entity.id}`
     : kind === 'settlement' ? entity.name
     : kind === 'animal' ? individualLabel(entity) : `Spawner ${entity.id} - ${entity.species}`;
   panel.append(title);
@@ -757,6 +783,8 @@ function renderInspector() {
       ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
       ['Radius', `${format(entity.radius)} m`],
       ['Associated entities', associated.join(', ') || 'None'],
+      ...((state.agriculture?.settlements ?? []).filter(farm => farm.id === entity.id && farm.targetPlots != null)
+        .map(farm => ['Planned / target farm plots', `${farm.plannedPlots} / ${farm.targetPlots}`])),
       ['Living inhabitants', `${entity.inhabitantIds.length} (${entity.inhabitantIds.join(', ') || 'None'})`],
       ['Inhabitants currently within settlement', `${entity.inhabitantsAtHomeIds.length} (${entity.inhabitantsAtHomeIds.join(', ') || 'None'})`]
     ];
@@ -793,6 +821,7 @@ function renderInspector() {
       ['Elapsed growth', `${format(entity.elapsedGrowthSeconds ?? 0)} sim s`],
       ['Growth progress', `${format(100 * (entity.growthProgress ?? 0))}%`],
       ['Time until maturity', entity.state === 'Prepared' ? 'Awaiting sowing' : `${format(entity.secondsUntilMaturity ?? 0)} sim s`],
+      ...(entity.foodYield == null ? [] : [['Crop yield when fully grown', entity.foodYield]]),
       ['Remaining harvestable food', entity.remainingFood],
       ['Remaining harvestable seeds', entity.remainingSeeds],
       ['Sowing reservation', entity.sowingReserved ? 'In progress' : 'Available'],
@@ -808,6 +837,18 @@ function renderInspector() {
         return person ? individualLabel(person) : String(id);
       }).join(', ') || 'Empty'],
       ['Resting benefit', '0.5x basal energy and water consumption while resting inside']
+    ];
+  } else if (kind === 'burrow') {
+    const occupants = entity.occupantIds ?? [];
+    rows = [
+      ['Position (m)', `${format(entity.position.x)}, ${format(entity.position.y)}`],
+      ['Occupancy / capacity', `${occupants.length} / ${entity.capacity}`],
+      ['Occupants', occupants.join(', ') || 'Empty'],
+      ['Discovery radius', `${format(entity.detectionRange)} m`],
+      ['Entry radius', `${format(entity.interactionRange)} m`],
+      ['Escape attempts', entity.totals?.attempts],
+      ['Entries / exits', `${entity.totals?.entries ?? 0} / ${entity.totals?.exits ?? 0}`],
+      ['Total occupied time', duration(entity.totals?.occupiedSeconds ?? 0)]
     ];
   } else if (kind === 'container') {
     rows = [
@@ -836,20 +877,32 @@ function renderInspector() {
       ['Interaction range', `${format(entity.interactionRange)} m`]
     ];
   } else if (kind === 'water') {
+    const usage = state.builderTotals?.waterBySource?.[entity.id];
     rows = [
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
+      ...(entity.settlementId == null ? [] : [['Settlement', settlementLabel(entity.settlementId)]]),
       ['Water supply', 'Unlimited'],
+      ...(usage ? [
+        ['Recorded drinks', usage.drinks],
+        ['Recorded hydration received', format(usage.hydrationReceived)]
+      ] : []),
       ['Hydration per drink', format(entity.hydrationPerDrink)],
       ['Drinking duration', `${format(entity.drinkingDurationSeconds)} sim s`],
       ['Interaction range', `${format(entity.interactionRange)} m`]
     ];
   } else if (kind === 'spawner') {
+    const settings = spawnerSettings(entity);
     rows = [
       ['Status', entity.enabled ? 'Enabled' : 'Disabled'],
       ['Species', entity.species], ['Global living population', entity.livingPopulation],
       ['Minimum living population', entity.minimumPopulation],
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
       ['Spawn radius', `${format(entity.spawnRadius)} m`],
+      ['Spawn regions', settings?.regions?.length || 1],
+      ...(settings?.predatorClearance > 0 ? [
+        ['Predator clearance', `${format(settings.predatorClearance)} m`],
+        ['Unsafe placement deferrals', entity.predatorDeferrals ?? 0]
+      ] : []),
       ['Decision interval', `${format(entity.decisionIntervalSeconds)} sim s`],
       ['Next decision', entity.enabled ? `${format(entity.nextDecisionAt, 2)} sim s` : '—'],
       ['Decision pending', entity.decisionPending ? 'Yes' : 'No'],
@@ -883,6 +936,11 @@ function renderInspector() {
         ? activity?.name === 'Drink' && activity.status === 'Running' ? 'Drinking' : entity.behavior === 'SeekWater' ? `Seek water ${entity.behaviorTargetId ?? ''}`.trim() : 'Search for water'
         : 'None'],
       ['Position (m)', `${format(entity.x)}, ${format(entity.y)}`],
+      ...(entity.maxEndurance > 0 ? [
+        ['Endurance', `${format(entity.endurance)} / ${format(entity.maxEndurance)}`],
+        ['Sprint availability', entity.exhausted ? 'Exhausted · limited to ordinary speed' : 'Available']
+      ] : []),
+      ...(entity.burrowId == null ? [] : [['Burrow occupancy', `Inside burrow ${entity.burrowId}`]]),
       ['Individual base speed', `${format(entity.speed, 3)} m/s`],
       ['Individual basal consumption', `${format(entity.basalEnergyPerSecond, 3)} energy/s`],
       ['Base movement consumption', `${format(entity.movementEnergyPerMeter, 3)} energy/m`],
@@ -1077,9 +1135,32 @@ function renderBiography(individual) {
       ['Food consumed', resourceTotals(lifetime.foodConsumed)],
       ['Completed drinks', lifetime.completedDrinks],
       ['Hydration received', format(lifetime.hydrationReceived)],
+      ...Object.entries(lifetime.waterBySource ?? {}).map(([sourceId, usage]) => {
+        const source = state?.waterSources?.find(item => String(item.id) === sourceId);
+        return [`${source?.settlementId == null ? 'Water source' : 'Well'} ${sourceId}`,
+          `${usage.drinks} drinks · ${format(usage.hydrationReceived)} hydration received`];
+      }),
       ...(death?.homeSettlementId != null || individual.homeSettlementId != null
         ? [['At home / away', `${duration(lifetime.homeSeconds)} / ${duration(lifetime.awaySeconds)}`]] : [])
     ]);
+    if (lifetime.endurance?.observedSeconds > 0) {
+      const endurance = lifetime.endurance;
+      historyDetails(historySection(panel, 'Endurance since instrumentation'), [
+        ['Time observed', duration(endurance.observedSeconds)],
+        ['Mean endurance reserve', format(endurance.reserveUnitSeconds / endurance.observedSeconds)],
+        ['Time sprinting', duration(endurance.sprintSeconds)],
+        ['Time exhausted', duration(endurance.exhaustedSeconds)],
+        ['Time recovering', duration(endurance.recoverySeconds)]
+      ]);
+    }
+    if (lifetime.burrows?.attempts || lifetime.burrows?.entries || lifetime.burrows?.exits) {
+      const burrows = lifetime.burrows;
+      historyDetails(historySection(panel, 'Burrow use'), [
+        ['Escape attempts', burrows.attempts],
+        ['Entries', burrows.entries], ['Exits', burrows.exits],
+        ['Time inside', duration(burrows.occupiedSeconds)]
+      ]);
+    }
     if (lifetime.survival) {
       const survival = lifetime.survival;
       const section = historySection(panel, 'Survival since instrumentation');
@@ -1104,6 +1185,10 @@ function renderBiography(individual) {
       ['Tools crafted', lifetime.toolsCrafted ?? 0],
       ['Construction work contributed', duration(lifetime.constructionWorkSeconds ?? 0)],
       ['Buildings completed', lifetime.buildingsCompleted ?? 0],
+      ...(lifetime.wellsInitiated || lifetime.wellsCompleted ? [
+        ['Wells initiated', lifetime.wellsInitiated ?? 0],
+        ['Wells completed', lifetime.wellsCompleted ?? 0]
+      ] : []),
       ['Shelter occupancy time', duration(lifetime.shelterOccupiedSeconds ?? 0)],
       ['Resting inside shelter', duration(lifetime.shelterRestingSeconds ?? 0)],
       ...Object.entries(lifetime.huntingOutcomes ?? {}).map(([outcome, count]) => [`Hunt · ${outcome}`, count])
@@ -1160,7 +1245,8 @@ function renderBiography(individual) {
     const position = entry.position ? `(${format(entry.position.x)}, ${format(entry.position.y)})` : '';
     const hunger = entry.criticalSatiety ? ' · critical satiety' : entry.hungry ? ' · hungry' : '';
     const thirst = entry.criticalHydration ? ' · critical hydration' : entry.thirsty ? ' · thirsty' : '';
-    description.textContent = `${entry.kind ?? 'Sample'} ${position} · satiety ${format(entry.satiety)}, hydration ${format(entry.hydration)} · ${entry.intention ?? 'None'} / ${entry.activity ?? 'None'}${hunger}${thirst}${entry.reason ? ` · ${entry.reason}` : ''}`;
+    const endurance = entry.endurance == null ? '' : `, endurance ${format(entry.endurance)}${entry.exhausted ? ' (exhausted)' : ''}`;
+    description.textContent = `${entry.kind ?? 'Sample'} ${position} · satiety ${format(entry.satiety)}, hydration ${format(entry.hydration)}${endurance} · ${entry.intention ?? 'None'} / ${entry.activity ?? 'None'}${hunger}${thirst}${entry.reason ? ` · ${entry.reason}` : ''}`;
     if (entry.destinationId != null) description.textContent += ` / target #${entry.destinationId}`;
     if (entry.threatDistance != null) description.textContent += ` / nearest threat ${format(entry.threatDistance)} m`;
     item.append(time, description);
@@ -1241,6 +1327,11 @@ function surface(canvas) {
   ctx.clearRect(0, 0, width, height);
   return { ctx, width, height };
 }
+function spawnerSettings(spawner) {
+  return state.config.spawners?.find(item => item.species === spawner.species &&
+    item.position.x === spawner.x && item.position.y === spawner.y);
+}
+
 function drawWorldOverlays(ctx, map, layer) {
   const { scale, ox, oy } = map;
   if (layer === 'over') {
@@ -1306,7 +1397,7 @@ function drawWorldOverlays(ctx, map, layer) {
   const spawners = state.spawners ?? [];
   const selectedSpawner = spawners.find(spawner => selected === `spawner:${spawner.id}`);
   if (selectedSpawner?.spawnRadius > 0) {
-    const pos = point(selectedSpawner);
+    const regions = spawnerSettings(selectedSpawner)?.regions;
     ctx.save();
     ctx.beginPath();
     ctx.rect(ox, oy, state.config.width * scale, state.config.height * scale);
@@ -1314,10 +1405,13 @@ function drawWorldOverlays(ctx, map, layer) {
     ctx.strokeStyle = spawnerColor;
     ctx.fillStyle = '#185d641a';
     ctx.setLineDash([5, 4]);
-    ctx.beginPath();
-    ctx.arc(pos.x, pos.y, selectedSpawner.spawnRadius * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    for (const region of regions?.length ? regions : [selectedSpawner]) {
+      const pos = point(region);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, selectedSpawner.spawnRadius * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.restore();
   }
   const selectedAnimal = state.animals.find(animal => selected === `animal:${animal.id}`);
@@ -1361,7 +1455,7 @@ function drawWorldOverlays(ctx, map, layer) {
     const targetId = selectedAnimal.currentActivity?.targetId;
     const prey = selectedAnimal.behavior === 'Hunt'
       ? state.animals.find(animal => animal.id === targetId && selectedAnimal.detectedEntities?.some(detected => detected.id === targetId)) : null;
-    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId) ?? state.containers?.find(container => container.id === selectedAnimal.currentActivity?.targetId) ?? state.agriculture?.plots?.find(plot => plot.id === targetId) ?? state.builders?.sources?.find(source => source.id === targetId) ?? state.builders?.projects?.find(project => project.id === targetId);
+    const target = prey ?? selectedAnimal.currentActivity?.destination ?? state.sources.find(source => source.id === selectedAnimal.targetSourceId) ?? state.waterSources?.find(source => source.id === selectedAnimal.currentActivity?.targetId) ?? state.containers?.find(container => container.id === selectedAnimal.currentActivity?.targetId) ?? state.agriculture?.plots?.find(plot => plot.id === targetId) ?? state.builders?.sources?.find(source => source.id === targetId) ?? state.builders?.projects?.find(project => project.id === targetId) ?? state.burrows?.find(burrow => burrow.id === targetId);
     if (target) {
       const animalPoint = point(selectedAnimal, true);
       const targetPoint = point(target, Boolean(prey));
@@ -1382,7 +1476,7 @@ $('worldCanvas').onclick = event => {
   const y = event.clientY - rect.top;
   let nearest = '';
   let distance = 23;
-  for (const [kind, entities] of [['plot', state.agriculture?.plots ?? []], ['material', state.builders?.sources ?? []], ['project', state.builders?.projects ?? []], ['shelter', state.builders?.shelters ?? []], ['container', state.containers ?? []], ['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
+  for (const [kind, entities] of [['plot', state.agriculture?.plots ?? []], ['material', state.builders?.sources ?? []], ['project', state.builders?.projects ?? []], ['shelter', state.builders?.shelters ?? []], ['burrow', state.burrows ?? []], ['container', state.containers ?? []], ['spawner', state.spawners ?? []], ['source', state.sources], ['water', state.waterSources ?? []], ['animal', state.animals.filter(animal => animal.isAlive)]]) {
     for (const entity of entities) {
       const pos = worldMap.point(entity, kind === 'animal');
       const current = Math.hypot(pos.x - x, pos.y - y);
