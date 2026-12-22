@@ -86,6 +86,8 @@ The test harness covers simulated-period boundary selection, stable report ident
 
 The Forever browser check opens Chronicle from the detailed viewer and verifies world and timeline identity, the simulated schedule, level selection, blocked period controls, revision retrieval for available reports, and a read-only backfill preview. The standard paused Forever validation leaves the simulation unchanged. Use the existing disposable deployment option for checks that change playback.
 
+On 2026-12-22, a replay on a copied Forever World journal showed that the facts alone for weeks 4, 8 and 9 took 502,048 to 516,521 characters, above the old 500,000-character limit. Both monthly intervals also exceeded it. Five daily reports had exhausted three attempts at 3,200 output tokens. After the historian settings change, eight manual retries and five automatically unblocked reports completed in 13 requests. All 80 source revisions resolved and covered their parent intervals without gaps.
+
 Observability checks also verify independent species balance and gross turnover, time-weighted phase counters, sampled phase summaries, bounded lifecycle evidence and optional preceding same-level context. The fake API exercises context selection without requesting a report from OpenAI.
 
 ## Review and Chronicle

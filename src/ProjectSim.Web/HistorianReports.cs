@@ -14,14 +14,14 @@ internal sealed class HistorianSettings
     public int MaxAttempts { get; set; } = 3;
     public int MaxRequestsPerUtcDay { get; set; } = 80;
     public int BackfillLimit { get; set; } = 4;
-    public int MaxInputCharacters { get; set; } = 500_000;
+    public int MaxInputCharacters { get; set; } = 1_000_000;
     public HistorianLevel Period { get; set; } = new("period", 6, 2400)
     {
         Instructions = "Keep the summary to two sentences. Use at most three observations in total, one question and three short limitations."
     };
-    public HistorianLevel Daily { get; set; } = new("daily", 24, 3200);
-    public HistorianLevel Weekly { get; set; } = new("weekly", 168, 4000);
-    public HistorianLevel Monthly { get; set; } = new("monthly", 720, 5000);
+    public HistorianLevel Daily { get; set; } = new("daily", 24, 4800);
+    public HistorianLevel Weekly { get; set; } = new("weekly", 168, 6000);
+    public HistorianLevel Monthly { get; set; } = new("monthly", 720, 7500);
     public Dictionary<string, HistorianPricing> Pricing { get; set; } = new(StringComparer.Ordinal);
 
     public HistorianLevel[] Levels => [Period, Daily, Weekly, Monthly];
